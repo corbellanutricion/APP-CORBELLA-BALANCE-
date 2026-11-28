@@ -135,6 +135,12 @@ serve(async (req) => {
     const patientId = body.patientId as string | undefined;
     description = body.description as string | undefined;
     const target = body.target as { kcal?: number; protein?: number; carbs?: number; fat?: number } | undefined;
+    // Grupos/equivalentes de ESTE tiempo de comida, si el plan ya los usa (ej. "1
+    // porción de fruta, 2 de carbohidrato"). Sin esto, la IA solo ve el total de
+    // kcal/macros y es libre de cuadrarlo con cualquier combinación de hasta 6
+    // ingredientes -- mismo bug que ya se arregló en el generador manual, pero
+    // nunca se replicó aquí.
+    const groups = body.groups as { label: string; portions: number }[] | null | undefined;
 
     if (!patientId || !description || !description.trim()) {
       return new Response(JSON.stringify({ error: "Falta patientId o description." }), {
@@ -170,20 +176,26 @@ serve(async (req) => {
       (f.household_measure ? ` | medida casera: ${f.household_measure}` : "")
     ).join("\n");
 
+    const groupsBlock = groups && groups.length
+      ? `\nEste tiempo de comida está armado por GRUPOS DE ALIMENTOS (equivalentes), no solo por un total libre -- debes repartir los ingredientes para que, en conjunto, cubran ESTOS grupos en estas porciones (no te brinques ninguno, no inventes ingredientes de un grupo que no está en esta lista):\n${groups.map((g) => `- ${g.label}: ${g.portions} porción(es)`).join("\n")}\n`
+      : "";
+
     const prompt = `Eres un asistente de nutrición armando un platillo real a partir de una descripción del coach.
 
 Descripción del platillo: "${description}"
 
 Objetivo nutrimental de este tiempo de comida (debes acercarte lo más posible):
 kcal: ${Math.round(target.kcal)}, proteína: ${Math.round(target.protein || 0)}g, carbohidratos: ${Math.round(target.carbs || 0)}g, grasa: ${Math.round(target.fat || 0)}g
-
+${groupsBlock}
 Alimentos disponibles en el catálogo (usa estos siempre que representen bien un ingrediente del platillo; sus macros son por 100g o por la unidad indicada):
 ${candidateLines || "(catálogo vacío)"}
 
 Instrucciones:
 - Descompón el platillo en sus ingredientes reales (ej. "chilaquiles con crema" = tortilla frita/totopo + salsa + crema, y si aplica pollo o queso agrégalo solo si la descripción lo sugiere).
 - Para cada ingrediente, PREFIERE un alimento del catálogo de arriba (usa su "id" tal cual). Si de verdad ningún alimento del catálogo representa ese ingrediente, decláralo como nuevo con sus macros estimados por 100g (usa tu conocimiento nutricional, sé realista).
-- Calcula los gramos de cada ingrediente para que la SUMA se acerque lo más posible al objetivo (prioriza acertar kcal y proteína).
+${groups && groups.length
+      ? "- Cada ingrediente debe corresponder a uno de los grupos de arriba -- no agregues ingredientes de grupos que no están en la lista solo para cuadrar el total. Calcula los gramos de cada uno para acercarte a su porción del grupo Y a que la suma total se acerque al objetivo de kcal/macros."
+      : "- Calcula los gramos de cada ingrediente para que la SUMA se acerque lo más posible al objetivo (prioriza acertar kcal y proteína)."}
 - No uses más de 6 ingredientes. No inventes un ingrediente que no tenga sentido con la descripción.
 - Responde SOLO con JSON válido, sin texto adicional ni markdown, con esta forma exacta:
 
