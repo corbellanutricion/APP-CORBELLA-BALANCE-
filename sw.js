@@ -9,13 +9,16 @@
 // la versión de "hace un momento" en vez de la última al segundo -- pero a cambio,
 // abrir la app siempre es instantáneo, sin importar qué tan grande crezca el archivo
 // ni qué tan buena o mala sea la señal en ese momento.
-const CACHE_NAME = 'corbella-balance-v2';
+const CACHE_NAME = 'corbella-balance-v3';
 const PRECACHE_URLS = ['./', './index.html', './supabase.js', './manifest.json', './corbella-icon-192.png', './corbella-icon-512.png'];
 
 self.addEventListener('install', event => {
   event.waitUntil(
     caches.open(CACHE_NAME)
-      .then(cache => cache.addAll(PRECACHE_URLS))
+      // { cache: 'reload' } para que este primer llenado también ignore el caché HTTP
+      // normal (GitHub Pages manda max-age=600) -- si no, podíamos instalar la versión
+      // nueva del Service Worker pero volver a guardar el index.html VIEJO adentro.
+      .then(cache => cache.addAll(PRECACHE_URLS.map(url => new Request(url, { cache: 'reload' }))))
       .then(() => self.skipWaiting())
   );
 });
@@ -38,7 +41,11 @@ self.addEventListener('fetch', event => {
     caches.match(req, { ignoreSearch: true }).then(cached => {
       // En paralelo, siempre intentamos traer la versión más reciente y la guardamos
       // para la próxima -- pero esto NUNCA detiene la respuesta si ya hay algo guardado.
-      const networkUpdate = fetch(req).then(resp => {
+      // { cache: 'reload' }: sin esto, un fetch() normal puede devolver la MISMA copia
+      // vieja que el navegador ya trae guardada por el Cache-Control: max-age=600 de
+      // GitHub Pages -- entonces esta "actualización en segundo plano" nunca actualizaba
+      // nada durante esos 10 minutos, aunque ya hubiera una versión nueva publicada.
+      const networkUpdate = fetch(req, { cache: 'reload' }).then(resp => {
         if (resp && resp.ok) caches.open(CACHE_NAME).then(cache => cache.put(req, resp.clone()));
         return resp;
       }).catch(() => null);
