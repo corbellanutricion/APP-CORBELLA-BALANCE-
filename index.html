@@ -75,6 +75,12 @@
       return outputArray;
     }
 
+    // El "sort" de program_exercises se reindexa por separado dentro de cada sección
+    // (calentamiento/principal/enfriamiento) al reordenar o agregar en bloque, así que para
+    // listar los ejercicios de un día en el orden correcto hay que ordenar primero por sección
+    // y solo luego por "sort" -- ver _buildProgramTree más abajo.
+    const SECTION_ORDER = { calentamiento: 0, principal: 1, enfriamiento: 2 };
+
     // ====== Módulo 2 · Clientes (helpers sobre Supabase) ======
     window.CBS = {
       async listPatients(coachId) {
@@ -1051,7 +1057,16 @@
           week: w.week_number, id: w.id, phase: w.phase, block: w.block,
           days: (days || []).filter(d => d.program_week_id === w.id).map(d => ({
             id: d.id, name: d.name, dayIndex: d.day_index, estDurationMin: d.est_duration_min, warmup: d.warmup, cardio: d.cardio, exerciseBudget: d.exercise_budget, dayOfWeek: d.day_of_week, sessionType: d.session_type, scheduledTime: d.scheduled_time, done: doneSet.has(w.week_number + '-' + d.id),
-            exercises: (exs || []).filter(e => e.program_day_id === d.id).sort((a, b) => (a.sort || 0) - (b.sort || 0)).map(e => ({
+            exercises: (exs || []).filter(e => e.program_day_id === d.id).sort((a, b) => {
+              // El "sort" numérico es independiente por sección (calentamiento/principal/enfriamiento
+              // se reindexan cada uno desde 0 -- ver moveEx/dropEx/saveBulkWarmup en el bundle de
+              // coach), así que sin esto un ejercicio principal con sort=0 podía quedar ANTES de
+              // los de calentamiento (también sort=0) en vistas que listan todo junto sin agrupar
+              // por sección, como "Entreno" del paciente.
+              const sa = SECTION_ORDER[a.section || 'principal'] ?? 1;
+              const sb = SECTION_ORDER[b.section || 'principal'] ?? 1;
+              return sa !== sb ? sa - sb : (a.sort || 0) - (b.sort || 0);
+            }).map(e => ({
               id: e.id, exerciseId: e.exercise_id, sets: e.sets, reps: e.reps, rir: e.rir, targetRpe: e.target_rpe, load: e.load, restSec: e.rest_sec, weightRef: e.weight_ref, notes: e.notes, section: e.section || 'principal', pillar: e.pillar || (e.exercises ? e.exercises.pillar : null) || 'hipertrofia', durationMin: e.duration_min, role: e.role || null, energySystem: e.energy_system || null, energyQuality: e.energy_quality || null, intervalRounds: e.interval_rounds || null, intervalWorkSec: e.interval_work_sec || null, intervalRestSec: e.interval_rest_sec || null, comboType: e.combo_type || 'normal', comboGroup: e.combo_group || null, velocityZone: e.velocity_zone || null, zoneLevel: e.zone_level || null,
               name: e.exercises ? e.exercises.name : '(ejercicio eliminado)', group: e.exercises ? e.exercises.muscle_group : '', video: e.exercises ? e.exercises.video_url : '', velocityCategory: e.exercises ? e.exercises.velocity_category : null,
             })),
