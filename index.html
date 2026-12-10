@@ -83,6 +83,14 @@
 
     // ====== Módulo 2 · Clientes (helpers sobre Supabase) ======
     window.CBS = {
+      // El cliente de Supabase (postgrest-js) NO lanza una excepción cuando el fetch interno
+      // falla por mala señal/timeout: atrapa ese error y lo devuelve como un {error} normal,
+      // con message tipo "TypeError: Failed to fetch". Así que una falla de red real puede
+      // llegar como resultado devuelto, no solo como throw -- hay que detectarla en ambos casos
+      // para que el guardado offline-local (saveWorkoutSession/logMeal) sí se active.
+      _isNetworkError(message) {
+        return typeof message === 'string' && /load failed|failed to fetch|networkerror|network request failed/i.test(message);
+      },
       async listPatients(coachId) {
         const { data, error } = await window.CB_SUPA.from('patients')
           .select('id, sex, birth_date, height_cm, weight_kg, goal, activity_level, status, start_date, notes, services, modality, clinical_record_requested_at, clinical_record_submitted_at, profiles!patients_id_fkey(full_name, email)')
@@ -585,7 +593,12 @@
           return { error: null, queuedOffline: true };
         }
         try {
-          return await this._logMealOnline(patientId, coachId, date, mealName, menuId, macros, planMealId);
+          const res = await this._logMealOnline(patientId, coachId, date, mealName, menuId, macros, planMealId);
+          if (res.error && this._isNetworkError(res.error)) {
+            this._queueMealLogOffline(patientId, coachId, date, mealName, menuId, macros, planMealId);
+            return { error: null, queuedOffline: true };
+          }
+          return res;
         } catch (e) {
           this._queueMealLogOffline(patientId, coachId, date, mealName, menuId, macros, planMealId);
           return { error: null, queuedOffline: true };
@@ -1318,10 +1331,15 @@
           return { error: null, queuedOffline: true };
         }
         try {
-          return await this._saveWorkoutSessionOnline(patientId, coachId, programId, dayId, weekNumber, session);
+          const res = await this._saveWorkoutSessionOnline(patientId, coachId, programId, dayId, weekNumber, session);
+          if (res.error && this._isNetworkError(res.error)) {
+            this._queueWorkoutSessionOffline(patientId, coachId, programId, dayId, weekNumber, session);
+            return { error: null, queuedOffline: true };
+          }
+          return res;
         } catch (e) {
-          // Un throw aquí normalmente es una falla real de red (sin señal, timeout), no un
-          // error de validación de Supabase (esos se devuelven como {error} sin lanzar excepción).
+          // Una falla de red real puede llegar como throw (poco común) o como {error} devuelto
+          // (lo normal con Supabase, ver _isNetworkError arriba) -- cubrimos ambos casos.
           this._queueWorkoutSessionOffline(patientId, coachId, programId, dayId, weekNumber, session);
           return { error: null, queuedOffline: true };
         }
