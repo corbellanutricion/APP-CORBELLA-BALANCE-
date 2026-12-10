@@ -31,6 +31,16 @@ const SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
 // uso) se acabe el presupuesto. Se resetea a las 00:00 UTC.
 const DAILY_PHOTO_LIMIT = 5;
 
+async function isFoodPhotoAiEnabled(patientId: string): Promise<boolean> {
+  const res = await fetch(
+    `${SUPABASE_URL}/rest/v1/patients?id=eq.${patientId}&select=food_photo_ai_enabled`,
+    { headers: { apikey: SERVICE_ROLE_KEY, Authorization: `Bearer ${SERVICE_ROLE_KEY}` } }
+  );
+  if (!res.ok) return false; // si no se pudo confirmar el permiso, no se analiza por default
+  const rows = await res.json();
+  return Array.isArray(rows) && rows.length > 0 && rows[0].food_photo_ai_enabled === true;
+}
+
 async function countTodayAnalyses(patientId: string): Promise<number> {
   const todayStart = new Date().toISOString().slice(0, 10) + "T00:00:00.000Z";
   const res = await fetch(
@@ -131,6 +141,16 @@ serve(async (req) => {
     }
 
     const patientId = userData.user.id;
+    const enabled = await isFoodPhotoAiEnabled(patientId);
+    if (!enabled) {
+      return new Response(
+        JSON.stringify({
+          error: "Tu coach todavía no te ha activado el registro de comida con foto (IA).",
+        }),
+        { status: 403, headers: { ...CORS_HEADERS, "Content-Type": "application/json" } }
+      );
+    }
+
     const usedToday = await countTodayAnalyses(patientId);
     if (usedToday >= DAILY_PHOTO_LIMIT) {
       return new Response(
