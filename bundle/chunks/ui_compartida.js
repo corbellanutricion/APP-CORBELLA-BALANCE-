@@ -1,0 +1,2705 @@
+function _extends() { return _extends = Object.assign ? Object.assign.bind() : function (n) { for (var e = 1; e < arguments.length; e++) { var t = arguments[e]; for (var r in t) ({}).hasOwnProperty.call(t, r) && (n[r] = t[r]); } return n; }, _extends.apply(null, arguments); }
+/* CORBELLA BALANCE — UI compartida (componentes + gráficas SVG) */
+
+const CB_LIGHT_COLORS = {
+  emerald50: '#ECFDF5',
+  emerald100: '#D1FAE5',
+  emerald300: '#6EE7B7',
+  emerald500: '#10B981',
+  emerald600: '#059669',
+  emerald700: '#047857',
+  emerald900: '#064E3B',
+  violet100: '#EDE9FE',
+  violet500: '#8B5CF6',
+  violet600: '#7C3AED',
+  zinc50: '#FAFAFA',
+  zinc100: '#F4F4F5',
+  zinc200: '#E4E4E7',
+  zinc300: '#D4D4D8',
+  zinc400: '#A1A1AA',
+  zinc500: '#71717A',
+  zinc600: '#52525B',
+  zinc700: '#3F3F46',
+  zinc900: '#18181B',
+  amber: '#F59E0B',
+  amber100: '#FEF3C7',
+  amber300: '#FDE68A',
+  amber700: '#92400E',
+  blue: '#3B82F6',
+  blue100: '#DBEAFE',
+  blue300: '#BFDBFE',
+  blue700: '#1D4ED8',
+  red: '#EF4444',
+  red100: '#FEE2E2',
+  red300: '#FECACA',
+  red700: '#B91C1C',
+  violet300: '#DDD6FE',
+  orange: '#F97316',
+  cardBg: '#fff',
+  cardBorder: '1px solid transparent',
+  cardShadow: '0 2px 8px rgba(0,0,0,0.06)',
+  inputBg: '#fff'
+};
+const CB_DARK_COLORS = {
+  emerald50: '#173C2D',
+  emerald100: '#1F4A38',
+  emerald300: '#4FBE86',
+  emerald500: '#22C98D',
+  emerald600: '#1BA878',
+  emerald700: '#6EE7B7',
+  emerald900: '#0F2A20',
+  violet100: '#2E2350',
+  violet500: '#A78BFA',
+  violet600: '#C4B5FD',
+  zinc50: '#15201A',
+  zinc100: '#1C2A23',
+  zinc200: '#26362D',
+  zinc300: '#3A4B42',
+  zinc400: '#6B7D74',
+  zinc500: '#8FA69C',
+  zinc600: '#A9C3B6',
+  zinc700: '#C7DBD1',
+  zinc900: '#F3FBF7',
+  amber: '#F5B942',
+  amber100: '#4A3510',
+  amber300: '#8A6416',
+  amber700: '#FCD34D',
+  blue: '#60A5FA',
+  blue100: '#1E3A5F',
+  blue300: '#3B6EA8',
+  blue700: '#93C5FD',
+  red: '#F87171',
+  red100: '#4A1F1F',
+  red300: '#8A3A3A',
+  red700: '#FCA5A5',
+  violet300: '#5B4B9E',
+  orange: '#FB923C',
+  cardBg: '#132720',
+  cardBorder: '1px solid rgba(255,255,255,0.08)',
+  cardShadow: 'none',
+  inputBg: '#132720'
+};
+// Identidades visuales opcionales (independientes del tema claro/oscuro) — el
+// paciente las elige en el switch junto al botón de tema. Ambas son de fondo
+// oscuro a propósito: el efecto de brillo que las define no se lee sobre
+// blanco, así que si el paciente tiene modo claro activo simplemente no
+// aplican (ver applyCbStyle) y sigue viendo CB_LIGHT_COLORS de siempre.
+const CB_STYLE_PULSO = {
+  emerald50: '#12261F', emerald100: '#173C2D', emerald300: '#5FE8B4',
+  emerald500: '#2FE8A6', emerald600: '#22B87F', emerald700: '#8FF0C8', emerald900: '#04140F',
+  violet100: '#241A3D', violet500: '#B98CFF', violet600: '#D2B8FF', violet300: '#8A6FE0',
+  zinc50: '#071310', zinc100: '#0E1D18', zinc200: '#16281F', zinc300: '#22392E',
+  zinc400: '#4E6B5D', zinc500: '#7FA096', zinc600: '#9BC0B2', zinc700: '#C4E4D8', zinc900: '#E7F5EF',
+  amber: '#FFB454', amber100: '#3D2A10', amber300: '#C98F2E', amber700: '#FFD199',
+  blue: '#2FE8A6', blue100: '#12261F', blue300: '#22B87F', blue700: '#8FF0C8',
+  red: '#FF6B6B', red100: '#3D1616', red300: '#8A3535', red700: '#FFADAD',
+  orange: '#FFB454',
+  cardBg: 'rgba(18,38,31,.72)', cardBorder: '1px solid rgba(180,255,220,.16)',
+  cardShadow: 'none', inputBg: 'rgba(18,38,31,.6)'
+};
+const CB_STYLE_CONSTELACION = {
+  emerald50: '#0E2229', emerald100: '#123540', emerald300: '#6FE8DC',
+  emerald500: '#4CE0D4', emerald600: '#33B0A6', emerald700: '#A0F0E8', emerald900: '#03100F',
+  violet100: '#241A3D', violet500: '#B98CFF', violet600: '#D2B8FF', violet300: '#8A6FE0',
+  zinc50: '#060A10', zinc100: '#0D1620', zinc200: '#132433', zinc300: '#1C3444',
+  zinc400: '#4A6674', zinc500: '#6E8E96', zinc600: '#93B4BC', zinc700: '#BFE0E6', zinc900: '#D7F3F1',
+  amber: '#FFB454', amber100: '#3D2A10', amber300: '#C98F2E', amber700: '#FFD199',
+  blue: '#4CE0D4', blue100: '#0E2229', blue300: '#33B0A6', blue700: '#A0F0E8',
+  red: '#FF6B6B', red100: '#3D1616', red300: '#8A3535', red700: '#FFADAD',
+  orange: '#FFB454',
+  cardBg: 'rgba(13,22,32,.72)', cardBorder: '1px solid rgba(76,224,212,.22)',
+  cardShadow: 'none', inputBg: 'rgba(13,22,32,.6)'
+};
+const CB_STYLES = { pulso: CB_STYLE_PULSO, constelacion: CB_STYLE_CONSTELACION };
+// Objeto mutable: Card/Btn/inputs y todo lo demás leen cbColors.X en cada render,
+// así que cambiar sus valores (ver applyCbTheme) repinta toda la app del cliente
+// sin tener que tocar cada pantalla — el panel del coach nunca llama a esto, se
+// queda siempre en la paleta clara de arriba.
+const cbColors = Object.assign({}, CB_LIGHT_COLORS);
+function applyCbTheme(theme) {
+  Object.assign(cbColors, theme === 'dark' ? CB_DARK_COLORS : CB_LIGHT_COLORS);
+}
+// Estilo activo ('', 'pulso' o 'constelacion') como variable mutable, igual
+// que cbColors -- así CNutrition/CHome pueden leerla directo en cada render
+// (sin que haya que pasarla como prop) para decidir si dibujan el anillo
+// clásico o el diagrama orbital de Constelación.
+let cbActiveStyle = '';
+// Se llama después de applyCbTheme en cada cambio de tema o de estilo — si hay
+// un estilo elegido (y el tema es oscuro) lo superpone; si no, se queda con lo
+// que puso applyCbTheme. También pinta document.body para las reglas CSS de
+// bordes/tipografía/esquinas que viven en index.html (ver data-cb-style).
+function applyCbStyle(style, theme) {
+  const active = style && theme === 'dark' ? CB_STYLES[style] : null;
+  if (active) Object.assign(cbColors, active);
+  cbActiveStyle = active ? style : '';
+  try {
+    document.body.setAttribute('data-cb-style', active ? style : '');
+  } catch (e) {}
+}
+function Btn({
+  children,
+  variant = 'primary',
+  size = 'md',
+  onClick,
+  disabled,
+  style,
+  type,
+  title
+}) {
+  const pal = {
+    primary: {
+      background: cbColors.emerald500,
+      color: '#fff',
+      border: '1px solid transparent'
+    },
+    secondary: {
+      background: cbColors.emerald50,
+      color: cbColors.emerald700,
+      border: '1px solid ' + cbColors.emerald100
+    },
+    outline: {
+      background: cbColors.cardBg,
+      color: cbColors.zinc700,
+      border: '1px solid ' + cbColors.zinc300
+    },
+    ghost: {
+      background: 'transparent',
+      color: cbColors.zinc600,
+      border: '1px solid transparent'
+    },
+    danger: {
+      background: cbColors.red100,
+      color: cbColors.red700,
+      border: '1px solid transparent'
+    },
+    accent: {
+      background: cbColors.violet500,
+      color: '#fff',
+      border: '1px solid transparent'
+    }
+  }[variant];
+  const sz = {
+    sm: '6px 14px',
+    md: '9px 18px',
+    lg: '12px 24px'
+  }[size];
+  const fs = {
+    sm: 12.5,
+    md: 13.5,
+    lg: 15
+  }[size];
+  return /*#__PURE__*/React.createElement("button", {
+    type: type || 'button',
+    onClick: onClick,
+    disabled: disabled,
+    title: title,
+    className: 'cb-btn',
+    style: {
+      ...pal,
+      padding: sz,
+      fontSize: fs,
+      fontWeight: 600,
+      borderRadius: 9999,
+      cursor: disabled ? 'default' : 'pointer',
+      opacity: disabled ? 0.5 : 1,
+      fontFamily: 'inherit',
+      display: 'inline-flex',
+      alignItems: 'center',
+      gap: 6,
+      whiteSpace: 'nowrap',
+      transition: 'filter .15s, transform .1s ease',
+      ...style
+    },
+    onMouseEnter: e => !disabled && (e.currentTarget.style.filter = 'brightness(0.95)'),
+    onMouseLeave: e => {
+      e.currentTarget.style.filter = 'none';
+      e.currentTarget.style.transform = 'none';
+    },
+    onMouseDown: e => !disabled && (e.currentTarget.style.transform = 'scale(0.96)'),
+    onMouseUp: e => e.currentTarget.style.transform = 'none'
+  }, children);
+}
+function Badge({
+  children,
+  tone = 'neutral',
+  dot
+}) {
+  const pal = {
+    success: [cbColors.emerald100, cbColors.emerald700],
+    warning: [cbColors.amber100, cbColors.amber700],
+    error: [cbColors.red100, cbColors.red700],
+    info: [cbColors.blue100, cbColors.blue700],
+    accent: [cbColors.violet100, cbColors.violet600],
+    neutral: [cbColors.zinc100, cbColors.zinc600],
+    primary: [cbColors.emerald50, cbColors.emerald700]
+  }[tone] || [cbColors.zinc100, cbColors.zinc600];
+  return /*#__PURE__*/React.createElement("span", {
+    style: {
+      background: pal[0],
+      color: pal[1],
+      fontSize: 11.5,
+      fontWeight: 600,
+      padding: '3px 10px',
+      borderRadius: 9999,
+      display: 'inline-flex',
+      alignItems: 'center',
+      gap: 5,
+      whiteSpace: 'nowrap'
+    }
+  }, dot ? /*#__PURE__*/React.createElement("span", {
+    style: {
+      width: 6,
+      height: 6,
+      borderRadius: 9999,
+      background: pal[1]
+    }
+  }) : null, children);
+}
+function Card({
+  children,
+  style,
+  onClick,
+  pad = 20
+}) {
+  return /*#__PURE__*/React.createElement("div", {
+    onClick: onClick,
+    className: 'cb-card',
+    style: {
+      background: cbColors.cardBg,
+      border: cbColors.cardBorder,
+      borderRadius: 18,
+      boxShadow: cbColors.cardShadow,
+      padding: pad,
+      cursor: onClick ? 'pointer' : 'default',
+      transition: 'transform .15s ease, box-shadow .15s ease',
+      ...style
+    },
+    onMouseEnter: onClick ? e => {
+      e.currentTarget.style.transform = 'translateY(-2px)';
+    } : undefined,
+    onMouseLeave: onClick ? e => {
+      e.currentTarget.style.transform = 'none';
+    } : undefined
+  }, children);
+}
+function SectionTitle({
+  children,
+  right,
+  style
+}) {
+  return /*#__PURE__*/React.createElement("div", {
+    style: {
+      display: 'flex',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      margin: '0 0 12px 0',
+      ...style
+    }
+  }, /*#__PURE__*/React.createElement("h3", {
+    style: {
+      fontSize: 15,
+      fontWeight: 700,
+      color: cbColors.zinc900,
+      margin: 0
+    }
+  }, children), right || null);
+}
+function Avatar({
+  text,
+  size = 36,
+  tone = 'emerald'
+}) {
+  const bg = tone === 'violet' ? cbColors.violet100 : cbColors.emerald100;
+  const fg = tone === 'violet' ? cbColors.violet600 : cbColors.emerald700;
+  return /*#__PURE__*/React.createElement("div", {
+    style: {
+      width: size,
+      height: size,
+      borderRadius: 9999,
+      background: bg,
+      color: fg,
+      display: 'flex',
+      alignItems: 'center',
+      justifyContent: 'center',
+      fontWeight: 700,
+      fontSize: size * 0.38,
+      flexShrink: 0
+    }
+  }, text);
+}
+// Botón de campana para activar notificaciones push — mismo componente para el
+// panel del coach y la app del paciente (cada quien se suscribe con su propio userId,
+// que es profiles.id, funciona igual para ambos roles).
+// ID del único coach de esta app -- las cuentas autogestionadas quedan
+// vinculadas a él para efectos de organización, aunque él nunca les arme el plan.
+const CB_SELF_MANAGED_COACH_ID = '29e3fed0-eb0d-4912-b6b2-9a9b6879d399';
+
+/* ── Expediente deportivo (PAR-Q+ / preparticipación) -- opciones compartidas.
+   Mismos keys que la versión del coach (EXPEDIENTE_SECTIONS en el chunk
+   "expediente de cliente") para que el dato quede en el mismo lugar del
+   JSON sin importar quién lo llenó primero. ── */
+const SI_NO_OPTS = [['', '— Sin responder —'], ['si', 'Sí'], ['no', 'No']];
+const LESION_OPTS = [['', '— Sin responder —'], ['sin_lesion', 'Sin lesión'], ['resuelta', 'Resuelta'], ['activa', 'Activa']];
+const NIVEL_DEPORTIVO_OPTS = [['', '— Sin responder —'], ['amateur', 'Amateur'], ['semi_profesional', 'Semi-profesional'], ['profesional', 'Profesional']];
+const PATIENT_EXPEDIENTE_SECTIONS = [{
+  key: 'clinicos',
+  title: 'Datos clínicos',
+  fields: [{
+    key: 'antecedentes_patologicos',
+    label: 'Antecedentes patológicos personales (enfermedades que tenga o haya tenido)',
+    textarea: true
+  }, {
+    key: 'antecedentes_heredofamiliares',
+    label: 'Antecedentes heredofamiliares (enfermedades en papás, hermanos, abuelos)',
+    textarea: true
+  }, {
+    key: 'medicamentos_actuales',
+    label: 'Medicamentos actuales',
+    textarea: true
+  }, {
+    key: 'alergias_medicas',
+    label: 'Alergias médicas',
+    textarea: true
+  }, {
+    key: 'cirugias_previas',
+    label: 'Cirugías previas',
+    textarea: true
+  }, {
+    key: 'sintomas_gi',
+    label: 'Síntomas gastrointestinales (si tiene)',
+    textarea: true
+  }]
+}, {
+  key: 'dieteticos',
+  title: 'Hábitos de alimentación',
+  fields: [{
+    key: 'alergias_alimentarias',
+    label: 'Alergias / intolerancias alimentarias',
+    textarea: true
+  }, {
+    key: 'alimentos_le_gustan',
+    label: 'Alimentos que le gustan',
+    textarea: true
+  }, {
+    key: 'alimentos_no_le_gustan',
+    label: 'Alimentos que no le gustan / no consume',
+    textarea: true
+  }, {
+    key: 'comidas_al_dia',
+    label: 'Número de comidas al día actual'
+  }, {
+    key: 'quien_cocina',
+    label: '¿Quién cocina / dónde come normalmente?'
+  }, {
+    key: 'consumo_agua',
+    label: 'Consumo de agua actual (aprox.)'
+  }, {
+    key: 'suplementos_actuales',
+    label: 'Suplementos actuales',
+    textarea: true
+  }, {
+    key: 'recordatorio_24h',
+    label: 'Cuéntanos qué comes en un día típico: desayuno, colaciones, comida y cena (con horarios si los recuerdas)',
+    textarea: true,
+    rows: 6
+  }]
+}, {
+  key: 'estilo_vida',
+  title: 'Estilo de vida',
+  fields: [{
+    key: 'actividad_fisica_actual',
+    label: 'Actividad física actual (fuera del gym)',
+    textarea: true
+  }, {
+    key: 'horas_sueno',
+    label: 'Horas de sueño promedio'
+  }, {
+    key: 'nivel_estres',
+    label: 'Nivel de estrés percibido'
+  }, {
+    key: 'tabaco',
+    label: 'Tabaco'
+  }, {
+    key: 'alcohol',
+    label: 'Alcohol'
+  }, {
+    key: 'ocupacion_horario',
+    label: 'Ocupación y horario laboral',
+    textarea: true
+  }]
+}, {
+  key: 'salud_deportiva',
+  title: 'Salud deportiva (cuestionario de seguridad)',
+  fields: [{
+    key: 'banderas_dolor_pecho',
+    label: '¿Sientes dolor en el pecho cuando haces esfuerzo físico?',
+    select: true,
+    options: SI_NO_OPTS
+  }, {
+    key: 'banderas_mareo_desmayo',
+    label: '¿Te mareas, pierdes el equilibrio o te desmayas con el esfuerzo?',
+    select: true,
+    options: SI_NO_OPTS
+  }, {
+    key: 'banderas_corazon_presion',
+    label: '¿Te han diagnosticado algún problema del corazón o presión arterial alta?',
+    select: true,
+    options: SI_NO_OPTS
+  }, {
+    key: 'banderas_hueso_articulacion',
+    label: '¿Tienes algún problema óseo o articular que empeore con el ejercicio?',
+    select: true,
+    options: SI_NO_OPTS
+  }, {
+    key: 'banderas_medicamento',
+    label: '¿Tomas actualmente algún medicamento por alguna condición médica?',
+    select: true,
+    options: SI_NO_OPTS
+  }, {
+    key: 'banderas_otra_razon',
+    label: '¿Alguna otra razón médica por la que no deberías hacer ejercicio sin supervisión?',
+    select: true,
+    options: SI_NO_OPTS
+  }, {
+    key: 'banderas_detalle',
+    label: 'Si respondiste "Sí" a alguna de las anteriores, cuéntanos un poco más',
+    textarea: true
+  }, {
+    key: 'lesion_tobillo_pie',
+    label: 'Lesiones · tobillo / pie',
+    select: true,
+    options: LESION_OPTS
+  }, {
+    key: 'lesion_rodilla',
+    label: 'Lesiones · rodilla',
+    select: true,
+    options: LESION_OPTS
+  }, {
+    key: 'lesion_cadera',
+    label: 'Lesiones · cadera',
+    select: true,
+    options: LESION_OPTS
+  }, {
+    key: 'lesion_espalda_baja',
+    label: 'Lesiones · espalda baja',
+    select: true,
+    options: LESION_OPTS
+  }, {
+    key: 'lesion_espalda_alta_hombro',
+    label: 'Lesiones · espalda alta / hombro',
+    select: true,
+    options: LESION_OPTS
+  }, {
+    key: 'lesion_codo_muneca',
+    label: 'Lesiones · codo / muñeca',
+    select: true,
+    options: LESION_OPTS
+  }, {
+    key: 'lesion_cuello',
+    label: 'Lesiones · cuello',
+    select: true,
+    options: LESION_OPTS
+  }, {
+    key: 'lesiones_detalle',
+    label: 'Cuéntanos de tus lesiones activas o resueltas (cuándo pasó, cómo, tratamiento, si te limita actualmente)',
+    textarea: true
+  }, {
+    key: 'anos_entrenando',
+    label: '¿Cuántos años llevas entrenando de forma constante?'
+  }, {
+    key: 'deportes_practica',
+    label: '¿Qué deporte(s) practicas o vas a practicar?',
+    textarea: true
+  }, {
+    key: 'nivel_deportivo',
+    label: 'Tu nivel deportivo',
+    select: true,
+    options: NIVEL_DEPORTIVO_OPTS
+  }, {
+    key: 'consentimiento_acepta',
+    label: 'Declaro que la información de este expediente es verídica y que entiendo los riesgos del entrenamiento físico',
+    select: true,
+    options: SI_NO_OPTS
+  }, {
+    key: 'consentimiento_fecha',
+    label: 'Fecha'
+  }]
+}, {
+  key: 'entrenamiento',
+  title: 'Entrenamiento — gustos y prioridades',
+  fields: [{
+    key: 'experiencia_previa',
+    label: 'Experiencia previa entrenando',
+    textarea: true
+  }, {
+    key: 'actividades_le_gustan',
+    label: 'Actividades que le gustan (pesas, cardio, funcional, deportes…)',
+    textarea: true
+  }, {
+    key: 'actividades_evita',
+    label: 'Actividades que NO le gustan / evita',
+    textarea: true
+  }, {
+    key: 'prioridad_principal',
+    label: 'Prioridad principal (ej. fuerza, estética, salud, rendimiento, rehabilitación)'
+  }, {
+    key: 'prioridad_muscular',
+    label: '¿Qué grupos musculares te gustaría priorizar o desarrollar más?',
+    textarea: true,
+    rows: 3
+  }, {
+    key: 'lesiones_limitaciones',
+    label: 'Lesiones o limitaciones físicas',
+    textarea: true
+  }, {
+    key: 'dias_disponibles',
+    label: 'Días y horarios disponibles para entrenar'
+  }, {
+    key: 'lugar_entrenamiento',
+    label: 'Lugar / equipo disponible (gym completo, casa, poco equipo…)'
+  }]
+}];
+
+function SelfSignupOnboarding({
+  authUser,
+  coached,
+  onDone,
+  onLogout
+}) {
+  const [step, setStep] = React.useState('ficha'); // 'ficha' | 'expediente'
+  const [f, setF] = React.useState({
+    name: '',
+    sex: 'Femenino',
+    birth_date: '',
+    height_cm: '',
+    weight_kg: '',
+    goal: 'Déficit moderado',
+    activity_level: 'Moderado'
+  });
+  const [exp, setExp] = React.useState({
+    clinicos: {},
+    dieteticos: {},
+    estilo_vida: {},
+    salud_deportiva: {},
+    entrenamiento: {}
+  });
+  const [labFile, setLabFile] = React.useState(null);
+  const [busy, setBusy] = React.useState(false);
+  const [err, setErr] = React.useState('');
+  const set = k => e => setF({
+    ...f,
+    [k]: e.target.value
+  });
+  const setExpField = (sectionKey, fieldKey) => e => setExp(prev => ({
+    ...prev,
+    [sectionKey]: {
+      ...prev[sectionKey],
+      [fieldKey]: e.target.value
+    }
+  }));
+  // Pacientes "self_managed" (armar su propio plan) siguen con el flujo
+  // corto de siempre -- el expediente a distancia es para pacientes
+  // "coached" que su coach va a revisar y aprobar.
+  const saveSelfManaged = async () => {
+    if (!f.name.trim()) return setErr('Escribe tu nombre');
+    setBusy(true);
+    setErr('');
+    await window.CB_SUPA.from('profiles').upsert({
+      id: authUser.id,
+      email: authUser.email,
+      full_name: f.name.trim(),
+      role: 'patient'
+    });
+    const {
+      error
+    } = await window.CB_SUPA.from('patients').insert({
+      id: authUser.id,
+      coach_id: CB_SELF_MANAGED_COACH_ID,
+      account_mode: 'self_managed',
+      approval_status: 'pending',
+      sex: f.sex,
+      birth_date: f.birth_date || null,
+      height_cm: parseFloat(f.height_cm) || null,
+      weight_kg: parseFloat(f.weight_kg) || null,
+      goal: f.goal,
+      activity_level: f.activity_level,
+      status: 'active',
+      start_date: CB.TODAY,
+      services: 'ambos'
+    });
+    setBusy(false);
+    if (error) {
+      setErr(error.message);
+      return;
+    }
+    try {
+      localStorage.removeItem('cb_signup_intent');
+    } catch (e) {}
+    onDone();
+  };
+  const goNext = () => {
+    if (!f.name.trim()) return setErr('Escribe tu nombre');
+    setErr('');
+    if (coached) setStep('expediente');else saveSelfManaged();
+  };
+  const finishCoached = async () => {
+    setBusy(true);
+    setErr('');
+    await window.CB_SUPA.from('profiles').upsert({
+      id: authUser.id,
+      email: authUser.email,
+      full_name: f.name.trim(),
+      role: 'patient'
+    });
+    let labPath = null;
+    if (labFile) {
+      const up = await window.CBS.uploadLabResultFile(authUser.id, labFile);
+      if (up.error) {
+        setBusy(false);
+        setErr('No se pudo subir tu estudio: ' + up.error);
+        return;
+      }
+      labPath = up.path;
+    }
+    const {
+      error: pErr
+    } = await window.CB_SUPA.from('patients').upsert({
+      id: authUser.id,
+      coach_id: CB_SELF_MANAGED_COACH_ID,
+      account_mode: 'coached',
+      approval_status: 'pending',
+      sex: f.sex,
+      birth_date: f.birth_date || null,
+      height_cm: parseFloat(f.height_cm) || null,
+      weight_kg: parseFloat(f.weight_kg) || null,
+      goal: f.goal,
+      activity_level: f.activity_level,
+      status: 'active',
+      start_date: CB.TODAY,
+      services: 'ambos'
+    }, {
+      onConflict: 'id'
+    });
+    if (pErr) {
+      setBusy(false);
+      setErr(pErr.message);
+      return;
+    }
+    const sections = {
+      clinicos: exp.clinicos || {},
+      dieteticos: exp.dieteticos || {},
+      estilo_vida: exp.estilo_vida || {},
+      salud_deportiva: exp.salud_deportiva || {},
+      entrenamiento: exp.entrenamiento || {},
+      bioquimicos: labPath ? {
+        archivo_url: labPath,
+        archivo_nombre: labFile.name
+      } : {}
+    };
+    const {
+      error: cErr
+    } = await window.CB_SUPA.from('clinical_records').upsert({
+      patient_id: authUser.id,
+      coach_id: CB_SELF_MANAGED_COACH_ID,
+      ...sections,
+      updated_at: new Date().toISOString()
+    }, {
+      onConflict: 'patient_id'
+    });
+    setBusy(false);
+    if (cErr) {
+      setErr('Tu ficha se guardó, pero no se pudo guardar tu expediente: ' + cErr.message);
+      return;
+    }
+    try {
+      localStorage.removeItem('cb_signup_intent');
+    } catch (e) {}
+    onDone();
+  };
+  const renderExpField = (sectionKey, fld) => {
+    const value = (exp[sectionKey] && exp[sectionKey][fld.key]) || '';
+    const input = fld.textarea ? React.createElement(TextArea, {
+      value: value,
+      rows: fld.rows || 2,
+      onChange: setExpField(sectionKey, fld.key)
+    }) : fld.select ? React.createElement(Select, {
+      options: fld.options,
+      value: value,
+      onChange: setExpField(sectionKey, fld.key)
+    }) : React.createElement(TextInput, {
+      value: value,
+      onChange: setExpField(sectionKey, fld.key)
+    });
+    return React.createElement(Field, {
+      key: fld.key,
+      label: fld.label
+    }, input);
+  };
+  const renderExpSection = s => React.createElement(Card, {
+    key: s.key,
+    style: {
+      marginBottom: 14
+    }
+  }, React.createElement(SectionTitle, null, s.title), React.createElement("div", {
+    style: {
+      display: 'flex',
+      flexDirection: 'column',
+      gap: 10
+    }
+  }, s.fields.map(fld => renderExpField(s.key, fld))));
+  const fichaCard = /*#__PURE__*/React.createElement(Card, null, /*#__PURE__*/React.createElement(Field, {
+    label: "Tu nombre"
+  }, /*#__PURE__*/React.createElement(TextInput, {
+    value: f.name,
+    onChange: set('name'),
+    placeholder: "Nombre completo"
+  })), /*#__PURE__*/React.createElement("div", {
+    style: {
+      display: 'grid',
+      gridTemplateColumns: '1fr 1fr',
+      gap: 12,
+      marginTop: 12
+    }
+  }, /*#__PURE__*/React.createElement(Field, {
+    label: "Sexo"
+  }, /*#__PURE__*/React.createElement(Select, {
+    options: ['Femenino', 'Masculino'],
+    value: f.sex,
+    onChange: set('sex')
+  })), /*#__PURE__*/React.createElement(Field, {
+    label: "Fecha de nacimiento"
+  }, /*#__PURE__*/React.createElement(TextInput, {
+    type: "date",
+    value: f.birth_date,
+    onChange: set('birth_date')
+  })), /*#__PURE__*/React.createElement(Field, {
+    label: "Estatura (cm)"
+  }, /*#__PURE__*/React.createElement(TextInput, {
+    type: "number",
+    value: f.height_cm,
+    onChange: set('height_cm')
+  })), /*#__PURE__*/React.createElement(Field, {
+    label: "Peso actual (kg)"
+  }, /*#__PURE__*/React.createElement(TextInput, {
+    type: "number",
+    value: f.weight_kg,
+    onChange: set('weight_kg')
+  })), /*#__PURE__*/React.createElement(Field, {
+    label: "Objetivo",
+    style: {
+      gridColumn: '1/-1'
+    }
+  }, /*#__PURE__*/React.createElement(Select, {
+    options: ['Déficit leve', 'Déficit moderado', 'Déficit agresivo', 'Mantenimiento', 'Recomposición', 'Ganancia muscular'],
+    value: f.goal,
+    onChange: set('goal')
+  })), /*#__PURE__*/React.createElement(Field, {
+    label: "Nivel de actividad",
+    style: {
+      gridColumn: '1/-1'
+    }
+  }, /*#__PURE__*/React.createElement(Select, {
+    options: ['Sedentario', 'Ligero', 'Moderado', 'Alto', 'Muy activo'],
+    value: f.activity_level,
+    onChange: set('activity_level')
+  }))));
+  const bioquimicosCard = /*#__PURE__*/React.createElement(Card, {
+    style: {
+      marginBottom: 14
+    }
+  }, /*#__PURE__*/React.createElement(SectionTitle, null, "Estudios de laboratorio (opcional)"), /*#__PURE__*/React.createElement("p", {
+    style: {
+      fontSize: 12.5,
+      color: cbColors.zinc500,
+      margin: '0 0 10px'
+    }
+  }, "Si tienes an\xE1lisis de sangre recientes (glucosa, colesterol, etc.), sube el PDF o una foto aqu\xED. Si no los tienes a la mano, puedes omitir esto — tu coach te puede pedir que los subas despu\xE9s."), /*#__PURE__*/React.createElement("input", {
+    type: "file",
+    accept: "application/pdf,image/*",
+    onChange: e => setLabFile(e.target.files[0] || null)
+  }), labFile ? /*#__PURE__*/React.createElement("div", {
+    style: {
+      fontSize: 12.5,
+      color: cbColors.emerald900,
+      marginTop: 8
+    }
+  }, "📎 ", labFile.name) : null);
+  const errBox = err ? /*#__PURE__*/React.createElement("div", {
+    style: {
+      marginTop: 14,
+      background: cbColors.red100,
+      color: cbColors.red700,
+      fontSize: 13,
+      padding: '9px 13px',
+      borderRadius: 12
+    }
+  }, err) : null;
+  const body = step === 'ficha' ? /*#__PURE__*/React.createElement(React.Fragment, null, fichaCard, errBox, /*#__PURE__*/React.createElement(Btn, {
+    onClick: goNext,
+    disabled: busy,
+    style: {
+      width: '100%',
+      justifyContent: 'center',
+      marginTop: 16
+    }
+  }, busy ? 'Creando tu cuenta…' : coached ? 'Siguiente →' : 'Empezar')) : /*#__PURE__*/React.createElement(React.Fragment, null, PATIENT_EXPEDIENTE_SECTIONS.map(renderExpSection), bioquimicosCard, errBox, /*#__PURE__*/React.createElement("div", {
+    style: {
+      display: 'flex',
+      gap: 10,
+      marginTop: 4
+    }
+  }, /*#__PURE__*/React.createElement(Btn, {
+    variant: "outline",
+    onClick: () => setStep('ficha'),
+    disabled: busy
+  }, "← Atr\xE1s"), /*#__PURE__*/React.createElement(Btn, {
+    onClick: finishCoached,
+    disabled: busy,
+    style: {
+      flex: 1,
+      justifyContent: 'center'
+    }
+  }, busy ? 'Enviando…' : 'Enviar a mi coach ✓')));
+  return /*#__PURE__*/React.createElement("div", {
+    style: {
+      maxWidth: 460,
+      margin: '0 auto',
+      minHeight: '100vh',
+      background: cbColors.zinc50,
+      padding: '32px 20px'
+    }
+  }, /*#__PURE__*/React.createElement("div", {
+    style: {
+      textAlign: 'center',
+      marginBottom: 22
+    }
+  }, /*#__PURE__*/React.createElement("div", {
+    style: {
+      width: 52,
+      height: 52,
+      borderRadius: 16,
+      background: cbColors.emerald500,
+      color: '#fff',
+      display: 'inline-flex',
+      alignItems: 'center',
+      justifyContent: 'center',
+      fontWeight: 800,
+      fontSize: 24,
+      marginBottom: 10
+    }
+  }, "C"), /*#__PURE__*/React.createElement("h2", {
+    style: {
+      margin: '0 0 4px',
+      fontSize: 19
+    }
+  }, step === 'ficha' ? 'Vamos a armar tu cuenta' : 'Tu expediente inicial'), /*#__PURE__*/React.createElement("p", {
+    style: {
+      margin: 0,
+      fontSize: 13,
+      color: cbColors.zinc500
+    }
+  }, step === 'ficha' ? (coached ? "Unos datos básicos para empezar — después te vamos a pedir tu expediente inicial, así tu coach no tiene que preguntártelo en persona." : "Unos datos básicos para empezar -- tú armas tu propio plan a partir de aquí.") : "Contesta lo que puedas — no hay respuestas incorrectas. Tu coach va a revisar todo esto antes de armarte tu plan.")), body, /*#__PURE__*/React.createElement("div", {
+    style: {
+      textAlign: 'center',
+      marginTop: 16
+    }
+  }, /*#__PURE__*/React.createElement("button", {
+    onClick: onLogout,
+    style: {
+      border: 'none',
+      background: 'none',
+      color: cbColors.zinc400,
+      fontSize: 12.5,
+      cursor: 'pointer',
+      fontFamily: 'inherit'
+    }
+  }, "Cerrar sesi\xF3n")));
+}
+
+function FillExpedienteGate({
+  client,
+  onDone,
+  onLogout
+}) {
+  const [exp, setExp] = React.useState({
+    clinicos: {},
+    dieteticos: {},
+    estilo_vida: {},
+    salud_deportiva: {},
+    entrenamiento: {}
+  });
+  const [loaded, setLoaded] = React.useState(false);
+  const [labFile, setLabFile] = React.useState(null);
+  const [busy, setBusy] = React.useState(false);
+  const [err, setErr] = React.useState('');
+  // Fecha de nacimiento, talla y peso -- si la cuenta la creó el coach
+  // directamente, el paciente nunca pasó por la "ficha" donde se pide esto,
+  // así que se le pregunta aquí (precargado si ya lo tenía).
+  const [perfil, setPerfil] = React.useState({
+    birth_date: client.birth_date || '',
+    height_cm: client.height_cm != null ? String(client.height_cm) : '',
+    weight_kg: client.weight_kg != null ? String(client.weight_kg) : ''
+  });
+  const setPerfilField = k => e => setPerfil(prev => ({ ...prev, [k]: e.target.value }));
+  React.useEffect(() => {
+    window.CBS.getClinicalRecord(client.id).then(rec => {
+      setExp({
+        clinicos: (rec && rec.clinicos) || {},
+        dieteticos: (rec && rec.dieteticos) || {},
+        estilo_vida: (rec && rec.estilo_vida) || {},
+        salud_deportiva: (rec && rec.salud_deportiva) || {},
+        entrenamiento: (rec && rec.entrenamiento) || {}
+      });
+      setLoaded(true);
+    });
+  }, [client.id]);
+  const setExpField = (sectionKey, fieldKey) => e => setExp(prev => ({
+    ...prev,
+    [sectionKey]: {
+      ...prev[sectionKey],
+      [fieldKey]: e.target.value
+    }
+  }));
+  const renderExpField = (sectionKey, fld) => {
+    const value = (exp[sectionKey] && exp[sectionKey][fld.key]) || '';
+    const input = fld.textarea ? React.createElement(TextArea, {
+      value: value,
+      rows: fld.rows || 2,
+      onChange: setExpField(sectionKey, fld.key)
+    }) : fld.select ? React.createElement(Select, {
+      options: fld.options,
+      value: value,
+      onChange: setExpField(sectionKey, fld.key)
+    }) : React.createElement(TextInput, {
+      value: value,
+      onChange: setExpField(sectionKey, fld.key)
+    });
+    return React.createElement(Field, {
+      key: fld.key,
+      label: fld.label
+    }, input);
+  };
+  const renderExpSection = s => React.createElement(Card, {
+    key: s.key,
+    style: {
+      marginBottom: 14
+    }
+  }, React.createElement(SectionTitle, null, s.title), React.createElement("div", {
+    style: {
+      display: 'flex',
+      flexDirection: 'column',
+      gap: 10
+    }
+  }, s.fields.map(fld => renderExpField(s.key, fld))));
+  // Paciente "solo entrenamiento" -- no se le pide nada de nutrición. Las
+  // demás secciones se dejan (clínicos/estilo de vida/salud deportiva
+  // también importan para entrenar seguro).
+  const visibleSections = PATIENT_EXPEDIENTE_SECTIONS.filter(s => !(client.services === 'entreno' && s.key === 'dieteticos'));
+  const finish = async () => {
+    setBusy(true);
+    setErr('');
+    let labPath = null;
+    if (labFile) {
+      const up = await window.CBS.uploadLabResultFile(client.id, labFile);
+      if (up.error) {
+        setBusy(false);
+        setErr('No se pudo subir tu estudio: ' + up.error);
+        return;
+      }
+      labPath = up.path;
+    }
+    const resPerfil = await window.CBS.updatePatientAntropometricos(perfil.birth_date, perfil.height_cm, perfil.weight_kg);
+    if (resPerfil.error) {
+      setBusy(false);
+      setErr(resPerfil.error);
+      return;
+    }
+    const sections = {
+      clinicos: exp.clinicos || {},
+      dieteticos: exp.dieteticos || {},
+      estilo_vida: exp.estilo_vida || {},
+      salud_deportiva: exp.salud_deportiva || {},
+      entrenamiento: exp.entrenamiento || {}
+    };
+    if (labPath) sections.bioquimicos = {
+      archivo_url: labPath,
+      archivo_nombre: labFile.name
+    };
+    const res = await window.CBS.saveClinicalRecord(client.id, client.coach_id, sections);
+    if (res.error) {
+      setBusy(false);
+      setErr(res.error);
+      return;
+    }
+    const res2 = await window.CBS.markExpedienteSubmitted(client.id);
+    setBusy(false);
+    if (res2.error) {
+      setErr(res2.error);
+      return;
+    }
+    onDone();
+  };
+  const outerStyle = {
+    maxWidth: 460,
+    margin: '0 auto',
+    minHeight: '100vh',
+    background: cbColors.zinc50,
+    padding: '32px 20px'
+  };
+  if (!loaded) {
+    return /*#__PURE__*/React.createElement("div", {
+      style: {
+        ...outerStyle,
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        color: cbColors.zinc400,
+        fontSize: 13.5
+      }
+    }, "Cargando…");
+  }
+  const perfilCard = /*#__PURE__*/React.createElement(Card, {
+    style: {
+      marginBottom: 14
+    }
+  }, /*#__PURE__*/React.createElement(SectionTitle, null, "Datos personales"), /*#__PURE__*/React.createElement("div", {
+    style: {
+      display: 'flex',
+      flexDirection: 'column',
+      gap: 10
+    }
+  }, /*#__PURE__*/React.createElement(Field, {
+    label: 'Fecha de nacimiento' + (CB.ageFrom(perfil.birth_date) != null ? ' · ' + CB.ageFrom(perfil.birth_date) + ' años' : '')
+  }, /*#__PURE__*/React.createElement(TextInput, {
+    type: "date",
+    value: perfil.birth_date,
+    onChange: setPerfilField('birth_date')
+  })), /*#__PURE__*/React.createElement(Field, {
+    label: "Estatura (cm)"
+  }, /*#__PURE__*/React.createElement(NumInput, {
+    value: perfil.height_cm,
+    onChange: setPerfilField('height_cm')
+  })), /*#__PURE__*/React.createElement(Field, {
+    label: "Peso (kg)"
+  }, /*#__PURE__*/React.createElement(NumInput, {
+    step: "0.1",
+    value: perfil.weight_kg,
+    onChange: setPerfilField('weight_kg')
+  }))));
+  const bioquimicosCard = /*#__PURE__*/React.createElement(Card, {
+    style: {
+      marginBottom: 14
+    }
+  }, /*#__PURE__*/React.createElement(SectionTitle, null, "Estudios de laboratorio (opcional)"), /*#__PURE__*/React.createElement("p", {
+    style: {
+      fontSize: 12.5,
+      color: cbColors.zinc500,
+      margin: '0 0 10px'
+    }
+  }, "Si tienes an\xE1lisis de sangre recientes (glucosa, colesterol, etc.), sube el PDF o una foto aqu\xED. Si no los tienes a la mano, puedes omitir esto — tu coach te puede pedir que los subas despu\xE9s."), /*#__PURE__*/React.createElement("input", {
+    type: "file",
+    accept: "application/pdf,image/*",
+    onChange: e => setLabFile(e.target.files[0] || null)
+  }), labFile ? /*#__PURE__*/React.createElement("div", {
+    style: {
+      fontSize: 12.5,
+      color: cbColors.emerald900,
+      marginTop: 8
+    }
+  }, "📎 ", labFile.name) : null);
+  const errBox = err ? /*#__PURE__*/React.createElement("div", {
+    style: {
+      marginTop: 14,
+      background: cbColors.red100,
+      color: cbColors.red700,
+      fontSize: 13,
+      padding: '9px 13px',
+      borderRadius: 12
+    }
+  }, err) : null;
+  return /*#__PURE__*/React.createElement("div", {
+    style: outerStyle
+  }, /*#__PURE__*/React.createElement("div", {
+    style: {
+      textAlign: 'center',
+      marginBottom: 22
+    }
+  }, /*#__PURE__*/React.createElement("div", {
+    style: {
+      width: 52,
+      height: 52,
+      borderRadius: 16,
+      background: cbColors.emerald500,
+      color: '#fff',
+      display: 'inline-flex',
+      alignItems: 'center',
+      justifyContent: 'center',
+      fontWeight: 800,
+      fontSize: 24,
+      marginBottom: 10
+    }
+  }, "C"), /*#__PURE__*/React.createElement("h2", {
+    style: {
+      margin: '0 0 4px',
+      fontSize: 19
+    }
+  }, "Tu coach pidi\xF3 tu expediente"), /*#__PURE__*/React.createElement("p", {
+    style: {
+      margin: 0,
+      fontSize: 13,
+      color: cbColors.zinc500
+    }
+  }, "Contesta lo que puedas — no hay respuestas incorrectas. Esto ayuda a tu coach a armarte tu plan sin tener que preguntarte todo en persona.")), perfilCard, visibleSections.map(renderExpSection), bioquimicosCard, errBox, /*#__PURE__*/React.createElement(Btn, {
+    onClick: finish,
+    disabled: busy,
+    style: {
+      width: '100%',
+      justifyContent: 'center',
+      marginTop: 4
+    }
+  }, busy ? 'Enviando…' : 'Enviar a mi coach ✓'), /*#__PURE__*/React.createElement("div", {
+    style: {
+      textAlign: 'center',
+      marginTop: 16
+    }
+  }, /*#__PURE__*/React.createElement("button", {
+    onClick: onLogout,
+    style: {
+      border: 'none',
+      background: 'none',
+      color: cbColors.zinc400,
+      fontSize: 12.5,
+      cursor: 'pointer',
+      fontFamily: 'inherit'
+    }
+  }, "Cerrar sesi\xF3n")));
+}
+
+
+function PushBell({
+  userId
+}) {
+  const [status, setStatus] = React.useState('checking');
+  const [busy, setBusy] = React.useState(false);
+  React.useEffect(() => {
+    setStatus(window.CBS.pushPermissionStatus());
+  }, []);
+  if (status === 'unsupported') return null; // navegador viejo o Safari sin PWA instalada — no mostramos nada, no hay nada que el usuario pueda hacer
+  const activar = async () => {
+    // OJO: antes también se saltaba esto si status === 'granted' -- pero ese
+    // status es el permiso del NAVEGADOR (persiste para siempre en cuanto se
+    // concede una vez), no si la suscripción de verdad quedó guardada en
+    // push_subscriptions. Si el guardado falló (ej. permisos de la tabla) el
+    // botón se quedaba mostrando "activado" para siempre sin forma de
+    // reintentar. Ahora siempre reintenta el guardado al dar clic -- es
+    // seguro repetirlo (upsert por endpoint).
+    if (busy) return;
+    setBusy(true);
+    const {
+      error
+    } = await window.CBS.enablePushNotifications(userId);
+    setBusy(false);
+    setStatus(window.CBS.pushPermissionStatus());
+    if (error) alert('No se pudieron activar las notificaciones: ' + error);
+  };
+  const label = status === 'granted' ? 'Notificaciones activadas' : status === 'denied' ? 'Notificaciones bloqueadas — actívalas desde los ajustes del navegador' : 'Activar notificaciones';
+  return /*#__PURE__*/React.createElement("button", {
+    onClick: activar,
+    title: label,
+    disabled: status === 'denied' || busy,
+    style: {
+      border: '1px solid ' + cbColors.zinc200,
+      background: status === 'granted' ? cbColors.emerald50 : '#fff',
+      borderRadius: 9999,
+      width: 38,
+      height: 38,
+      cursor: status === 'denied' ? 'default' : 'pointer',
+      fontSize: 15,
+      opacity: status === 'denied' ? 0.5 : 1
+    }
+  }, status === 'granted' ? "\uD83D\uDD14" : "\uD83D\uDD15");
+}
+function PBar({
+  value,
+  max = 100,
+  color = cbColors.emerald500,
+  height = 8
+}) {
+  const pct = Math.max(0, Math.min(100, max ? value / max * 100 : 0));
+  return /*#__PURE__*/React.createElement("div", {
+    style: {
+      background: cbColors.zinc100,
+      borderRadius: 9999,
+      height,
+      overflow: 'hidden'
+    }
+  }, /*#__PURE__*/React.createElement("div", {
+    style: {
+      width: pct + '%',
+      height: '100%',
+      background: color,
+      borderRadius: 9999,
+      transition: 'width .4s ease'
+    }
+  }));
+}
+function Ring({
+  value,
+  max,
+  size = 96,
+  stroke = 9,
+  color = cbColors.emerald500,
+  label,
+  sub
+}) {
+  const r = (size - stroke) / 2,
+    c = 2 * Math.PI * r;
+  const pct = Math.max(0, Math.min(1, max ? value / max : 0));
+  return /*#__PURE__*/React.createElement("div", {
+    style: {
+      position: 'relative',
+      width: size,
+      height: size,
+      flexShrink: 0
+    }
+  }, /*#__PURE__*/React.createElement("svg", {
+    width: size,
+    height: size
+  }, /*#__PURE__*/React.createElement("circle", {
+    cx: size / 2,
+    cy: size / 2,
+    r: r,
+    fill: "none",
+    stroke: cbColors.zinc100,
+    strokeWidth: stroke
+  }), /*#__PURE__*/React.createElement("circle", {
+    cx: size / 2,
+    cy: size / 2,
+    r: r,
+    fill: "none",
+    stroke: color,
+    strokeWidth: stroke,
+    strokeLinecap: "round",
+    strokeDasharray: c,
+    strokeDashoffset: c * (1 - pct),
+    transform: `rotate(-90 ${size / 2} ${size / 2})`,
+    style: {
+      transition: 'stroke-dashoffset .5s ease'
+    }
+  })), /*#__PURE__*/React.createElement("div", {
+    style: {
+      position: 'absolute',
+      inset: 0,
+      display: 'flex',
+      flexDirection: 'column',
+      alignItems: 'center',
+      justifyContent: 'center'
+    }
+  }, /*#__PURE__*/React.createElement("div", {
+    style: {
+      fontSize: size * 0.2,
+      fontWeight: 800,
+      color: cbColors.zinc900,
+      lineHeight: 1
+    }
+  }, label), sub ? /*#__PURE__*/React.createElement("div", {
+    style: {
+      fontSize: size * 0.105,
+      color: cbColors.zinc500,
+      marginTop: 2
+    }
+  }, sub) : null));
+}
+function Stat({
+  icon,
+  value,
+  label,
+  tone,
+  delta
+}) {
+  return /*#__PURE__*/React.createElement(Card, {
+    pad: 16,
+    style: {
+      display: 'flex',
+      gap: 12,
+      alignItems: 'center',
+      minWidth: 0
+    }
+  }, /*#__PURE__*/React.createElement("div", {
+    style: {
+      width: 40,
+      height: 40,
+      borderRadius: 12,
+      background: tone || cbColors.emerald50,
+      display: 'flex',
+      alignItems: 'center',
+      justifyContent: 'center',
+      fontSize: 19,
+      flexShrink: 0
+    }
+  }, icon), /*#__PURE__*/React.createElement("div", {
+    style: {
+      minWidth: 0
+    }
+  }, /*#__PURE__*/React.createElement("div", {
+    style: {
+      fontSize: 19,
+      fontWeight: 800,
+      color: cbColors.zinc900,
+      lineHeight: 1.15,
+      display: 'flex',
+      alignItems: 'baseline',
+      gap: 6
+    }
+  }, value, delta ? /*#__PURE__*/React.createElement("span", {
+    style: {
+      fontSize: 12,
+      fontWeight: 700,
+      color: delta.startsWith('-') ? cbColors.emerald600 : delta.startsWith('+') ? cbColors.red : cbColors.zinc400
+    }
+  }, delta) : null), /*#__PURE__*/React.createElement("div", {
+    style: {
+      fontSize: 12,
+      color: cbColors.zinc500,
+      whiteSpace: 'nowrap',
+      overflow: 'hidden',
+      textOverflow: 'ellipsis'
+    }
+  }, label)));
+}
+
+/* ── Formularios ── */
+function Field({
+  label,
+  children,
+  style
+}) {
+  return /*#__PURE__*/React.createElement("label", {
+    style: {
+      display: 'block',
+      ...style
+    }
+  }, /*#__PURE__*/React.createElement("div", {
+    style: {
+      fontSize: 12,
+      fontWeight: 600,
+      color: cbColors.zinc500,
+      marginBottom: 5,
+      letterSpacing: '0.02em'
+    }
+  }, label), children);
+}
+function getInputStyle() {
+  return {
+    width: '100%',
+    boxSizing: 'border-box',
+    padding: '9px 13px',
+    borderRadius: 12,
+    border: '1px solid ' + cbColors.zinc200,
+    fontSize: 14,
+    fontFamily: 'inherit',
+    color: cbColors.zinc900,
+    background: cbColors.inputBg,
+    outline: 'none'
+  };
+}
+function TextInput(props) {
+  return /*#__PURE__*/React.createElement("input", _extends({}, props, {
+    style: {
+      ...getInputStyle(),
+      ...props.style
+    }
+  }));
+}
+function NumInput(props) {
+  return /*#__PURE__*/React.createElement("input", _extends({
+    type: "number"
+  }, props, {
+    style: {
+      ...getInputStyle(),
+      ...props.style
+    }
+  }));
+}
+function Select({
+  options,
+  value,
+  onChange,
+  style
+}) {
+  return /*#__PURE__*/React.createElement("select", {
+    value: value,
+    onChange: onChange,
+    style: {
+      ...getInputStyle(),
+      appearance: 'auto',
+      ...style
+    }
+  }, options.map(o => Array.isArray(o) ? /*#__PURE__*/React.createElement("option", {
+    key: o[0],
+    value: o[0]
+  }, o[1]) : /*#__PURE__*/React.createElement("option", {
+    key: o,
+    value: o
+  }, o)));
+}
+function TextArea(props) {
+  return /*#__PURE__*/React.createElement("textarea", _extends({
+    rows: props.rows || 3
+  }, props, {
+    style: {
+      ...getInputStyle(),
+      resize: 'vertical',
+      ...props.style
+    }
+  }));
+}
+function Modal({
+  title,
+  children,
+  onClose,
+  width = 560,
+  footer
+}) {
+  const [pos, setPos] = React.useState({
+    x: 0,
+    y: 0
+  });
+  const dragRef = React.useRef(null);
+  const onDragMove = e => {
+    if (!dragRef.current) return;
+    if (e.touches) e.preventDefault();
+    const point = e.touches ? e.touches[0] : e;
+    setPos({
+      x: dragRef.current.origX + (point.clientX - dragRef.current.startX),
+      y: dragRef.current.origY + (point.clientY - dragRef.current.startY)
+    });
+  };
+  const onDragEnd = () => {
+    dragRef.current = null;
+    document.removeEventListener('mousemove', onDragMove);
+    document.removeEventListener('mouseup', onDragEnd);
+    document.removeEventListener('touchmove', onDragMove);
+    document.removeEventListener('touchend', onDragEnd);
+  };
+  const onDragStart = e => {
+    const point = e.touches ? e.touches[0] : e;
+    dragRef.current = {
+      startX: point.clientX,
+      startY: point.clientY,
+      origX: pos.x,
+      origY: pos.y
+    };
+    document.addEventListener('mousemove', onDragMove);
+    document.addEventListener('mouseup', onDragEnd);
+    document.addEventListener('touchmove', onDragMove, {
+      passive: false
+    });
+    document.addEventListener('touchend', onDragEnd);
+  };
+  return /*#__PURE__*/React.createElement("div", {
+    onClick: onClose,
+    style: {
+      position: 'fixed',
+      inset: 0,
+      background: 'rgba(0,0,0,0.4)',
+      zIndex: 100,
+      display: 'flex',
+      alignItems: 'center',
+      justifyContent: 'center',
+      padding: 16
+    }
+  }, /*#__PURE__*/React.createElement("div", {
+    onClick: e => e.stopPropagation(),
+    style: {
+      background: '#fff',
+      borderRadius: 20,
+      width: '100%',
+      maxWidth: width,
+      maxHeight: '88vh',
+      display: 'flex',
+      flexDirection: 'column',
+      boxShadow: '0 24px 64px rgba(0,0,0,0.25)',
+      transform: `translate(${pos.x}px, ${pos.y}px)`
+    }
+  }, /*#__PURE__*/React.createElement("div", {
+    onMouseDown: onDragStart,
+    onTouchStart: onDragStart,
+    title: "Arrastra para mover esta ventana",
+    style: {
+      display: 'flex',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      padding: '18px 24px 12px 24px',
+      cursor: 'move',
+      userSelect: 'none'
+    }
+  }, /*#__PURE__*/React.createElement("h3", {
+    style: {
+      margin: 0,
+      fontSize: 17,
+      fontWeight: 700
+    }
+  }, "\u2630\uFE0E ", title), /*#__PURE__*/React.createElement("button", {
+    onMouseDown: e => e.stopPropagation(),
+    onTouchStart: e => e.stopPropagation(),
+    onClick: onClose,
+    style: {
+      border: 'none',
+      background: cbColors.zinc100,
+      borderRadius: 9999,
+      width: 30,
+      height: 30,
+      cursor: 'pointer',
+      fontSize: 14,
+      color: cbColors.zinc600
+    }
+  }, "\u2715")), /*#__PURE__*/React.createElement("div", {
+    style: {
+      padding: '6px 24px 20px 24px',
+      overflowY: 'auto'
+    }
+  }, children), footer ? /*#__PURE__*/React.createElement("div", {
+    style: {
+      padding: '14px 24px',
+      borderTop: '1px solid ' + cbColors.zinc100,
+      display: 'flex',
+      justifyContent: 'flex-end',
+      gap: 10
+    }
+  }, footer) : null));
+}
+function Tabs({
+  tabs,
+  active,
+  onChange,
+  style
+}) {
+  return /*#__PURE__*/React.createElement("div", {
+    style: {
+      display: 'flex',
+      gap: 4,
+      background: cbColors.zinc100,
+      borderRadius: 9999,
+      padding: 4,
+      overflowX: 'auto',
+      ...style
+    }
+  }, tabs.map(t => /*#__PURE__*/React.createElement("button", {
+    key: t.id,
+    onClick: () => onChange(t.id),
+    style: {
+      border: 'none',
+      cursor: 'pointer',
+      padding: '7px 16px',
+      borderRadius: 9999,
+      fontSize: 13,
+      fontWeight: 600,
+      fontFamily: 'inherit',
+      whiteSpace: 'nowrap',
+      background: active === t.id ? cbColors.cardBg : 'transparent',
+      color: active === t.id ? cbColors.zinc900 : cbColors.zinc500,
+      boxShadow: active === t.id ? '0 1px 4px rgba(0,0,0,0.08)' : 'none'
+    }
+  }, t.label)));
+}
+function Empty({
+  icon,
+  title,
+  sub,
+  action
+}) {
+  return /*#__PURE__*/React.createElement("div", {
+    style: {
+      textAlign: 'center',
+      padding: '36px 20px',
+      color: cbColors.zinc500
+    }
+  }, /*#__PURE__*/React.createElement("div", {
+    style: {
+      fontSize: 34,
+      marginBottom: 8
+    }
+  }, icon), /*#__PURE__*/React.createElement("div", {
+    style: {
+      fontWeight: 700,
+      color: cbColors.zinc700,
+      fontSize: 15
+    }
+  }, title), sub ? /*#__PURE__*/React.createElement("div", {
+    style: {
+      fontSize: 13,
+      marginTop: 4,
+      maxWidth: 360,
+      marginLeft: 'auto',
+      marginRight: 'auto'
+    }
+  }, sub) : null, action ? /*#__PURE__*/React.createElement("div", {
+    style: {
+      marginTop: 14
+    }
+  }, action) : null);
+}
+
+/* ── Gráficas SVG ── */
+function LineChart({
+  data,
+  width = 560,
+  height = 180,
+  color = cbColors.emerald500,
+  unit = '',
+  goal,
+  yFmt
+}) {
+  if (!data || data.length < 2) return /*#__PURE__*/React.createElement(Empty, {
+    icon: "\uD83D\uDCC8",
+    title: "Sin datos suficientes"
+  });
+  const pad = {
+    l: 42,
+    r: 10,
+    t: 12,
+    b: 24
+  };
+  const xs = data.map((_, i) => i);
+  const ys = data.map(d => d.y);
+  const ymin = Math.min(...ys, goal ?? Infinity),
+    ymax = Math.max(...ys, goal ?? -Infinity);
+  const yr = ymax - ymin || 1;
+  const X = i => pad.l + i / (xs.length - 1) * (width - pad.l - pad.r);
+  const Y = v => pad.t + (1 - (v - ymin) / yr) * (height - pad.t - pad.b);
+  const path = data.map((d, i) => (i ? 'L' : 'M') + X(i).toFixed(1) + ',' + Y(d.y).toFixed(1)).join(' ');
+  const area = path + ` L${X(xs.length - 1).toFixed(1)},${height - pad.b} L${pad.l},${height - pad.b} Z`;
+  const ticks = [ymin, ymin + yr / 2, ymax];
+  const fmt = yFmt || (v => Math.round(v * 10) / 10);
+  const lblEvery = Math.ceil(data.length / 6);
+  return /*#__PURE__*/React.createElement("svg", {
+    width: "100%",
+    viewBox: `0 0 ${width} ${height}`,
+    style: {
+      display: 'block'
+    }
+  }, ticks.map((t, i) => /*#__PURE__*/React.createElement("g", {
+    key: i
+  }, /*#__PURE__*/React.createElement("line", {
+    x1: pad.l,
+    x2: width - pad.r,
+    y1: Y(t),
+    y2: Y(t),
+    stroke: cbColors.zinc100,
+    strokeWidth: "1"
+  }), /*#__PURE__*/React.createElement("text", {
+    x: pad.l - 7,
+    y: Y(t) + 4,
+    textAnchor: "end",
+    fontSize: "10.5",
+    fill: cbColors.zinc400
+  }, fmt(t)))), goal != null ? /*#__PURE__*/React.createElement("line", {
+    x1: pad.l,
+    x2: width - pad.r,
+    y1: Y(goal),
+    y2: Y(goal),
+    stroke: cbColors.violet500,
+    strokeWidth: "1.5",
+    strokeDasharray: "5 4"
+  }) : null, /*#__PURE__*/React.createElement("path", {
+    d: area,
+    fill: color,
+    opacity: "0.08"
+  }), /*#__PURE__*/React.createElement("path", {
+    d: path,
+    fill: "none",
+    stroke: color,
+    strokeWidth: "2.5",
+    strokeLinecap: "round"
+  }), data.map((d, i) => i % lblEvery === 0 || i === data.length - 1 ? /*#__PURE__*/React.createElement("text", {
+    key: i,
+    x: X(i),
+    y: height - 7,
+    textAnchor: "middle",
+    fontSize: "10.5",
+    fill: cbColors.zinc400
+  }, d.x) : null), /*#__PURE__*/React.createElement("circle", {
+    cx: X(xs.length - 1),
+    cy: Y(ys[ys.length - 1]),
+    r: "4",
+    fill: color,
+    stroke: cbColors.cardBg,
+    strokeWidth: "2"
+  }));
+}
+function BarChart({
+  data,
+  width = 560,
+  height = 180,
+  color = cbColors.emerald500,
+  highlightLast = true,
+  yFmt
+}) {
+  if (!data || !data.length) return /*#__PURE__*/React.createElement(Empty, {
+    icon: "\uD83D\uDCCA",
+    title: "Sin datos"
+  });
+  const pad = {
+    l: 48,
+    r: 8,
+    t: 14,
+    b: 24
+  };
+  const ymax = Math.max(...data.map(d => d.y)) || 1;
+  const bw = (width - pad.l - pad.r) / data.length;
+  const Y = v => pad.t + (1 - v / ymax) * (height - pad.t - pad.b);
+  const fmt = yFmt || (v => v >= 1000 ? Math.round(v / 100) / 10 + 'k' : Math.round(v));
+  return /*#__PURE__*/React.createElement("svg", {
+    width: "100%",
+    viewBox: `0 0 ${width} ${height}`,
+    style: {
+      display: 'block'
+    }
+  }, [ymax / 2, ymax].map((t, i) => /*#__PURE__*/React.createElement("g", {
+    key: i
+  }, /*#__PURE__*/React.createElement("line", {
+    x1: pad.l,
+    x2: width - pad.r,
+    y1: Y(t),
+    y2: Y(t),
+    stroke: cbColors.zinc100
+  }), /*#__PURE__*/React.createElement("text", {
+    x: pad.l - 7,
+    y: Y(t) + 4,
+    textAnchor: "end",
+    fontSize: "10.5",
+    fill: cbColors.zinc400
+  }, fmt(t)))), data.map((d, i) => {
+    const last = i === data.length - 1;
+    return /*#__PURE__*/React.createElement("g", {
+      key: i
+    }, /*#__PURE__*/React.createElement("rect", {
+      x: pad.l + i * bw + bw * 0.18,
+      width: bw * 0.64,
+      y: Y(d.y),
+      height: Math.max(2, height - pad.b - Y(d.y)),
+      rx: "5",
+      fill: d.color || (highlightLast && last ? cbColors.violet500 : color),
+      opacity: d.dim ? 0.35 : 1
+    }), /*#__PURE__*/React.createElement("text", {
+      x: pad.l + i * bw + bw / 2,
+      y: height - 7,
+      textAnchor: "middle",
+      fontSize: "10.5",
+      fill: cbColors.zinc400
+    }, d.x), /*#__PURE__*/React.createElement("text", {
+      x: pad.l + i * bw + bw / 2,
+      y: Y(d.y) - 5,
+      textAnchor: "middle",
+      fontSize: "10",
+      fontWeight: "700",
+      fill: cbColors.zinc600
+    }, fmt(d.y)));
+  }));
+}
+function RadarChart({
+  axes,
+  width = 320,
+  height = 320,
+  color = cbColors.emerald500,
+  targetColor = cbColors.violet500,
+  perAxisScale = false
+}) {
+  if (!axes || axes.length < 3) return /*#__PURE__*/React.createElement(Empty, {
+    icon: "\uD83D\uDD78\uFE0F",
+    title: perAxisScale ? "Se necesitan al menos 3 pruebas con normativo" : "Se necesitan al menos 3 grupos musculares"
+  });
+  const cx = width / 2,
+    cy = height / 2;
+  const maxR = Math.min(width, height) / 2 - 44;
+  const globalMaxVal = Math.max(1, ...axes.map(a => Math.max(a.value || 0, a.target || 0)));
+  // perAxisScale: cada eje normaliza contra su propio m\u00E1ximo (valor vs. normativo),
+  // en vez de un maxVal global -- necesario cuando los ejes mezclan unidades
+  // distintas (ej. kg/kg relativo vs. m/s), caso de la bater\u00EDa de pruebas f\u00EDsicas.
+  // El uso original ("Balance muscular", mismo maxVal global) no cambia.
+  const axisMaxFor = i => perAxisScale ? Math.max(1e-6, axes[i].value || 0, axes[i].target || 0) : globalMaxVal;
+  const n = axes.length;
+  const angleFor = i => -Math.PI / 2 + i * (2 * Math.PI / n);
+  const pointFor = (i, val) => {
+    const r = Math.max(0, Math.min(1, val / axisMaxFor(i))) * maxR;
+    const a = angleFor(i);
+    return [cx + r * Math.cos(a), cy + r * Math.sin(a)];
+  };
+  const ringLevels = [0.25, 0.5, 0.75, 1];
+  const valuePoly = axes.map((a, i) => pointFor(i, a.value || 0)).map(p => p.join(',')).join(' ');
+  const hasTargets = axes.some(a => a.target != null);
+  const targetPoly = hasTargets ? axes.map((a, i) => pointFor(i, a.target != null ? a.target : 0)).map(p => p.join(',')).join(' ') : null;
+  return /*#__PURE__*/React.createElement("svg", {
+    width: "100%",
+    viewBox: `0 0 ${width} ${height}`,
+    style: {
+      display: 'block'
+    }
+  }, ringLevels.map((lvl, i) => /*#__PURE__*/React.createElement("polygon", {
+    key: i,
+    points: axes.map((a, ai) => {
+      const r = lvl * maxR;
+      const ang = angleFor(ai);
+      return cx + r * Math.cos(ang) + ',' + (cy + r * Math.sin(ang));
+    }).join(' '),
+    fill: "none",
+    stroke: cbColors.zinc100,
+    strokeWidth: "1"
+  })), axes.map((a, i) => {
+    const [x, y] = pointFor(i, axisMaxFor(i));
+    return /*#__PURE__*/React.createElement("line", {
+      key: i,
+      x1: cx,
+      y1: cy,
+      x2: x,
+      y2: y,
+      stroke: cbColors.zinc100,
+      strokeWidth: "1"
+    });
+  }), hasTargets ? /*#__PURE__*/React.createElement("polygon", {
+    points: targetPoly,
+    fill: "none",
+    stroke: targetColor,
+    strokeWidth: "1.5",
+    strokeDasharray: "5 4"
+  }) : null, /*#__PURE__*/React.createElement("polygon", {
+    points: valuePoly,
+    fill: color,
+    fillOpacity: "0.22",
+    stroke: color,
+    strokeWidth: "2"
+  }), axes.map((a, i) => {
+    const [px, py] = pointFor(i, a.value || 0);
+    return /*#__PURE__*/React.createElement("circle", {
+      key: i,
+      cx: px,
+      cy: py,
+      r: "3.5",
+      fill: color
+    });
+  }), axes.map((a, i) => {
+    const labelR = maxR + 22;
+    const ang = angleFor(i);
+    const lx = cx + labelR * Math.cos(ang),
+      ly = cy + labelR * Math.sin(ang);
+    return /*#__PURE__*/React.createElement("text", {
+      key: i,
+      x: lx,
+      y: ly + 4,
+      textAnchor: "middle",
+      fontSize: "10.5",
+      fontWeight: "700",
+      fill: cbColors.zinc600
+    }, a.label);
+  }), axes.map((a, i) => {
+    const [px, py] = pointFor(i, a.value || 0);
+    return /*#__PURE__*/React.createElement("text", {
+      key: 'v' + i,
+      x: px,
+      y: py - 8,
+      textAnchor: "middle",
+      fontSize: "10",
+      fontWeight: "800",
+      fill: color
+    }, a.value);
+  }));
+}
+
+// Los 7 bloques de la batería de pruebas físicas (MMA Batería de Pruebas,
+// Jay Ehrenstein / Apeks Performance), en el mismo orden del material.
+// Vive aquí (no en cada chunk que la usa) para que coach y paciente nunca
+// se desincronicen en orden/etiquetas.
+const FITNESS_TEST_CATEGORIES = [['antropometria', 'Antropometría'], ['potencia_anaerobica_alactica', 'Potencia anaeróbica aláctica máxima (MAP)'], ['anaerobico_lactico', 'Potencia/capacidad anaeróbica láctica máxima'], ['aerobico', 'Capacidad aeróbica'], ['fuerza', 'Fuerza'], ['potencia', 'Potencia'], ['velocidad', 'Velocidad']];
+function fitnessTestCategoriesList() {
+  return FITNESS_TEST_CATEGORIES;
+}
+function fitnessTestCategoryLabel(category) {
+  const found = FITNESS_TEST_CATEGORIES.find(c => c[0] === category);
+  return found ? found[1] : category;
+}
+function fitnessTestCategoryOrder(category) {
+  const i = FITNESS_TEST_CATEGORIES.findIndex(c => c[0] === category);
+  return i === -1 ? 99 : i;
+}
+function Spark({
+  data,
+  width = 90,
+  height = 28,
+  color = cbColors.emerald500
+}) {
+  if (!data || data.length < 2) return /*#__PURE__*/React.createElement("span", {
+    style: {
+      color: cbColors.zinc300,
+      fontSize: 11
+    }
+  }, "\u2014");
+  const min = Math.min(...data),
+    max = Math.max(...data),
+    r = max - min || 1;
+  const pts = data.map((v, i) => `${i / (data.length - 1) * width},${2 + (1 - (v - min) / r) * (height - 4)}`).join(' ');
+  return /*#__PURE__*/React.createElement("svg", {
+    width: width,
+    height: height
+  }, /*#__PURE__*/React.createElement("polyline", {
+    points: pts,
+    fill: "none",
+    stroke: color,
+    strokeWidth: "1.8",
+    strokeLinecap: "round"
+  }));
+}
+function Delta({
+  now,
+  prev,
+  invert = false,
+  unit = ''
+}) {
+  if (prev == null || now == null) return /*#__PURE__*/React.createElement("span", {
+    style: {
+      color: cbColors.zinc400,
+      fontSize: 12
+    }
+  }, "\u2014");
+  const d = Math.round((now - prev) * 10) / 10;
+  if (d === 0) return /*#__PURE__*/React.createElement("span", {
+    style: {
+      color: cbColors.zinc400,
+      fontSize: 12,
+      fontWeight: 600
+    }
+  }, "\u2192 igual");
+  const good = invert ? d < 0 : d > 0;
+  return /*#__PURE__*/React.createElement("span", {
+    style: {
+      color: good ? cbColors.emerald600 : cbColors.red,
+      fontSize: 12,
+      fontWeight: 700
+    }
+  }, d > 0 ? '▲' : '▼', " ", Math.abs(d), unit);
+}
+const MACRO_COLORS = {
+  protein: '#10B981',
+  carbs: '#F59E0B',
+  fat: '#8B5CF6',
+  kcal: '#EF4444',
+  water: '#3B82F6',
+  steps: '#F97316'
+};
+const MICRO_GROUPS = [
+  { label: 'Vitaminas', items: [
+    ['vitamin_a_mcg', 'Vitamina A', 'mcg'],
+    ['vitamin_c_mg', 'Vitamina C', 'mg'],
+    ['vitamin_d_mcg', 'Vitamina D', 'mcg'],
+    ['vitamin_e_mg', 'Vitamina E', 'mg'],
+    ['vitamin_k_mcg', 'Vitamina K', 'mcg'],
+    ['vitamin_b1_mg', 'B1 (tiamina)', 'mg'],
+    ['vitamin_b2_mg', 'B2 (riboflavina)', 'mg'],
+    ['vitamin_b3_mg', 'B3 (niacina)', 'mg'],
+    ['vitamin_b6_mg', 'B6', 'mg'],
+    ['vitamin_b12_mcg', 'B12', 'mcg'],
+    ['folate_mcg', 'Folato', 'mcg']
+  ]},
+  { label: 'Minerales', items: [
+    ['calcium_mg', 'Calcio', 'mg'],
+    ['iron_mg', 'Hierro', 'mg'],
+    ['magnesium_mg', 'Magnesio', 'mg'],
+    ['phosphorus_mg', 'Fósforo', 'mg'],
+    ['potassium_mg', 'Potasio', 'mg'],
+    ['sodium_mg', 'Sodio', 'mg'],
+    ['zinc_mg', 'Zinc', 'mg'],
+    ['copper_mg', 'Cobre', 'mg'],
+    ['selenium_mcg', 'Selenio', 'mcg']
+  ]},
+  { label: 'Otros', items: [
+    ['fiber_g', 'Fibra', 'g'],
+    ['sugar_g', 'Azúcar', 'g'],
+    ['cholesterol_mg', 'Colesterol', 'mg'],
+    ['saturated_fat_g', 'Grasa saturada', 'g']
+  ]}
+];
+function fmtMicroVal(v) {
+  return Math.round(v * 100) / 100;
+}
+// Metas de referencia DRI (Dietary Reference Intakes, EE.UU./Canadá -- National
+// Academies of Sciences, Engineering, and Medicine). Cubre solo los nutrientes
+// donde "llegar a la meta" tiene sentido (vitaminas, minerales, fibra); sodio se
+// maneja como tope a NO exceder, no como meta a alcanzar; azúcar/colesterol/
+// grasa saturada no tienen un valor DRI en gramos absolutos (son % de kcal), así
+// que se quedan sin meta.
+//
+// Verificado (2026-09-19) valor por valor contra las tablas oficiales:
+// - Vitaminas: https://www.ncbi.nlm.nih.gov/books/NBK56068/table/summarytables.t2/
+// - Minerales: https://www.ncbi.nlm.nih.gov/books/NBK56068/table/summarytables.t3/
+// - Sodio/potasio (revisión 2019, reemplaza la tabla de 2005):
+//   https://nap.nationalacademies.org/resource/25353/030519DRISodiumPotassium.pdf
+// - Fibra (AI, ~14g/1000kcal): reporte IOM 2005 "Dietary Reference Intakes for
+//   Energy, Carbohydrate, Fiber, Fat, Fatty Acids, Cholesterol, Protein, and
+//   Amino Acids" -- https://www.nationalacademies.org/read/11537/chapter/11
+// No hay API pública para estas tablas -- se revisan cada varios años (la
+// última fue sodio/potasio en 2019), así que no hace falta automatizar la
+// consulta; solo re-verificar aquí si el National Academies publica una
+// revisión nueva.
+const DRI_BRACKETS = [{
+  max: 18,
+  label: '14–18'
+}, {
+  max: 30,
+  label: '19–30'
+}, {
+  max: 50,
+  label: '31–50'
+}, {
+  max: 70,
+  label: '51–70'
+}, {
+  max: 999,
+  label: '71+'
+}];
+const DRI_TABLE = {
+  vitamin_a_mcg: { M: [900, 900, 900, 900, 900], F: [700, 700, 700, 700, 700] },
+  vitamin_c_mg: { M: [75, 90, 90, 90, 90], F: [65, 75, 75, 75, 75] },
+  vitamin_d_mcg: { M: [15, 15, 15, 15, 20], F: [15, 15, 15, 15, 20] },
+  vitamin_e_mg: { M: [15, 15, 15, 15, 15], F: [15, 15, 15, 15, 15] },
+  vitamin_k_mcg: { M: [75, 120, 120, 120, 120], F: [75, 90, 90, 90, 90] },
+  vitamin_b1_mg: { M: [1.2, 1.2, 1.2, 1.2, 1.2], F: [1.0, 1.1, 1.1, 1.1, 1.1] },
+  vitamin_b2_mg: { M: [1.3, 1.3, 1.3, 1.3, 1.3], F: [1.0, 1.1, 1.1, 1.1, 1.1] },
+  vitamin_b3_mg: { M: [16, 16, 16, 16, 16], F: [14, 14, 14, 14, 14] },
+  vitamin_b6_mg: { M: [1.3, 1.3, 1.3, 1.7, 1.7], F: [1.2, 1.3, 1.3, 1.5, 1.5] },
+  vitamin_b12_mcg: { M: [2.4, 2.4, 2.4, 2.4, 2.4], F: [2.4, 2.4, 2.4, 2.4, 2.4] },
+  folate_mcg: { M: [400, 400, 400, 400, 400], F: [400, 400, 400, 400, 400] },
+  calcium_mg: { M: [1300, 1000, 1000, 1000, 1200], F: [1300, 1000, 1000, 1200, 1200] },
+  iron_mg: { M: [11, 8, 8, 8, 8], F: [15, 18, 18, 8, 8] },
+  magnesium_mg: { M: [410, 400, 420, 420, 420], F: [360, 310, 320, 320, 320] },
+  phosphorus_mg: { M: [1250, 700, 700, 700, 700], F: [1250, 700, 700, 700, 700] },
+  potassium_mg: { M: [3000, 3400, 3400, 3400, 3400], F: [2300, 2600, 2600, 2600, 2600] },
+  zinc_mg: { M: [11, 11, 11, 11, 11], F: [9, 8, 8, 8, 8] },
+  copper_mg: { M: [0.89, 0.9, 0.9, 0.9, 0.9], F: [0.89, 0.9, 0.9, 0.9, 0.9] },
+  selenium_mcg: { M: [55, 55, 55, 55, 55], F: [55, 55, 55, 55, 55] },
+  fiber_g: { M: [38, 38, 38, 30, 30], F: [26, 25, 25, 21, 21] }
+};
+const SODIUM_CAP_MG = 2300; // tope, no meta -- igual para adultos y adolescentes
+const CAP_NUTRIENT_KEYS = ['sodium_mg'];
+function driBracketIndex(age) {
+  const a = age == null ? 30 : age; // sin edad capturada -> asume adulto promedio en vez de no mostrar meta
+  for (let i = 0; i < DRI_BRACKETS.length; i++) {
+    if (a <= DRI_BRACKETS[i].max) return i;
+  }
+  return DRI_BRACKETS.length - 1;
+}
+function driTargetsFor(age, male) {
+  const idx = driBracketIndex(age);
+  const sexKey = male ? 'M' : 'F';
+  const out = {};
+  Object.keys(DRI_TABLE).forEach(k => out[k] = DRI_TABLE[k][sexKey][idx]);
+  out.sodium_mg = SODIUM_CAP_MG;
+  return out;
+}
+function MicroPanel({
+  micros,
+  targets,
+  title
+}) {
+  const [open, setOpen] = React.useState(false);
+  const hasAny = micros && Object.keys(micros).length > 0;
+  return /*#__PURE__*/React.createElement("div", {
+    style: { marginTop: 12 }
+  }, /*#__PURE__*/React.createElement("button", {
+    type: "button",
+    onClick: () => setOpen(o => !o),
+    style: { background: 'none', border: 'none', padding: 0, cursor: 'pointer', fontSize: 12.5, fontWeight: 600, color: cbColors.emerald600, display: 'flex', alignItems: 'center', gap: 4 }
+  }, open ? '▾' : '▸', " ", title || 'Micronutrientes'), open ? (hasAny ? /*#__PURE__*/React.createElement("div", {
+    style: { marginTop: 10, display: 'flex', flexDirection: 'column', gap: 14 }
+  }, targets ? /*#__PURE__*/React.createElement("div", {
+    style: { fontSize: 11, color: cbColors.zinc400 }
+  }, "Metas seg\xFAn edad y sexo (DRI, EE.UU./Canad\xE1)") : null, MICRO_GROUPS.map(g => /*#__PURE__*/React.createElement("div", {
+    key: g.label
+  }, /*#__PURE__*/React.createElement("div", {
+    style: { fontSize: 11, fontWeight: 700, color: cbColors.zinc400, textTransform: 'uppercase', letterSpacing: 0.4, marginBottom: 6 }
+  }, g.label), /*#__PURE__*/React.createElement("div", {
+    style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))', gap: 8 }
+  }, g.items.map(([key, label, unit]) => {
+    const v = micros[key];
+    const t = targets && targets[key];
+    const isCap = CAP_NUTRIENT_KEYS.indexOf(key) !== -1;
+    const pct = t != null && v != null ? Math.round(v / t * 100) : null;
+    let valueColor = cbColors.zinc900;
+    if (pct != null) {
+      if (isCap) valueColor = pct > 100 ? cbColors.red : cbColors.emerald600;
+      else valueColor = pct >= 100 ? cbColors.emerald600 : pct >= 70 ? (cbColors.amber600 || cbColors.amber700) : cbColors.red;
+    }
+    return /*#__PURE__*/React.createElement("div", {
+      key: key,
+      style: { fontSize: 12 }
+    }, /*#__PURE__*/React.createElement("div", {
+      style: { color: cbColors.zinc400 }
+    }, label), /*#__PURE__*/React.createElement("div", {
+      style: { fontWeight: 700, color: valueColor }
+    }, v != null ? fmtMicroVal(v) + ' ' + unit : '—'), t != null ? /*#__PURE__*/React.createElement("div", {
+      style: { fontSize: 10.5, color: cbColors.zinc400 }
+    }, isCap ? 'm\xE1x ' : 'meta ', fmtMicroVal(t), " ", unit, pct != null ? ' · ' + pct + '%' : '') : null);
+  }))))) : /*#__PURE__*/React.createElement("div", {
+    style: { fontSize: 12.5, color: cbColors.zinc400, marginTop: 8 }
+  }, "Sin datos de micronutrientes para los alimentos de este d\xEDa (agregados a mano o sin match en USDA).")) : null);
+}
+// Alimentos del propio catálogo más ricos en un nutriente (por 100g) -- se excluye
+// la categoría 'otro' (especias, condimentos, bebidas) porque domina cualquier
+// ranking por 100g sin ser una sugerencia realista de qué agregar a un plan.
+function topFoodsFor(nutrientKey, allFoods, n) {
+  return (allFoods || []).filter(f => f.category !== 'otro' && f.micros && typeof f.micros[nutrientKey] === 'number' && f.micros[nutrientKey] > 0).sort((a, b) => b.micros[nutrientKey] - a.micros[nutrientKey]).slice(0, n || 2);
+}
+const MICRO_ALERT_THRESHOLD = 70;
+function MicroAlert({
+  micros,
+  targets,
+  allFoods
+}) {
+  const hasAny = micros && Object.keys(micros).length > 0;
+  if (!targets || !hasAny) return null;
+  const deficient = [];
+  MICRO_GROUPS.forEach(g => g.items.forEach(([key, label, unit]) => {
+    if (CAP_NUTRIENT_KEYS.indexOf(key) !== -1) return;
+    const t = targets[key];
+    if (t == null) return;
+    const v = micros[key] || 0;
+    const pct = Math.round(v / t * 100);
+    if (pct < MICRO_ALERT_THRESHOLD) deficient.push({ key, label, unit, pct });
+  }));
+  if (!deficient.length) {
+    return /*#__PURE__*/React.createElement("div", {
+      style: { marginTop: 12, fontSize: 12.5, color: cbColors.emerald600, fontWeight: 600 }
+    }, "✅ Cubre las metas de vitaminas y minerales para este cliente");
+  }
+  deficient.sort((a, b) => a.pct - b.pct);
+  return /*#__PURE__*/React.createElement("div", {
+    style: { marginTop: 12, padding: '10px 13px', borderRadius: 10, background: cbColors.amber100 || '#FEF3C7', border: '1px solid ' + (cbColors.amber200 || '#FDE68A') }
+  }, /*#__PURE__*/React.createElement("div", {
+    style: { fontSize: 12.5, fontWeight: 700, color: cbColors.amber700 || '#B45309', marginBottom: 6 }
+  }, "⚠️ Faltan ", deficient.length, " nutriente", deficient.length === 1 ? '' : 's', " importante", deficient.length === 1 ? '' : 's'), /*#__PURE__*/React.createElement("div", {
+    style: { display: 'flex', flexDirection: 'column', gap: 4 }
+  }, deficient.map(d => {
+    const suggestions = topFoodsFor(d.key, allFoods, 2);
+    return /*#__PURE__*/React.createElement("div", {
+      key: d.key,
+      style: { fontSize: 12, color: cbColors.zinc700 }
+    }, /*#__PURE__*/React.createElement("b", null, d.label), " (", d.pct, "% de la meta)", suggestions.length ? [' — agrega: ', suggestions.map((f, i) => (i > 0 ? ', ' : '') + f.name + ' (' + fmtMicroVal(f.micros[d.key]) + ' ' + d.unit + '/100g)').join('')] : null);
+  })));
+}
+function MacroRow({
+  label,
+  value,
+  target,
+  color,
+  unit = 'g'
+}) {
+  return /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("div", {
+    style: {
+      display: 'flex',
+      justifyContent: 'space-between',
+      fontSize: 12.5,
+      marginBottom: 4
+    }
+  }, /*#__PURE__*/React.createElement("span", {
+    style: {
+      fontWeight: 600,
+      color: cbColors.zinc700
+    }
+  }, label), /*#__PURE__*/React.createElement("span", {
+    style: {
+      color: cbColors.zinc500
+    }
+  }, /*#__PURE__*/React.createElement("b", {
+    style: {
+      color: cbColors.zinc900
+    }
+  }, value), " / ", target, " ", unit)), /*#__PURE__*/React.createElement(PBar, {
+    value: value,
+    max: target,
+    color: color
+  }));
+}
+
+/* ── Mapa muscular: silueta frente/espalda con el grupo iluminado ── */
+function MuscleMap({
+  group,
+  size = 120
+}) {
+  const ON = '#10B981',
+    OFF = '#E4E4E7',
+    ALL = cbColors.emerald300;
+  const full = group === 'Cuerpo completo' || group === 'Pliometría';
+  const none = group === 'Balance' || group === 'Movilidad' || group === 'Estiramiento';
+  const on = keys => full ? ALL : none ? OFF : keys.includes(group) ? ON : OFF;
+  // Colores por región
+  const cPecho = on(['Pecho']);
+  const cAbd = on(['Abdomen', 'Core']);
+  const cDeltA = on(['Deltoide anterior', 'Deltoide lateral']);
+  const cBic = on(['Bíceps']);
+  const cCuad = on(['Cuádriceps']);
+  const cAduc = on(['Aductores']);
+  const cPantF = on(['Pantorrilla']);
+  const cEsp = on(['Espalda']);
+  const cDeltP = on(['Deltoide posterior', 'Deltoide lateral']);
+  const cTri = on(['Tríceps']);
+  const cGlut = on(['Glúteo']);
+  const cIsq = on(['Isquiotibiales']);
+  const cCoreL = on(['Core']);
+  const h = size,
+    w = size * 1.7;
+  return /*#__PURE__*/React.createElement("svg", {
+    viewBox: "0 0 170 100",
+    width: w,
+    height: h,
+    style: {
+      display: 'block'
+    }
+  }, /*#__PURE__*/React.createElement("g", null, /*#__PURE__*/React.createElement("circle", {
+    cx: "40",
+    cy: "10",
+    r: "6",
+    fill: OFF
+  }), /*#__PURE__*/React.createElement("rect", {
+    x: "34",
+    y: "17",
+    width: "12",
+    height: "4",
+    rx: "2",
+    fill: OFF
+  }), /*#__PURE__*/React.createElement("ellipse", {
+    cx: "27",
+    cy: "24",
+    rx: "5",
+    ry: "4",
+    fill: cDeltA
+  }), /*#__PURE__*/React.createElement("ellipse", {
+    cx: "53",
+    cy: "24",
+    rx: "5",
+    ry: "4",
+    fill: cDeltA
+  }), /*#__PURE__*/React.createElement("rect", {
+    x: "31",
+    y: "21",
+    width: "18",
+    height: "10",
+    rx: "4",
+    fill: cPecho
+  }), /*#__PURE__*/React.createElement("rect", {
+    x: "33",
+    y: "32",
+    width: "14",
+    height: "14",
+    rx: "3",
+    fill: cAbd
+  }), /*#__PURE__*/React.createElement("rect", {
+    x: "21",
+    y: "28",
+    width: "6",
+    height: "12",
+    rx: "3",
+    fill: cBic
+  }), /*#__PURE__*/React.createElement("rect", {
+    x: "53",
+    y: "28",
+    width: "6",
+    height: "12",
+    rx: "3",
+    fill: cBic
+  }), /*#__PURE__*/React.createElement("rect", {
+    x: "20",
+    y: "41",
+    width: "5",
+    height: "12",
+    rx: "2.5",
+    fill: OFF
+  }), /*#__PURE__*/React.createElement("rect", {
+    x: "55",
+    y: "41",
+    width: "5",
+    height: "12",
+    rx: "2.5",
+    fill: OFF
+  }), /*#__PURE__*/React.createElement("rect", {
+    x: "36.5",
+    y: "48",
+    width: "3.5",
+    height: "14",
+    rx: "1.7",
+    fill: cAduc
+  }), /*#__PURE__*/React.createElement("rect", {
+    x: "40",
+    y: "48",
+    width: "3.5",
+    height: "14",
+    rx: "1.7",
+    fill: cAduc
+  }), /*#__PURE__*/React.createElement("rect", {
+    x: "30",
+    y: "48",
+    width: "7",
+    height: "18",
+    rx: "3.5",
+    fill: cCuad
+  }), /*#__PURE__*/React.createElement("rect", {
+    x: "43",
+    y: "48",
+    width: "7",
+    height: "18",
+    rx: "3.5",
+    fill: cCuad
+  }), /*#__PURE__*/React.createElement("rect", {
+    x: "31",
+    y: "68",
+    width: "6",
+    height: "14",
+    rx: "3",
+    fill: cPantF
+  }), /*#__PURE__*/React.createElement("rect", {
+    x: "43",
+    y: "68",
+    width: "6",
+    height: "14",
+    rx: "3",
+    fill: cPantF
+  }), /*#__PURE__*/React.createElement("text", {
+    x: "40",
+    y: "96",
+    textAnchor: "middle",
+    fontSize: "7",
+    fill: "#A1A1AA"
+  }, "Frente")), /*#__PURE__*/React.createElement("g", {
+    transform: "translate(90,0)"
+  }, /*#__PURE__*/React.createElement("circle", {
+    cx: "40",
+    cy: "10",
+    r: "6",
+    fill: OFF
+  }), /*#__PURE__*/React.createElement("rect", {
+    x: "34",
+    y: "17",
+    width: "12",
+    height: "4",
+    rx: "2",
+    fill: OFF
+  }), /*#__PURE__*/React.createElement("ellipse", {
+    cx: "27",
+    cy: "24",
+    rx: "5",
+    ry: "4",
+    fill: cDeltP
+  }), /*#__PURE__*/React.createElement("ellipse", {
+    cx: "53",
+    cy: "24",
+    rx: "5",
+    ry: "4",
+    fill: cDeltP
+  }), /*#__PURE__*/React.createElement("path", {
+    d: "M31 21 h18 v8 l-4 10 h-10 l-4 -10 z",
+    fill: cEsp
+  }), /*#__PURE__*/React.createElement("rect", {
+    x: "35",
+    y: "40",
+    width: "10",
+    height: "6",
+    rx: "2",
+    fill: cCoreL
+  }), /*#__PURE__*/React.createElement("rect", {
+    x: "21",
+    y: "28",
+    width: "6",
+    height: "12",
+    rx: "3",
+    fill: cTri
+  }), /*#__PURE__*/React.createElement("rect", {
+    x: "53",
+    y: "28",
+    width: "6",
+    height: "12",
+    rx: "3",
+    fill: cTri
+  }), /*#__PURE__*/React.createElement("rect", {
+    x: "20",
+    y: "41",
+    width: "5",
+    height: "12",
+    rx: "2.5",
+    fill: OFF
+  }), /*#__PURE__*/React.createElement("rect", {
+    x: "55",
+    y: "41",
+    width: "5",
+    height: "12",
+    rx: "2.5",
+    fill: OFF
+  }), /*#__PURE__*/React.createElement("ellipse", {
+    cx: "35.5",
+    cy: "50",
+    rx: "6",
+    ry: "5",
+    fill: cGlut
+  }), /*#__PURE__*/React.createElement("ellipse", {
+    cx: "44.5",
+    cy: "50",
+    rx: "6",
+    ry: "5",
+    fill: cGlut
+  }), /*#__PURE__*/React.createElement("rect", {
+    x: "30",
+    y: "56",
+    width: "7",
+    height: "12",
+    rx: "3.5",
+    fill: cIsq
+  }), /*#__PURE__*/React.createElement("rect", {
+    x: "43",
+    y: "56",
+    width: "7",
+    height: "12",
+    rx: "3.5",
+    fill: cIsq
+  }), /*#__PURE__*/React.createElement("rect", {
+    x: "31",
+    y: "70",
+    width: "6",
+    height: "13",
+    rx: "3",
+    fill: on(['Pantorrilla'])
+  }), /*#__PURE__*/React.createElement("rect", {
+    x: "43",
+    y: "70",
+    width: "6",
+    height: "13",
+    rx: "3",
+    fill: on(['Pantorrilla'])
+  }), /*#__PURE__*/React.createElement("text", {
+    x: "40",
+    y: "96",
+    textAnchor: "middle",
+    fontSize: "7",
+    fill: "#A1A1AA"
+  }, "Espalda")));
+}
+
+/* ── DishIcon: ilustraciones genéricas por tipo de platillo (sin depender de fotos externas) ── */
+const DISH_TYPES = [{
+  key: 'huevos',
+  label: 'Huevos',
+  emoji: '🍳'
+}, {
+  key: 'ensalada',
+  label: 'Ensalada',
+  emoji: '🥗'
+}, {
+  key: 'pollo',
+  label: 'Pollo/ave',
+  emoji: '🍗'
+}, {
+  key: 'carne',
+  label: 'Carne roja',
+  emoji: '🥩'
+}, {
+  key: 'pescado',
+  label: 'Pescado/mariscos',
+  emoji: '🐟'
+}, {
+  key: 'cereal',
+  label: 'Arroz/cereal',
+  emoji: '🍚'
+}, {
+  key: 'pasta',
+  label: 'Pasta',
+  emoji: '🍝'
+}, {
+  key: 'fruta',
+  label: 'Fruta',
+  emoji: '🍎'
+}, {
+  key: 'batido',
+  label: 'Batido/licuado',
+  emoji: '🥤'
+}, {
+  key: 'sopa',
+  label: 'Sopa/caldo',
+  emoji: '🍲'
+}, {
+  key: 'sandwich',
+  label: 'Sándwich/wrap',
+  emoji: '🥪'
+}, {
+  key: 'avena',
+  label: 'Avena/cereal frío',
+  emoji: '🥣'
+}];
+function dishTypeGuess(name, slot) {
+  const n = (name || '').toLowerCase();
+  const has = (...words) => words.some(w => n.includes(w));
+  if (has('huevo', 'omelette', 'omelet')) return 'huevos';
+  if (has('ensalada')) return 'ensalada';
+  if (has('pollo', 'pavo', 'pechuga')) return 'pollo';
+  if (has('res', 'carne', 'arrachera', 'bistec', 'cerdo')) return 'carne';
+  if (has('pescado', 'salmón', 'salmon', 'atún', 'atun', 'camarón', 'camaron', 'tilapia')) return 'pescado';
+  if (has('arroz', 'quinoa')) return 'cereal';
+  if (has('pasta', 'espagueti', 'spaghetti')) return 'pasta';
+  if (has('fruta', 'manzana', 'plátano', 'platano', 'papaya', 'mango')) return 'fruta';
+  if (has('batido', 'licuado', 'smoothie', 'shake')) return 'batido';
+  if (has('sopa', 'caldo', 'crema de')) return 'sopa';
+  if (has('sándwich', 'sandwich', 'wrap', 'torta')) return 'sandwich';
+  if (has('avena', 'granola', 'yogurt')) return 'avena';
+  if (slot === 'Desayuno') return 'huevos';
+  if (slot === 'Colación') return 'fruta';
+  return 'pollo';
+}
+function DishIcon({
+  type,
+  size = 56
+}) {
+  const dt = DISH_TYPES.find(d => d.key === type) || DISH_TYPES.find(d => d.key === 'ensalada');
+  const bg = {
+    huevos: cbColors.amber100,
+    ensalada: '#DCFCE7',
+    pollo: '#FFEDD5',
+    carne: cbColors.red100,
+    pescado: cbColors.blue100,
+    cereal: '#F5F5F4',
+    pasta: '#FEF9C3',
+    fruta: '#FCE7F3',
+    batido: '#EDE9FE',
+    sopa: '#FFE4E6',
+    sandwich: '#E0F2FE',
+    avena: cbColors.amber100
+  }[dt.key] || '#F4F4F5';
+  return /*#__PURE__*/React.createElement("div", {
+    style: {
+      width: size,
+      height: size,
+      borderRadius: size * 0.28,
+      background: bg,
+      display: 'flex',
+      alignItems: 'center',
+      justifyContent: 'center',
+      flexShrink: 0
+    },
+    title: dt.label
+  }, /*#__PURE__*/React.createElement("span", {
+    style: {
+      fontSize: size * 0.52,
+      lineHeight: 1
+    }
+  }, dt.emoji));
+}
+
+// Traduce gramos a medida casera (ej. "150g" -> "3 tortillas") cuando el alimento la tiene.
+// Multiplica el número que YA trae la medida (sea entero o fracción) directamente en el resultado
+// final, en vez de anteponer un "N ×" aparte — así "3 × ⅓ taza" se ve como "1 taza", no como una fracción compuesta.
+//
+// IMPORTANTE: usa household_measure_g (peso REAL del objeto — ej. 1 lata de atún ≈ 100g) y NO
+// portion_g (que representa 1 "equivalente" nutricional, ej. 30g de atún = 1 equivalente SMAE).
+// Antes esta función usaba portion_g para ambas cosas, lo que hacía que 175g de atún se mostraran
+// como "≈6 latas" (175÷30) en vez de "≈1¾ latas" (175÷100) — matemáticamente cierto pero absurdo
+// para el paciente. Si un alimento todavía no tiene household_measure_g cargado, cae de vuelta a
+// portion_g para no dejar de mostrar nada (mejor una medida aproximada que ninguna).
+function foodMeasureText(food, qty) {
+  const baseG = food && food.household_measure_g > 0 ? food.household_measure_g : food && food.portion_g;
+  if (!food || !food.household_measure || !baseG || baseG <= 0) return null;
+  const raw = (parseFloat(qty) || 0) / baseG;
+  const roundNice = v => v < 5 ? Math.round(v * 4) / 4 : Math.round(v * 2) / 2; // cuartos si es poco, medios si es mucho
+  const fmt = n => {
+    const whole = Math.floor(n);
+    const frac = Math.round((n - whole) * 4) / 4;
+    const fracStr = {
+      0.25: '¼',
+      0.5: '½',
+      0.75: '¾'
+    }[frac] || '';
+    return whole === 0 ? fracStr || '0' : String(whole) + fracStr;
+  };
+  const pluralize = phrase => phrase.split(' ').map(w => /[aeiouáéíóú]$/i.test(w) ? w + 's' : w // vocal final -> +s (pieza->piezas, pequeña->pequeñas); consonante se deja igual (más seguro que adivinar mal)
+  ).join(' ');
+  // El primer "token" de la medida puede ser un número (3), una fracción (⅓, ½) o ambos (1½)
+  const GLYPH = {
+    '¼': 0.25,
+    '½': 0.5,
+    '¾': 0.75,
+    '⅓': 1 / 3,
+    '⅔': 2 / 3,
+    '⅛': 0.125,
+    '⅜': 0.375,
+    '⅝': 0.625,
+    '⅞': 0.875
+  };
+  const parseToken = tok => {
+    if (/^\d+$/.test(tok)) return parseInt(tok, 10);
+    const gm = tok.match(/^(\d+)?([¼½¾⅓⅔⅛⅜⅝⅞])$/);
+    if (gm) return (gm[1] ? parseInt(gm[1], 10) : 0) + GLYPH[gm[2]];
+    return null;
+  };
+  const m = food.household_measure.match(/^(\S+)\s+(.+)$/);
+  const baseCount = m ? parseToken(m[1]) : null;
+  if (m && baseCount != null) {
+    const combined = roundNice(baseCount * raw);
+    if (combined <= 0) return null;
+    const noun = combined <= 1 ? m[2] : pluralize(m[2]);
+    return fmt(combined) + ' ' + noun;
+  }
+  // No se pudo leer un número al inicio de la medida — usar el multiplicador aparte como respaldo
+  const n = roundNice(raw);
+  if (n <= 0) return null;
+  if (n === 1) return food.household_measure;
+  return fmt(n) + ' × ' + food.household_measure;
+}
+function MenuThumb({
+  menu,
+  size = 56
+}) {
+  const [broken, setBroken] = React.useState(false);
+  if (menu && menu.image_url && !broken) {
+    return /*#__PURE__*/React.createElement("img", {
+      src: menu.image_url,
+      alt: "",
+      style: {
+        width: size,
+        height: size,
+        borderRadius: size * 0.28,
+        objectFit: 'cover',
+        flexShrink: 0,
+        background: '#F4F4F5'
+      },
+      onError: () => setBroken(true)
+    });
+  }
+  return /*#__PURE__*/React.createElement(DishIcon, {
+    type: menu ? menu.dish_type || dishTypeGuess(menu.name, menu.slot) : 'ensalada',
+    size: size
+  });
+}
+Object.assign(window, {
+  cbColors,
+  Btn,
+  Badge,
+  Card,
+  SectionTitle,
+  Avatar,
+  PBar,
+  Ring,
+  Stat,
+  Field,
+  TextInput,
+  NumInput,
+  Select,
+  TextArea,
+  Modal,
+  Tabs,
+  Empty,
+  LineChart,
+  BarChart,
+  Spark,
+  Delta,
+  MACRO_COLORS,
+  MacroRow,
+  MuscleMap,
+  DishIcon,
+  DISH_TYPES,
+  dishTypeGuess,
+  MenuThumb,
+  foodMeasureText
+});
