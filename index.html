@@ -81,6 +81,21 @@
     // y solo luego por "sort" -- ver _buildProgramTree más abajo.
     const SECTION_ORDER = { calentamiento: 0, principal: 1, enfriamiento: 2 };
 
+    // Orden real de los bloques de sesión C1-C7 (ver "Componentes de la sesión" en el
+    // bundle, SESSION_BLOCK_OF_PILLAR) -- se usa SOLO para decidir dónde insertar un
+    // ejercicio nuevo del bloque principal (ver saveProgramExercise), no para reordenar
+    // nada ya existente. Un pilar fuera de esta lista (ej. 'hipertrofia', o null) no
+    // tiene bloque -- se sigue mandando al final como siempre.
+    const PILLAR_BLOCK_RANK = {
+      calidad_tejido: 1,
+      activacion: 2, core: 2, balance: 2,
+      movilidad: 3,
+      pliometria: 4, balisticos: 4,
+      potencia: 5, fuerza: 5, accesorios: 5,
+      sistemas_energeticos: 6,
+      recuperacion: 7, estiramientos: 7
+    };
+
     // ====== Módulo 2 · Clientes (helpers sobre Supabase) ======
     window.CBS = {
       // El cliente de Supabase (postgrest-js) NO lanza una excepción cuando el fetch interno
@@ -1162,10 +1177,32 @@
         // Un ejercicio nuevo nunca traía "sort": quedaba null/empatado con otros de su misma
         // sección, y el orden entre empatados dependía de en qué orden Postgres devolviera las
         // filas (no garantizado) en vez del orden real en que el coach los agregó. Lo mandamos
-        // al final de su sección para fijar ese orden desde el alta.
-        const { data: existing } = await window.CB_SUPA.from('program_exercises').select('sort').eq('program_day_id', dayId).eq('section', row.section);
-        const nextSort = (existing || []).reduce((m, e) => Math.max(m, e.sort || 0), -1) + 1;
-        const { error } = await window.CB_SUPA.from('program_exercises').insert({ program_day_id: dayId, patient_id: patientId, coach_id: coachId, sort: nextSort, ...row });
+        // al final de su sección para fijar ese orden desde el alta -- EXCEPTO cuando el pilar
+        // tiene un bloque C1-C7 real (bloque principal, Alto rendimiento/Híbrido): ahí se
+        // inserta justo después del último ejercicio de su bloque o de uno anterior, para que
+        // agregar "C2 · Activación" después de ya tener "C5 · Fuerza" no lo mande al final de
+        // la sesión -- sin tocar el orden interno que el coach ya puso a mano con ↑/↓.
+        const { data: existing } = await window.CB_SUPA.from('program_exercises').select('id, sort, pillar').eq('program_day_id', dayId).eq('section', row.section);
+        const sorted = (existing || []).slice().sort((a, b) => (a.sort || 0) - (b.sort || 0));
+        const rankOf = p => PILLAR_BLOCK_RANK[p] || 999;
+        const newRank = row.section === 'principal' ? rankOf(row.pillar) : 999;
+        let insertAt = sorted.length;
+        if (newRank < 999) {
+          insertAt = 0;
+          for (const e of sorted) { if (rankOf(e.pillar) <= newRank) insertAt++; else break; }
+        }
+        if (insertAt >= sorted.length) {
+          const nextSort = sorted.reduce((m, e) => Math.max(m, e.sort || 0), -1) + 1;
+          const { error } = await window.CB_SUPA.from('program_exercises').insert({ program_day_id: dayId, patient_id: patientId, coach_id: coachId, sort: nextSort, ...row });
+          return { error: error ? error.message : null };
+        }
+        // Hay que insertarlo a mitad de la lista: se corre el sort de todo lo que queda
+        // después un lugar (misma reorderExercises que ya usan las flechas ↑/↓) para abrir
+        // espacio, y el nuevo ejercicio toma el sort que quedó libre.
+        const freedSort = sorted[insertAt].sort || 0;
+        const shifts = sorted.slice(insertAt).map(e => ({ id: e.id, sort: (e.sort || 0) + 1 }));
+        if (shifts.length) await window.CBS.reorderExercises(shifts);
+        const { error } = await window.CB_SUPA.from('program_exercises').insert({ program_day_id: dayId, patient_id: patientId, coach_id: coachId, sort: freedSort, ...row });
         return { error: error ? error.message : null };
       },
       async reorderExercises(updates) {
