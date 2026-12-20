@@ -4156,7 +4156,21 @@ function DTPerfilAtletaSupa({
     value: p.archetype,
     onChange: e => setQ('archetype', e.target.value),
     placeholder: "Ej. Fuerte pero lento, le falta velocidad de reacci\xF3n…"
-  }))), /*#__PURE__*/React.createElement(Btn, {
+  }))), /*#__PURE__*/React.createElement(Card, {
+    style: { marginBottom: 14 }
+  }, /*#__PURE__*/React.createElement(SectionTitle, null, "📊 Volumen inicial de referencia"), /*#__PURE__*/React.createElement("p", {
+    style: { fontSize: 12.5, color: cbColors.zinc500, marginBottom: 10 }
+  }, "Punto de partida sugerido (no hay un campo de \"experiencia\" en el expediente -- elige a ojo cuál banda le toca a este atleta)."), /*#__PURE__*/React.createElement("div", {
+    style: { fontSize: 11.5, fontWeight: 700, color: cbColors.zinc700, marginBottom: 4 }
+  }, "Pliométricos (contactos por sesión)"), PLIO_VOLUME_BY_EXPERIENCE.map(e => /*#__PURE__*/React.createElement("div", {
+    key: e.label,
+    style: { display: 'flex', justifyContent: 'space-between', fontSize: 12.5, color: cbColors.zinc600, padding: '3px 0' }
+  }, /*#__PURE__*/React.createElement("span", null, e.label), /*#__PURE__*/React.createElement("b", null, e.min + '-' + e.max))), /*#__PURE__*/React.createElement("div", {
+    style: { fontSize: 11.5, fontWeight: 700, color: cbColors.zinc700, margin: '12px 0 4px' }
+  }, "Potencia troncal (series, seg\xFAn modalidad)"), POTENCIA_VOLUME_BY_MODALIDAD.map(m => /*#__PURE__*/React.createElement("div", {
+    key: m.label,
+    style: { display: 'flex', justifyContent: 'space-between', fontSize: 12.5, color: cbColors.zinc600, padding: '3px 0' }
+  }, /*#__PURE__*/React.createElement("span", null, m.label), /*#__PURE__*/React.createElement("b", null, m.min + '-' + m.max)))), /*#__PURE__*/React.createElement(Btn, {
     onClick: save,
     disabled: busy
   }, busy ? 'Guardando…' : savedAt && Date.now() - savedAt < 4000 ? '✓ Guardado' : '💾 Guardar perfil'));
@@ -6942,7 +6956,7 @@ function ProgramEditorSupa({
   const [bulkWarmup, setBulkWarmup] = React.useState(null); // { dayId, dayIndex, section, muscleFilter, search, selected: Set<exerciseId> }
   const [bulkPillar, setBulkPillar] = React.useState(null); // { dayId, dayIndex, groupId, groupLabel, pillars, search, selected: Set<exerciseId> }
   const [bulkBusy, setBulkBusy] = React.useState(false);
-  const [dupWarmup, setDupWarmup] = React.useState(null); // { day, targetDayId } -- duplicar TODO el calentamiento a otra sesión
+  const [dupWarmup, setDupWarmup] = React.useState(null); // { day, group, targetDayId } -- duplicar TODO el calentamiento (group null) o un bloque C1-C7 (group = entrada de PILLAR_QUICK_GROUPS) a otra sesión
   const [dupWarmupBusy, setDupWarmupBusy] = React.useState(false);
   const [catalog, setCatalog] = React.useState(null);
   const [velocityZones, setVelocityZones] = React.useState([]);
@@ -6957,12 +6971,25 @@ function ProgramEditorSupa({
   const [dragOverId, setDragOverId] = React.useState(null); // id del ejercicio sobre el que pasa el cursor al arrastrar
   const [dupEx, setDupEx] = React.useState(null); // { dx, day, targetDayId } -- modal "duplicar a otra sesión"
   const [readiness, setReadiness] = React.useState([]);
+  const [workoutLogs, setWorkoutLogs] = React.useState(null); // sesiones registradas de este programa -- para estimar el e1RM por ejercicio (calculadora de periodización)
   React.useEffect(() => {
     window.CBS.listExercises().then(setCatalog);
     window.CBS.listVelocityZones().then(setVelocityZones);
     window.CBS.getDosificacionData(program.id).then(d => setDayPlan(d.dayPlan));
     window.CBS.listReadinessChecks(client.id).then(setReadiness);
+    window.CBS.listWorkoutLogs(program.id).then(setWorkoutLogs);
   }, [program.id]);
+  // Mejor e1RM (Epley) por ejercicio registrado en este programa -- mismo cálculo que ya usa
+  // la pestaña Progreso, reutilizado aquí para la calculadora de periodización del editor.
+  const bestE1rmByExercise = React.useMemo(() => {
+    const best = {};
+    (workoutLogs || []).forEach(l => (l.sets || []).forEach(s => {
+      if (s.weight_kg == null || s.reps == null || !s.exercise_id) return;
+      const e1rm = s.weight_kg * (1 + s.reps / 30);
+      if (!best[s.exercise_id] || e1rm > best[s.exercise_id]) best[s.exercise_id] = e1rm;
+    }));
+    return best;
+  }, [workoutLogs]);
   const wk = program.weeks.find(w => w.week === week) || program.weeks[0];
   const plannedGroupsFor = day => {
     const pl = dayPlan[week + '-' + day.dayIndex];
@@ -7330,14 +7357,15 @@ function ProgramEditorSupa({
     setDupEx(null);
     onChanged();
   };
-  // Duplicar TODO el calentamiento de un jalón a otra sesión -- antes solo existía el botón
-  // 📋 por ejercicio individual (duplicateEx), que obligaba a repetirlo uno por uno si el
-  // calentamiento tenía varios ejercicios.
+  // Duplicar TODO el calentamiento (o, si dupWarmup.group viene de PILLAR_QUICK_GROUPS, todo
+  // un bloque C1-C7 como Activación/Movilidad/Potencia) de un jalón a otra sesión -- antes solo
+  // existía el botón 📋 por ejercicio individual (duplicateEx), que obligaba a repetirlo uno por
+  // uno si el bloque tenía varios ejercicios.
   const duplicateWarmupBlock = async () => {
     if (!dupWarmup || !dupWarmup.targetDayId) return;
     setDupWarmupBusy(true);
     setErr('');
-    const warmupExs = dupWarmup.day.exercises.filter(dx => dx.section === 'calentamiento');
+    const warmupExs = dupWarmup.group ? dupWarmup.day.exercises.filter(dx => dupWarmup.group.pillars.includes(dx.pillar)) : dupWarmup.day.exercises.filter(dx => dx.section === 'calentamiento');
     for (const dx of warmupExs) {
       const res = await window.CBS.saveProgramExercise(dupWarmup.targetDayId, client.id, coachId, {
         exerciseId: dx.exerciseId,
@@ -7775,8 +7803,9 @@ function ProgramEditorSupa({
         marginBottom: 10,
         flexWrap: 'wrap'
       }
-    }, PILLAR_QUICK_GROUPS.map(group => /*#__PURE__*/React.createElement("button", {
-      key: group.id,
+    }, PILLAR_QUICK_GROUPS.map(group => /*#__PURE__*/React.createElement(React.Fragment, {
+      key: group.id
+    }, /*#__PURE__*/React.createElement("button", {
       type: "button",
       onClick: () => openBulkPillar(day, group),
       title: "Agregar varios ejercicios de " + group.label + " (" + group.id + ")",
@@ -7791,7 +7820,25 @@ function ProgramEditorSupa({
         padding: '4px 9px',
         borderRadius: 9999
       }
-    }, "+ ", group.id, " · ", group.label))) : null, ladder ? /*#__PURE__*/React.createElement("div", {
+    }, "+ ", group.id, " · ", group.label), DUPLICABLE_BLOCK_IDS.includes(group.id) && day.exercises.some(dx => group.pillars.includes(dx.pillar)) ? /*#__PURE__*/React.createElement("button", {
+      type: "button",
+      onClick: () => setDupWarmup({
+        day,
+        group
+      }),
+      title: "Duplicar todo el bloque " + group.label + " (" + group.id + ") de este día a otra sesión",
+      style: {
+        border: '1px dashed ' + cbColors.zinc400,
+        background: cbColors.cardBg,
+        color: cbColors.zinc500,
+        cursor: 'pointer',
+        fontFamily: 'inherit',
+        fontSize: 10.5,
+        fontWeight: 700,
+        padding: '4px 7px',
+        borderRadius: 9999
+      }
+    }, "📋") : null))) : null, ladder ? /*#__PURE__*/React.createElement("div", {
       style: {
         background: cbColors.zinc50,
         border: '1px solid ' + cbColors.zinc100,
@@ -8600,7 +8647,31 @@ function ProgramEditorSupa({
       textAlign: 'left',
       marginBottom: -4
     }
-  }, "✨ Usar sugerido (" + PILLAR_SET_REP[editEx.dx.pillar].sets + " series \xD7 " + PILLAR_SET_REP[editEx.dx.pillar].reps + " reps)") : null, /*#__PURE__*/React.createElement(Field, {
+  }, "✨ Usar sugerido (" + PILLAR_SET_REP[editEx.dx.pillar].sets + " series \xD7 " + PILLAR_SET_REP[editEx.dx.pillar].reps + " reps)") : null, PERIODIZATION_PILLARS.includes(editEx.dx.pillar) ? (() => {
+    const modelKey = editEx.periodModel || '';
+    const model = PERIODIZATION_MODELS[modelKey];
+    const weekIdx = wk.week - 1;
+    const weekData = model && model.weeks[weekIdx];
+    const e1rm = bestE1rmByExercise[editEx.dx.exerciseId];
+    const sugKg = model && weekData && !weekData.test && weekData.pct != null && e1rm ? roundToPlate(e1rm * weekData.pct / 100) : null;
+    return /*#__PURE__*/React.createElement("div", {
+      style: { gridColumn: '1/-1' }
+    }, /*#__PURE__*/React.createElement(Field, {
+      label: "Calculadora de periodizaci\xF3n (opcional)"
+    }, /*#__PURE__*/React.createElement(Select, {
+      value: modelKey,
+      onChange: e => setEditEx({ ...editEx, periodModel: e.target.value || null }),
+      options: [['', 'Sin modelo'], ...Object.entries(PERIODIZATION_MODELS).map(([k, m]) => [k, m.label])]
+    })), model ? /*#__PURE__*/React.createElement("div", {
+      style: { fontSize: 11.5, color: cbColors.zinc700, background: cbColors.zinc50, borderRadius: 8, padding: '8px 10px', marginTop: -4, marginBottom: 4, lineHeight: 1.6 }
+    }, weekIdx >= model.weeks.length ? /*#__PURE__*/React.createElement("div", null, "Semana " + wk.week + " fuera de la tabla de este modelo (solo cubre " + model.weeks.length + " semanas en la fuente).") : weekData.test ? /*#__PURE__*/React.createElement("div", null, "Semana " + wk.week + ": semana de prueba (test de 1RM) seg\xFAn este modelo" + (weekData.pct != null ? " -- referencia " + weekData.sets + "\xD7" + weekData.reps + " @ " + weekData.pct + "%" : "") + ".") : /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("b", null, "Semana " + wk.week + " \xB7 " + model.label + ": "), weekData.sets + "\xD7" + weekData.reps + (weekData.pct != null ? " @ " + weekData.pct + "%" : " (sin % definido en la fuente para esta semana)")), e1rm ? /*#__PURE__*/React.createElement("div", null, "e1RM registrado: " + Math.round(e1rm * 10) / 10 + " kg" + (sugKg != null ? " → sugerido ≈ " + sugKg + " kg" : "")) : /*#__PURE__*/React.createElement("div", {
+      style: { color: cbColors.zinc400 }
+    }, "Este paciente a\xFAn no tiene e1RM registrado para este ejercicio -- registra al menos una sesi\xF3n para poder sugerir un peso."), sugKg != null ? /*#__PURE__*/React.createElement("button", {
+      type: "button",
+      onClick: () => setEditEx({ ...editEx, dx: { ...editEx.dx, sets: weekData.sets, reps: String(weekData.reps), weightRef: sugKg } }),
+      style: { border: 'none', background: 'none', color: cbColors.emerald700, fontSize: 11.5, fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit', padding: 0, marginTop: 4 }
+    }, "✨ Usar esta sugerencia (" + weekData.sets + "\xD7" + weekData.reps + " @ " + sugKg + " kg)") : null)) : null);
+  })() : null, /*#__PURE__*/React.createElement(Field, {
     label: "Series"
   }, /*#__PURE__*/React.createElement(NumInput, {
     value: editEx.dx.sets,
@@ -9093,7 +9164,7 @@ function ProgramEditorSupa({
       marginTop: 8
     }
   }, "Se agregan con los valores por defecto de cada ejercicio (3 series) -- puedes ajustar cada uno despu\xE9s abri\xE9ndolo individualmente.")) : null, dupWarmup ? /*#__PURE__*/React.createElement(Modal, {
-    title: 'Duplicar calentamiento de "' + dupWarmup.day.name + '"',
+    title: 'Duplicar ' + (dupWarmup.group ? dupWarmup.group.label + ' (' + dupWarmup.group.id + ')' : 'calentamiento') + ' de "' + dupWarmup.day.name + '"',
     onClose: () => setDupWarmup(null),
     footer: /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement(Btn, {
       variant: "outline",
@@ -9108,7 +9179,7 @@ function ProgramEditorSupa({
       color: cbColors.zinc500,
       marginBottom: 10
     }
-  }, "Elige la sesi\xF3n (d\xEDa) donde quieres copiar los ", dupWarmup.day.exercises.filter(dx => dx.section === 'calentamiento').length, " ejercicios de calentamiento:"), /*#__PURE__*/React.createElement("div", {
+  }, "Elige la sesi\xF3n (d\xEDa) donde quieres copiar los ", dupWarmup.day.exercises.filter(dx => dupWarmup.group ? dupWarmup.group.pillars.includes(dx.pillar) : dx.section === 'calentamiento').length, " ejercicios de ", dupWarmup.group ? dupWarmup.group.label.toLowerCase() : 'calentamiento', ":"), /*#__PURE__*/React.createElement("div", {
     style: {
       display: 'flex',
       flexDirection: 'column',
@@ -9263,6 +9334,21 @@ const PERF_SESSION_RANGE = {
 const PERF_WEEK_CAP = {
   balisticos: 240
 };
+/* Volumen INICIAL de referencia (material del usuario, "Entrenamiento de Fuerza
+   y Potencia Parte 2" -- Jay Ehrenstein/Apeks): punto de partida, no el PERF_
+   SESSION_RANGE de arriba (ese es el recomendado general ya usado en las
+   alertas de Dosificación). Puramente informativo -- no hay un campo
+   estructurado de "experiencia" en el expediente, así que se muestran las 3
+   bandas completas y el coach elige cuál aplica a este atleta. */
+const PLIO_VOLUME_BY_EXPERIENCE = [
+  { label: 'Principiante (sin experiencia)', min: 80, max: 100 },
+  { label: 'Intermedio (algo de experiencia)', min: 100, max: 120 },
+  { label: 'Avanzado (considerable experiencia)', min: 120, max: 140 }
+];
+const POTENCIA_VOLUME_BY_MODALIDAD = [
+  { label: 'Modalidad de un solo esfuerzo (ej. un salto, un lanzamiento)', min: 1, max: 2 },
+  { label: 'Modalidad de esfuerzos múltiples (ej. arrancada, cargada, tirones)', min: 3, max: 5 }
+];
 function parseRepsAvg(reps) {
   if (!reps) return 0;
   const nums = String(reps).match(/\d+(\.\d+)?/g);
@@ -9287,11 +9373,21 @@ function renderDoseAlerts(day) {
     const estado = contacts < range.min ? 'bajo' : contacts > range.max ? 'alto' : 'ok';
     const bg = estado === 'alto' ? cbColors.red100 : estado === 'bajo' ? cbColors.zinc100 : cbColors.emerald50;
     const color = estado === 'alto' ? cbColors.red700 : estado === 'bajo' ? cbColors.zinc500 : cbColors.emerald700;
+    const expTitle = pillar === 'pliometria' ? 'Volumen inicial por experiencia (contactos/sesión): ' + PLIO_VOLUME_BY_EXPERIENCE.map(e => e.label + ' ' + e.min + '-' + e.max).join(' · ') : undefined;
     rows.push(React.createElement("span", {
       key: pillar,
+      title: expTitle,
       style: { fontSize: 10.5, fontWeight: 700, padding: '2px 8px', borderRadius: 9999, background: bg, color: color, marginRight: 6 }
     }, PILLAR_LABEL[pillar] + ': ~' + Math.round(contacts) + ' ' + label + ' (recomendado ' + range.min + '-' + range.max + ')'));
   });
+  const potenciaSeries = day.exercises.filter(dx => dx.pillar === 'potencia').reduce((a, dx) => a + (dx.sets || 0), 0);
+  if (potenciaSeries) {
+    rows.push(React.createElement("span", {
+      key: 'potencia',
+      title: POTENCIA_VOLUME_BY_MODALIDAD.map(m => m.label + ': ' + m.min + '-' + m.max + ' series').join(' · '),
+      style: { fontSize: 10.5, fontWeight: 700, padding: '2px 8px', borderRadius: 9999, background: cbColors.zinc100, color: cbColors.zinc500, marginRight: 6 }
+    }, PILLAR_LABEL.potencia + ': ' + potenciaSeries + ' series (ref. 1-2 esfuerzo único · 3-5 esfuerzos múltiples)'));
+  }
   if (!rows.length) return null;
   return React.createElement("div", { style: { marginBottom: 6 } }, rows);
 }
@@ -9427,6 +9523,10 @@ const PILLAR_QUICK_GROUPS = (() => {
   });
   return Object.values(byBlock).sort((a, b) => a.id.localeCompare(b.id));
 })();
+// Bloques que además del botón "+ agregar varios" tienen botón 📋 "duplicar todo el bloque
+// a otra sesión" (mismo mecanismo que ya existía solo para calentamiento) -- Activación (C2),
+// Movilidad (C3) y Potencia (C4), a petición del usuario.
+const DUPLICABLE_BLOCK_IDS = ['C2', 'C3', 'C4'];
 const NO_RIR_PILLARS = ['movilidad', 'activacion', 'core', 'balance'];
 /* ── Dosificación por combate: presupuesto de ejercicios (no volumen) ── */
 /* Basado en el documento real del usuario ("Sistema de programación -
@@ -9611,7 +9711,8 @@ const PILLAR_GUIDELINE = {
   activacion: 'Patrones: escapular (retracción/rotación I-E) → tronco (anti-extensión/anti-rotación/anti-flexión lateral) → glúteo (extensión/rotación I-E/abducción). Fijación proximal, transferencia energética, estabilidad. 1-3 series, 8-20 repeticiones, 15-30s, baja intensidad -- es el movimiento fundamental de la sesión.',
   balisticos: 'Fundamento: control, absorción y transferencia energética. Lanzamientos (pelota medicinal / slam ball): postura (arrodillado/semi-arrodillado/base/split/unilateral) × dirección (lineal/rotación perpendicular/rotación paralela) × iniciación (fija/contramovimiento/continua) × carga (fija con pelota medicinal o reactiva con slam ball). 1-4x/semana, 50-60 lanzamientos por sesión (<240/semana), 1-3 series x 8-10 repeticiones, 3-5 posturas, 1-2 iniciaciones y 1-2 direcciones por sesión. Cuidar trabajo técnico-deportivo, área de trabajo, reactividad y posición de inicio.',
   pliometria: 'Tipos de salto: Jump (despegue de ambos pies a uno o dos pies), Bound (despegue de un pie al opuesto), Hop (despegue de un pie al mismo pie). Dirección lineal/lateral/rotacional (vertical = buscar altura, horizontal = buscar distancia). Iniciación de menor a mayor intensidad: fijo → contramovimiento → doble contacto → continuo. Frecuencia 2-4x/semana, volumen 20-60 contactos/sesión, 2-3 series x 4-6 repeticiones, variando 2-4 tipos de movimiento, 1-2 direcciones y 2-3 iniciaciones por sesión.',
-  fuerza: 'Clasificación en 4 clases (C5 Fuerza, "Sistema de programación - Atletas de combate"): Fundamental = mayor fuerza/potencia/velocidad que el atleta puede expresar, compuesto, bilateral. Suplementario = compuesto, bilateral, capacidad moderada (normalmente variante del fundamental). Accesorio mayor = compuesto, bilateral o unilateral, capacidad baja. Accesorio secundario = aislado, bilateral o unilateral, capacidad baja. El presupuesto por clase según la semana ya lo marca la escalera de 7 niveles en la pestaña "Atleta" (región Completo/Inferior/Superior por día). Marca la clase de este ejercicio en el campo "Rol" de abajo.'
+  fuerza: 'Clasificación en 4 clases (C5 Fuerza, "Sistema de programación - Atletas de combate"): Fundamental = mayor fuerza/potencia/velocidad que el atleta puede expresar, compuesto, bilateral. Suplementario = compuesto, bilateral, capacidad moderada (normalmente variante del fundamental). Accesorio mayor = compuesto, bilateral o unilateral, capacidad baja. Accesorio secundario = aislado, bilateral o unilateral, capacidad baja. El presupuesto por clase según la semana ya lo marca la escalera de 7 niveles en la pestaña "Atleta" (región Completo/Inferior/Superior por día). Marca la clase de este ejercicio en el campo "Rol" de abajo.',
+  potencia: 'Movimientos derivados de levantamiento olímpico (arrancada, cargada, tirones y sus variantes). Volumen según modalidad: 1-2 series si es de un solo esfuerzo (ej. un salto cargado, un lanzamiento), 3-5 series si es de esfuerzos múltiples/repetidos (ej. series de arrancada o cargada). Prioriza calidad técnica sobre fatiga -- suele ir al inicio de la sesión, antes de fuerza máxima. Puedes usar la calculadora de periodización de abajo para sugerir %1RM/carga según la semana del bloque.'
 };
 /* Series/reps sugeridos por pilar (mismas directrices de PILLAR_GUIDELINE,
    resumidas a un valor concreto para precargar el formulario). "Series" es
@@ -9626,6 +9727,35 @@ const PILLAR_SET_REP = {
   balisticos: { sets: 2, reps: '8-10' },
   pliometria: { sets: 3, reps: '4-6' }
 };
+/* Calculadora de periodización (material del usuario, "Entrenamiento de Fuerza y
+   Potencia Parte 1" -- Jay Ehrenstein/Apeks): 3 modelos de 9 semanas, cada uno con
+   series/reps/%1RM por semana. El coach elige modelo + aplica a la semana actual
+   del programa; el %1RM se multiplica por el mejor e1RM (Epley) que el paciente ya
+   tiene registrado para ESE ejercicio (bestE1rmByExercise) para sugerir un peso en
+   kg. Es una sugerencia que el coach aplica con un clic a sets/reps/weightRef --
+   nunca se autocompletan las 9 semanas solas (ver duplicateWarmupBlock/"Clonar a
+   las semanas siguientes" -- el usuario ya rechazó la progresión 100% automática).
+   La semana 5 de "Lineal tradicional" se deja sin %1RM a propósito: la fuente
+   original no trae ese dato (probable semana de descarga sin porcentaje definido).
+   Solo aplica a pilares que se cargan como %1RM de barra (fuerza/potencia/
+   accesorios) -- ver PERIODIZATION_PILLARS. */
+const PERIODIZATION_MODELS = {
+  lineal_tradicional: {
+    label: 'Lineal tradicional',
+    weeks: [{ sets: 4, reps: 10, pct: 65 }, { sets: 4, reps: 10, pct: 66 }, { sets: 3, reps: 8, pct: 75 }, { sets: 3, reps: 8, pct: 75 }, { sets: 3, reps: 6, pct: null }, { sets: 3, reps: 6, pct: 82 }, { sets: 3, reps: 5, pct: 84 }, { sets: 3, reps: 5, pct: 86 }, { sets: 3, reps: 3, pct: 92, test: true }]
+  },
+  lineal_bloque: {
+    label: 'Lineal en bloque',
+    weeks: [{ sets: 4, reps: 10, pct: 63 }, { sets: 4, reps: 10, pct: 66 }, { sets: 4, reps: 10, pct: 69 }, { sets: 5, reps: 5, pct: 78 }, { sets: 4, reps: 5, pct: 81 }, { sets: 3, reps: 5, pct: 84 }, { sets: 3, reps: 3, pct: 90 }, { sets: 2, reps: 3, pct: 93 }, { sets: null, reps: null, pct: null, test: true }]
+  },
+  ondulado: {
+    label: 'Ondulado',
+    weeks: [{ sets: 4, reps: 10, pct: 63 }, { sets: 4, reps: 10, pct: 66 }, { sets: 3, reps: 5, pct: 80 }, { sets: 3, reps: 5, pct: 83 }, { sets: 4, reps: 7, pct: 72 }, { sets: 4, reps: 7, pct: 75 }, { sets: 3, reps: 3, pct: 90 }, { sets: 2, reps: 3, pct: 93 }, { sets: null, reps: null, pct: null, test: true }]
+  }
+};
+const PERIODIZATION_PILLARS = ['fuerza', 'potencia', 'accesorios'];
+// Redondea al incremento de disco más práctico para cargar en barra (2.5 kg).
+const roundToPlate = kg => Math.round(kg / 2.5) * 2.5;
 const VELOCITY_ZONE_LABEL = {
   velocidad: 'Velocidad',
   potencia_velocidad: 'Potencia-Velocidad',
