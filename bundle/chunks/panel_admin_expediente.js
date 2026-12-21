@@ -6353,7 +6353,9 @@ function DTDosificacionSupa({
       color: cbColors.zinc500,
       marginTop: 8
     }
-  }, "Clic en una semana para cambiar su fase \xB7 ", /*#__PURE__*/React.createElement("b", null, "Periodizar"), " propone la estructura (", showsPerfTools(program) ? "introducci\u00f3n \u2192 acumulaci\u00f3n \u2192 impacto \u2192 descarga" : "introducci\u00f3n \u2192 acumulaci\u00f3n \u2192 mantenimiento \u2192 descarga", "). El ", /*#__PURE__*/React.createElement("b", null, "RIR objetivo"), " es el sugerido por fase y nivel del atleta.")), /*#__PURE__*/React.createElement(MacroFaseCard, {
+  }, "Clic en una semana para cambiar su fase \xB7 ", /*#__PURE__*/React.createElement("b", null, "Periodizar"), " propone la estructura (", showsPerfTools(program) ? "introducci\u00f3n \u2192 acumulaci\u00f3n \u2192 impacto \u2192 descarga" : "introducci\u00f3n \u2192 acumulaci\u00f3n \u2192 mantenimiento \u2192 descarga", "). El ", /*#__PURE__*/React.createElement("b", null, "RIR objetivo"), " es el sugerido por fase y nivel del atleta.")), PHASE_GUIDELINE[phaseOf(week)] ? /*#__PURE__*/React.createElement("div", {
+    style: { fontSize: 11.5, color: cbColors.red700, background: cbColors.red100, borderRadius: 10, padding: '8px 12px', marginBottom: 10, lineHeight: 1.6 }
+  }, PHASE_GUIDELINE[phaseOf(week)]) : null, /*#__PURE__*/React.createElement(MacroFaseCard, {
     program: program,
     weeks: weeks,
     selectedWeek: week,
@@ -6983,13 +6985,21 @@ function ProgramEditorSupa({
   const [dupEx, setDupEx] = React.useState(null); // { dx, day, targetDayId } -- modal "duplicar a otra sesión"
   const [readiness, setReadiness] = React.useState([]);
   const [workoutLogs, setWorkoutLogs] = React.useState(null); // sesiones registradas de este programa -- para estimar el e1RM por ejercicio (calculadora de periodización)
+  const [sportEvents, setSportEvents] = React.useState([]); // para la calculadora de taper del editor de ejercicio
   React.useEffect(() => {
     window.CBS.listExercises().then(setCatalog);
     window.CBS.listVelocityZones().then(setVelocityZones);
     window.CBS.getDosificacionData(program.id).then(d => setDayPlan(d.dayPlan));
     window.CBS.listReadinessChecks(client.id).then(setReadiness);
     window.CBS.listWorkoutLogs(program.id).then(setWorkoutLogs);
+    window.CBS.listSportEvents(client.id).then(setSportEvents);
   }, [program.id]);
+  // Días hasta el próximo evento deportivo del paciente -- null si no tiene
+  // ninguno agendado. Misma lógica que MacroFaseCard (Dosificación).
+  const daysToNextEvent = React.useMemo(() => {
+    const upcoming = (sportEvents || []).filter(e => e.event_date >= CB.TODAY).sort((a, b) => a.event_date < b.event_date ? -1 : 1);
+    return upcoming.length ? daysUntil(upcoming[0].event_date) : null;
+  }, [sportEvents]);
   // Mejor e1RM (Epley) por ejercicio registrado en este programa -- mismo cálculo que ya usa
   // la pestaña Progreso, reutilizado aquí para la calculadora de periodización del editor.
   const bestE1rmByExercise = React.useMemo(() => {
@@ -8427,7 +8437,18 @@ function ProgramEditorSupa({
       padding: '6px 10px',
       marginTop: 6
     }
-  }, "Gu\xEDa: ", PILLAR_GUIDELINE[editEx.dx.pillar]) : null), editEx.dx.pillar === 'sistemas_energeticos' ? /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement(Field, {
+  }, "Gu\xEDa: ", PILLAR_GUIDELINE[editEx.dx.pillar]) : null, wk.macroFase && MACRO_FASE_PILLAR_GUIDE[editEx.dx.pillar] && MACRO_FASE_PILLAR_GUIDE[editEx.dx.pillar][wk.macroFase] ? /*#__PURE__*/React.createElement("div", {
+    style: {
+      fontSize: 11.5,
+      color: cbColors.violet600,
+      background: cbColors.violet100,
+      borderRadius: 8,
+      padding: '6px 10px',
+      marginTop: 6
+    }
+  }, MACRO_FASE_PILLAR_GUIDE[editEx.dx.pillar][wk.macroFase], editEx.dx.pillar === 'fuerza' && CB.byId(catalog, editEx.dx.exerciseId) && CB.byId(catalog, editEx.dx.exerciseId).movement_category ? /*#__PURE__*/React.createElement("div", {
+    style: { marginTop: 4, fontStyle: 'italic' }
+  }, "Patr\xF3n de este ejercicio: ", CB.byId(catalog, editEx.dx.exerciseId).movement_category, wk.macroFase === 'rendimiento' && CB.byId(catalog, editEx.dx.exerciseId).movement_category !== 'H\xEDbrido' ? ' -- considera uno h\xEDbrido/cuerpo completo si buscas m\xE1s especificidad.' : '') : null) : null), editEx.dx.pillar === 'sistemas_energeticos' ? /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement(Field, {
     label: "Sistema energ\xE9tico"
   }, /*#__PURE__*/React.createElement(Select, {
     value: editEx.dx.energySystem || '',
@@ -8674,7 +8695,30 @@ function ProgramEditorSupa({
       textAlign: 'left',
       marginBottom: -4
     }
-  }, "✨ Usar sugerido (" + PILLAR_SET_REP[editEx.dx.pillar].sets + " series \xD7 " + PILLAR_SET_REP[editEx.dx.pillar].reps + " reps)") : null, PERIODIZATION_PILLARS.includes(editEx.dx.pillar) ? (() => {
+  }, "✨ Usar sugerido (" + PILLAR_SET_REP[editEx.dx.pillar].sets + " series \xD7 " + PILLAR_SET_REP[editEx.dx.pillar].reps + " reps)") : null, COUNTABLE_PILLARS.includes(editEx.dx.pillar) && daysToNextEvent != null && daysToNextEvent >= 0 && daysToNextEvent <= 28 ? (() => {
+    const weeksOut = Math.min(4, Math.max(0, Math.round(daysToNextEvent / 7)));
+    const pct = TAPER_SET_REDUCTION_BY_WEEKS_OUT[weeksOut];
+    const curSets = parseInt(editEx.dx.sets) || 0;
+    const taperSets = Math.max(1, Math.round(curSets * (1 - pct)));
+    return /*#__PURE__*/React.createElement("button", {
+      type: "button",
+      onClick: () => setEditEx({ ...editEx, dx: { ...editEx.dx, sets: taperSets } }),
+      title: "Faltan " + daysToNextEvent + " días para el evento -- taper",
+      style: {
+        gridColumn: '1/-1',
+        border: 'none',
+        background: 'none',
+        color: cbColors.red700,
+        fontSize: 11.5,
+        fontWeight: 700,
+        cursor: 'pointer',
+        fontFamily: 'inherit',
+        padding: 0,
+        textAlign: 'left',
+        marginBottom: -4
+      }
+    }, "🏁 Taper -- faltan " + daysToNextEvent + " días: reducir a " + taperSets + " series (-" + Math.round(pct * 100) + "%)");
+  })() : null, PERIODIZATION_PILLARS.includes(editEx.dx.pillar) ? (() => {
     const modelKey = editEx.periodModel || '';
     const model = PERIODIZATION_MODELS[modelKey];
     const weekIdx = wk.week - 1;
@@ -9293,18 +9337,29 @@ const VOL_PRIORITY = {
   }
 };
 const VOL_GROUPS = ['Cuádriceps', 'Isquiotibiales', 'Glúteo', 'Pantorrilla', 'Aductores', 'Pecho', 'Espalda', 'Deltoide anterior', 'Deltoide lateral', 'Deltoide posterior', 'Bíceps', 'Tríceps', 'Abdomen'];
-const PHASES = ['introduccion', 'acumulacion', 'mantenimiento', 'descarga']; // deben coincidir EXACTO con el check constraint de program_weeks.phase en Supabase
+const PHASES = ['introduccion', 'acumulacion', 'base', 'mantenimiento', 'competitivo', 'descarga']; // deben coincidir EXACTO con el check constraint de program_weeks.phase en Supabase
+// 'base' y 'competitivo' agregados 2026-12-20 -- el modelo real de microciclo
+// (Jay Ehrenstein/Apeks, "Periodización - Estrategias de planificación", pág.
+// 17) tiene 6 tipos, no 4: Introductorio/Desarrollo(=acumulacion)/Impacto
+// (=mantenimiento)/Base/Recuperación(=descarga)/Competitivo. "Base" = semana
+// estable de mantenimiento (sin progresión, a diferencia de acumulación).
+// "Competitivo" = semana que contiene el evento/competencia (ver pág. 22:
+// patrón real recuperación→carga→pre-afinamiento→competencia).
 const PHASE_LABEL = {
   'introduccion': 'Introducción',
   'acumulacion': 'Acumulación',
+  'base': 'Base',
   'mantenimiento': 'Mantenimiento',
+  'competitivo': 'Competitivo',
   'descarga': 'Descarga',
   '': 'Sin fase'
 };
 const PHASE_ABBR = {
   'introduccion': 'INTRO',
   'acumulacion': 'ACUM',
+  'base': 'BASE',
   'mantenimiento': 'MANT',
+  'competitivo': 'COMP',
   'descarga': 'DESCARGA',
   '': '—'
 };
@@ -9319,21 +9374,27 @@ const PHASE_ABBR = {
 const PHASE_LABEL_PERF = {
   'introduccion': 'Introducción',
   'acumulacion': 'Acumulación (2-3 semanas)',
+  'base': 'Base (mantenimiento estable)',
   'mantenimiento': 'Impacto (1 semana)',
+  'competitivo': 'Competitivo (semana de evento)',
   'descarga': 'Descarga',
   '': 'Sin fase'
 };
 const PHASE_ABBR_PERF = {
   'introduccion': 'INTRO',
   'acumulacion': 'ACUM',
+  'base': 'BASE',
   'mantenimiento': 'IMPACTO',
+  'competitivo': 'COMP',
   'descarga': 'DESCARGA',
   '': '—'
 };
 const PHASE_COLOR = {
   'introduccion': '#0EA5E9',
   'acumulacion': '#10B981',
+  'base': '#64748B',
   'mantenimiento': '#F59E0B',
+  'competitivo': '#DC2626',
   'descarga': '#8B5CF6',
   '': '#A1A1AA'
 };
@@ -9348,16 +9409,39 @@ const RIR_BY_PHASE = {
     I: '3-4',
     A: '2-3'
   },
+  // Base: misma carga relativa que acumulación, sin progresión semana a
+  // semana (se mantiene estable en vez de subir).
+  'base': {
+    P: '4-5',
+    I: '3-4',
+    A: '2-3'
+  },
   'mantenimiento': {
     P: '2-3',
     I: '1-2',
     A: '0-1'
+  },
+  // Competitivo: mismo RIR alto (fresco) que descarga -- es la semana del
+  // evento, no se busca fatiga nueva.
+  'competitivo': {
+    P: '4-6',
+    I: '4-5',
+    A: '3-4'
   },
   'descarga': {
     P: '4-6',
     I: '4-5',
     A: '3-4'
   }
+};
+/* Directriz extra para el microciclo Competitivo (pág. 22 del material):
+   patrón real día-por-día de una semana que contiene el evento --
+   Recuperación → Carga → Pre-afinamiento → Competencia. Puramente
+   informativo (texto), el coach sigue acomodando los días a mano según la
+   fecha real del evento en Calendario/sport_events -- no se auto-asigna
+   nada a ningún día. */
+const PHASE_GUIDELINE = {
+  competitivo: 'Semana de COMPETENCIA -- patrón real de microciclo competitivo: Recuperación (1-2 días, tras el último estímulo fuerte) → Carga (1-2 días, el estímulo más exigente de la semana, lo más lejos posible de la competencia) → Pre-afinamiento (1-2 días, bajando volumen mientras se mantiene la intensidad) → Competencia. Acomoda los días más exigentes lejos de la fecha real del evento (Calendario) y deja los últimos 1-2 días como pre-afinamiento.'
 };
 /* ── Fase macro (capacidad/rendimiento/específico) -- Modelos de
    periodización y programación, Jay Ehrenstein/Apeks Performance Institute.
@@ -9446,7 +9530,8 @@ const MACRO_FASE_OPTS = [
   ['rendimiento', '⚡ Rendimiento'],
   ['especifico_fase1', '🥊 Específico · Fase 1'],
   ['especifico_fase2', '🥊 Específico · Fase 2'],
-  ['especifico_fase3', '🎯 Específico · Fase 3 (puesta a punto)']
+  ['especifico_fase3', '🎯 Específico · Fase 3 (puesta a punto)'],
+  ['transicion', '🔄 Transición']
 ];
 const MACRO_FASE_LABEL = {
   '': 'Sin asignar',
@@ -9454,14 +9539,16 @@ const MACRO_FASE_LABEL = {
   rendimiento: 'Rendimiento',
   especifico_fase1: 'Específico · Fase 1',
   especifico_fase2: 'Específico · Fase 2',
-  especifico_fase3: 'Específico · Fase 3'
+  especifico_fase3: 'Específico · Fase 3',
+  transicion: 'Transición'
 };
 const MACRO_FASE_GUIDELINE = {
   capacidad: 'Periodo preparatorio de desarrollo, bloque de CAPACIDAD: pilares fisiológicos/neuromusculares generales, menor especificidad. Pliométricos de ciclo lento (control neuromuscular, absorción/tolerancia tisular) 2x/sem. Fuerza general empuje-jalón 3-4x/sem con estabilidad y rotación de tronco. Sistemas energéticos variados en circuito 4x/sem. Base aeróbica y potencia anaeróbica aláctica. Bloques de 2-6 semanas, estrategia de SATURACIÓN (acumular carga). Microciclo interno: introducción → acumulación (2-3 sem) → impacto/mantenimiento (1 sem) → descarga.',
   rendimiento: 'Periodo preparatorio de desarrollo, bloque de RENDIMIENTO: transferencia de fuerza a potencia/velocidad específica del deporte -- el atleta debe estar listo para las exigencias de un campamento. Pliométricos de ciclo rápido y reactivos (incl. unilateral) 2-3x/sem. Fuerza con restricciones técnicas específicas al deporte (cuerpo completo) 3-4x/sem. Sistemas energéticos con mayor especificidad 4x/sem. Fuerza-velocidad, velocidad-fuerza, recuperación oxidativa. Bloques de 2-6 semanas, estrategia de RECUPERACIÓN (bajar fatiga). Se cicla indefinidamente con Capacidad (1-3 bloques) hasta 8-14 semanas antes de la fecha de competencia, momento en que se transiciona al periodo específico.',
   especifico_fase1: 'Periodo específico de adaptación, FASE 1 -- Resistencia específica (8-14 semanas antes del evento). Acondicionamiento: umbral anaeróbico/potencia anaeróbica láctica, capacidad anaeróbica, recuperación glucolítica. Fuerza: resistencia a la fuerza específica. Complementa -- no sustituye -- el trabajo técnico/táctico del deporte. Considerar periodización diariamente ondulada (rotar énfasis potencia/resistencia-fuerza/fuerza máxima entre sesiones, ver guía de sesión en Programa).',
   especifico_fase2: 'Periodo específico de adaptación, FASE 2 -- Velocidad y potencia específica (6-8 semanas antes del evento). Énfasis neuromuscular: potencia máxima, velocidad máxima, potencia anaeróbica máxima, capacidad anaeróbica láctica. Pliométricos a esfuerzos máximos de explosividad (multi-plano), usualmente en días de sparring. Fuerza: modalidades de contraste fuerza/potencia, cuerpo completo.',
-  especifico_fase3: 'Periodo específico de adaptación, FASE 3 -- Puesta a punto / taper (últimos 7-14 días antes del evento). Reducir volumen de entrenamiento 30-60%, sesiones reducidas ~1/3. Eliminar entrenamiento de fuerza pesado. Mantener potencia máxima y potencia anaeróbica máxima (pliométricos/lanzamientos con 10-20% menos volumen que fases 1-2). Cardio de baja intensidad acorde al corte de peso. Prioridad: llegar fresco al evento, no la fatiga de entrenar.'
+  especifico_fase3: 'Periodo específico de adaptación, FASE 3 -- Puesta a punto / taper (últimos 7-14 días antes del evento). Reducir volumen de entrenamiento 30-60%, sesiones reducidas ~1/3. Eliminar entrenamiento de fuerza pesado. Mantener potencia máxima y potencia anaeróbica máxima (pliométricos/lanzamientos con 10-20% menos volumen que fases 1-2). Cardio de baja intensidad acorde al corte de peso. Prioridad: llegar fresco al evento, no la fatiga de entrenar.',
+  transicion: 'Periodo de TRANSICIÓN: el enlace entre este macrociclo y el siguiente. Se usa justo después de una competencia -- induce la recuperación del estrés de entrenamiento y de lesiones acumuladas. Reducción sustancial del volumen e intensidad, solo lo necesario para mantener las capacidades físicas básicas (no busca progreso, busca recuperar). Dura típicamente 2-6 semanas. Al terminar, se reinicia el ciclo con un nuevo bloque de Capacidad.'
 };
 /* ── Alerta de taper (material del usuario "Periodización - Estrategias de
    planificación", Jay Ehrenstein/Apeks): puramente informativo, se activa
@@ -9480,6 +9567,17 @@ const TAPER_TYPE_GUIDE = {
   exponencial_rapida: 'Exponencial rápida: baja aún más rápido -- útil si el atleta llega muy fatigado y hay que disipar carga con urgencia.'
 };
 const daysUntil = dateIso => Math.round((new Date(dateIso + 'T00:00:00') - new Date(CB.TODAY + 'T00:00:00')) / 86400000);
+/* Calculadora de taper (exercise editor): reduce SOLO las series del
+   ejercicio que ya tiene el coach cargadas, según cuántos días faltan para
+   el evento -- no inventa un %1RM nuevo por semana (las tablas del material
+   son un ejemplo ilustrativo de un solo ejercicio a lo largo de 9-10
+   semanas, no una curva genérica aplicable a cualquier programa). Usa
+   directamente el rango real de TAPER_GENERAL_GUIDE (reducir volumen
+   41-60%, hasta 60-90% si llega muy fatigado) escalado por cercanía al
+   evento -- entre más cerca, mayor reducción, llegando al rango completo
+   en la última semana. Un solo clic, el coach puede seguir ajustando a
+   mano después -- no es idempotente a propósito (como PILLAR_SET_REP). */
+const TAPER_SET_REDUCTION_BY_WEEKS_OUT = { 4: 0.10, 3: 0.25, 2: 0.40, 1: 0.50, 0: 0.50 };
 /* ── Modelo de planificación (nivel programa completo) -- documenta cuál de
    los 3 modelos del material se está siguiendo. El coach lo marca a mano;
    es puramente informativo, no cambia qué fases puede elegir en
@@ -9779,6 +9877,29 @@ const PILLAR_GUIDELINE = {
   pliometria: 'Tipos de salto: Jump (despegue de ambos pies a uno o dos pies), Bound (despegue de un pie al opuesto), Hop (despegue de un pie al mismo pie). Dirección lineal/lateral/rotacional (vertical = buscar altura, horizontal = buscar distancia). Iniciación de menor a mayor intensidad: fijo → contramovimiento → doble contacto → continuo. Frecuencia 2-4x/semana, volumen 20-60 contactos/sesión, 2-3 series x 4-6 repeticiones, variando 2-4 tipos de movimiento, 1-2 direcciones y 2-3 iniciaciones por sesión.',
   fuerza: 'Clasificación en 4 clases (C5 Fuerza, "Sistema de programación - Atletas de combate"): Fundamental = mayor fuerza/potencia/velocidad que el atleta puede expresar, compuesto, bilateral. Suplementario = compuesto, bilateral, capacidad moderada (normalmente variante del fundamental). Accesorio mayor = compuesto, bilateral o unilateral, capacidad baja. Accesorio secundario = aislado, bilateral o unilateral, capacidad baja. El presupuesto por clase según la semana ya lo marca la escalera de 7 niveles en la pestaña "Atleta" (región Completo/Inferior/Superior por día). Marca la clase de este ejercicio en el campo "Rol" de abajo.',
   potencia: 'Movimientos derivados de levantamiento olímpico (arrancada, cargada, tirones y sus variantes). Volumen según modalidad: 1-2 series si es de un solo esfuerzo (ej. un salto cargado, un lanzamiento), 3-5 series si es de esfuerzos múltiples/repetidos (ej. series de arrancada o cargada). Prioriza calidad técnica sobre fatiga -- suele ir al inicio de la sesión, antes de fuerza máxima. Puedes usar la calculadora de periodización de abajo para sugerir %1RM/carga según la semana del bloque.'
+};
+/* Sub-directriz por bloque Capacidad/Rendimiento (misma tabla "Periodo
+   preparatorio de desarrollo" que ya alimenta MACRO_FASE_GUIDELINE,
+   fila por pilar en vez de resumen general) -- se muestra ADEMÁS de
+   PILLAR_GUIDELINE cuando la semana ya tiene macro_fase asignada. Solo
+   capacidad/rendimiento tienen esta fila a nivel pilar en el material (los
+   específico_faseN y transición no desglosan por pilar). Puramente
+   informativo -- pliométricos/balísticos no se pueden filtrar por catálogo
+   (sin esa sub-etiqueta todavía), así que es texto, no un botón de
+   sugerencia como en fuerza/potencia o sistemas energéticos. */
+const MACRO_FASE_PILLAR_GUIDE = {
+  pliometria: {
+    capacidad: 'Bloque CAPACIDAD (2x/sem): medios de ciclo de estiramiento LENTOS, enfatizados al control neuromuscular y a la absorción/tolerancia de los tejidos.',
+    rendimiento: 'Bloque RENDIMIENTO (2-3x/sem): medios de ciclo de estiramiento RÁPIDOS por contactos moderados -- integra cargas de estiramiento, reactividad, movimientos continuos y variantes a una sola pierna.'
+  },
+  balisticos: {
+    capacidad: 'Bloque CAPACIDAD (2x/sem): énfasis a la estabilidad y absorción desde distintas y múltiples posiciones.',
+    rendimiento: 'Bloque RENDIMIENTO (2x/sem): énfasis a la estabilidad en contra de velocidades aumentadas y propulsión -- lanzamientos mixtos, más reactividad, considera trabajo en pareja.'
+  },
+  fuerza: {
+    capacidad: 'Bloque CAPACIDAD (3-4x/sem): configuraciones de empuje-jalón con intensidad relativa a la meta principal -- integra trabajo de estabilidad y rotación de tronco.',
+    rendimiento: 'Bloque RENDIMIENTO (3-4x/sem): configuración de cuerpo completo (compuestos/hídridos) con restricciones técnicas de ejecución establecidas por la especificidad del deporte.'
+  }
 };
 /* Series/reps sugeridos por pilar (mismas directrices de PILLAR_GUIDELINE,
    resumidas a un valor concreto para precargar el formulario). "Series" es
