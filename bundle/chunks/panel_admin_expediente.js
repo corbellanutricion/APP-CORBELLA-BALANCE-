@@ -6925,6 +6925,17 @@ function MacroFaseCard({ program, weeks, selectedWeek, macroFaseOf, setMacroFase
     events && events.length ? /*#__PURE__*/React.createElement("div", {
       style: { fontSize: 12, color: cbColors.zinc600, background: cbColors.zinc50, borderRadius: 10, padding: '8px 12px', marginBottom: 10 }
     }, "Próximo evento: ", /*#__PURE__*/React.createElement("b", null, events[0].name), " — ", CB.fmtDate(events[0].event_date, { day: 'numeric', month: 'short', year: 'numeric' }), " (", SPORT_EVENT_TYPE_LABEL[events[0].event_type] || events[0].event_type, ")") : null,
+    events && events.length && daysUntil(events[0].event_date) >= 0 && daysUntil(events[0].event_date) <= 28 ? (() => {
+      const d = daysUntil(events[0].event_date);
+      const urgent = d <= 14;
+      return /*#__PURE__*/React.createElement("div", {
+        style: { fontSize: 12, color: urgent ? cbColors.red700 : cbColors.amber700, background: urgent ? cbColors.red100 : cbColors.amber100, borderRadius: 10, padding: '10px 12px', marginBottom: 10, lineHeight: 1.6 }
+      },
+      /*#__PURE__*/React.createElement("div", { style: { fontWeight: 800, marginBottom: 4 } }, "🏁 Taper -- faltan ", d, d === 1 ? ' día' : ' días', " para ", events[0].name),
+      /*#__PURE__*/React.createElement("div", null, TAPER_GENERAL_GUIDE),
+      /*#__PURE__*/React.createElement("div", { style: { marginTop: 6 } }, Object.values(TAPER_TYPE_GUIDE).map(t => /*#__PURE__*/React.createElement("div", { key: t }, "· ", t))),
+      /*#__PURE__*/React.createElement("div", { style: { marginTop: 6, fontStyle: 'italic' } }, "Si esta es tu semana de puesta a punto, márcala abajo como \"Específico · Fase 3\" para ver la directriz completa de esa fase."));
+    })() : null,
     /*#__PURE__*/React.createElement("div", {
       style: { display: 'flex', gap: 6, overflowX: 'auto', paddingBottom: 4 }
     }, weeks.map(w => /*#__PURE__*/React.createElement("div", {
@@ -9452,6 +9463,23 @@ const MACRO_FASE_GUIDELINE = {
   especifico_fase2: 'Periodo específico de adaptación, FASE 2 -- Velocidad y potencia específica (6-8 semanas antes del evento). Énfasis neuromuscular: potencia máxima, velocidad máxima, potencia anaeróbica máxima, capacidad anaeróbica láctica. Pliométricos a esfuerzos máximos de explosividad (multi-plano), usualmente en días de sparring. Fuerza: modalidades de contraste fuerza/potencia, cuerpo completo.',
   especifico_fase3: 'Periodo específico de adaptación, FASE 3 -- Puesta a punto / taper (últimos 7-14 días antes del evento). Reducir volumen de entrenamiento 30-60%, sesiones reducidas ~1/3. Eliminar entrenamiento de fuerza pesado. Mantener potencia máxima y potencia anaeróbica máxima (pliométricos/lanzamientos con 10-20% menos volumen que fases 1-2). Cardio de baja intensidad acorde al corte de peso. Prioridad: llegar fresco al evento, no la fatiga de entrenar.'
 };
+/* ── Alerta de taper (material del usuario "Periodización - Estrategias de
+   planificación", Jay Ehrenstein/Apeks): puramente informativo, se activa
+   solo por la fecha ya guardada en sport_events -- nunca reduce series/
+   carga solo, nunca escribe nada. Ventana de 1-4 semanas antes del evento
+   (8-14 días es lo más típico según la fuente) -- fuera de esa ventana no
+   se muestra nada. Complementa (no repite) la directriz ya escrita a mano
+   en MACRO_FASE_GUIDELINE.especifico_fase3 para quien SÍ marcó esa semana
+   como tal -- esta alerta aparece aunque la semana no tenga macro_fase
+   asignada todavía, para avisar con tiempo. */
+const TAPER_GENERAL_GUIDE = 'Reduce el volumen de entrenamiento 41-60% respecto al previo al taper (hasta 60-90% si el atleta llega muy fatigado de antes). Mantén la intensidad moderada-alta -- no la bajes. Mantén la frecuencia de sesiones en ≥80% de la previa. Duración típica 1-4 semanas, siendo 8-14 días lo más usado.';
+const TAPER_TYPE_GUIDE = {
+  escalonado: 'Escalonado: recorte inmediato y grande de volumen (50-80% menos) de golpe, sostenido hasta el evento.',
+  lineal: 'Lineal: el volumen baja de forma gradual y estable semana a semana.',
+  exponencial_lenta: 'Exponencial lenta: baja rápido al inicio y luego se estabiliza -- mantiene intensidad/frecuencia altas más tiempo (la más usada por defecto).',
+  exponencial_rapida: 'Exponencial rápida: baja aún más rápido -- útil si el atleta llega muy fatigado y hay que disipar carga con urgencia.'
+};
+const daysUntil = dateIso => Math.round((new Date(dateIso + 'T00:00:00') - new Date(CB.TODAY + 'T00:00:00')) / 86400000);
 /* ── Modelo de planificación (nivel programa completo) -- documenta cuál de
    los 3 modelos del material se está siguiendo. El coach lo marca a mano;
    es puramente informativo, no cambia qué fases puede elegir en
