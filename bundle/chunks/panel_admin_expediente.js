@@ -6334,13 +6334,13 @@ function DTDosificacionSupa({
         marginTop: 3,
         letterSpacing: '0.03em'
       }
-    }, PHASE_ABBR[ph]), /*#__PURE__*/React.createElement("div", {
+    }, (showsPerfTools(program) ? PHASE_ABBR_PERF : PHASE_ABBR)[ph]), /*#__PURE__*/React.createElement("div", {
       style: {
         fontSize: 9.5,
         color: cbColors.zinc400,
         marginTop: 1
       }
-    }, PHASE_LABEL[ph]), /*#__PURE__*/React.createElement("div", {
+    }, (showsPerfTools(program) ? PHASE_LABEL_PERF : PHASE_LABEL)[ph]), /*#__PURE__*/React.createElement("div", {
       style: {
         fontSize: 10,
         color: cbColors.zinc500,
@@ -6353,7 +6353,7 @@ function DTDosificacionSupa({
       color: cbColors.zinc500,
       marginTop: 8
     }
-  }, "Clic en una semana para cambiar su fase \xB7 ", /*#__PURE__*/React.createElement("b", null, "Periodizar"), " propone la estructura (introducci\xF3n \u2192 acumulaci\xF3n \u2192 mantenimiento \u2192 descarga). El ", /*#__PURE__*/React.createElement("b", null, "RIR objetivo"), " es el sugerido por fase y nivel del atleta.")), /*#__PURE__*/React.createElement(MacroFaseCard, {
+  }, "Clic en una semana para cambiar su fase \xB7 ", /*#__PURE__*/React.createElement("b", null, "Periodizar"), " propone la estructura (", showsPerfTools(program) ? "introducci\u00f3n \u2192 acumulaci\u00f3n \u2192 impacto \u2192 descarga" : "introducci\u00f3n \u2192 acumulaci\u00f3n \u2192 mantenimiento \u2192 descarga", "). El ", /*#__PURE__*/React.createElement("b", null, "RIR objetivo"), " es el sugerido por fase y nivel del atleta.")), /*#__PURE__*/React.createElement(MacroFaseCard, {
     program: program,
     weeks: weeks,
     selectedWeek: week,
@@ -9294,6 +9294,28 @@ const PHASE_ABBR = {
   'introduccion': 'INTRO',
   'acumulacion': 'ACUM',
   'mantenimiento': 'MANT',
+  'descarga': 'DESCARGA',
+  '': '—'
+};
+/* Mismo campo `phase`/PHASES de arriba (microciclo dentro de un bloque),
+   pero con la terminología real de Alto Rendimiento/Híbrido (programas con
+   macro_fase, ver MACRO_FASE_GUIDELINE) en vez de la de hipertrofia --
+   "Mantenimiento" no aplica ahí, es "Impacto", y el material del usuario
+   trae duración típica (2-3 semanas de Acumulación, 1 de Impacto) dentro de
+   cada bloque de 2-6 semanas. NO cambia el valor guardado en DB (sigue
+   siendo 'mantenimiento' por el check constraint) -- solo la etiqueta que
+   ve el coach, igual que showsPerfTools decide qué herramientas mostrar. */
+const PHASE_LABEL_PERF = {
+  'introduccion': 'Introducción',
+  'acumulacion': 'Acumulación (2-3 semanas)',
+  'mantenimiento': 'Impacto (1 semana)',
+  'descarga': 'Descarga',
+  '': 'Sin fase'
+};
+const PHASE_ABBR_PERF = {
+  'introduccion': 'INTRO',
+  'acumulacion': 'ACUM',
+  'mantenimiento': 'IMPACTO',
   'descarga': 'DESCARGA',
   '': '—'
 };
