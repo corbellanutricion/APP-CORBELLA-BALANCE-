@@ -8440,7 +8440,15 @@ function ProgramEditorSupa({
       }
     }),
     options: [['', 'Elegir…'], ...ENERGY_QUALITY_ORDER.map(q => [q, ENERGY_QUALITY_LABEL[q]])]
-  })), editEx.dx.energySystem && editEx.dx.energyQuality ? /*#__PURE__*/React.createElement("div", {
+  })), wk.macroFase && MACRO_FASE_ENERGY_SUGGESTIONS[wk.macroFase] ? /*#__PURE__*/React.createElement("div", {
+    style: { gridColumn: '1/-1', display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: -4, marginBottom: 2 }
+  }, MACRO_FASE_ENERGY_SUGGESTIONS[wk.macroFase].map(s => /*#__PURE__*/React.createElement("button", {
+    key: s.label,
+    type: "button",
+    onClick: () => setEditEx({ ...editEx, dx: { ...editEx.dx, energySystem: s.energySystem, energyQuality: s.energyQuality } }),
+    title: "Sugerido para semana " + MACRO_FASE_LABEL[wk.macroFase],
+    style: { border: '1px dashed ' + cbColors.violet500, background: cbColors.cardBg, color: cbColors.violet600, cursor: 'pointer', fontFamily: 'inherit', fontSize: 11, fontWeight: 700, padding: '3px 8px', borderRadius: 9999 }
+  }, "✨ " + s.label))) : null, editEx.dx.energySystem && editEx.dx.energyQuality ? /*#__PURE__*/React.createElement("div", {
     style: {
       gridColumn: '1/-1',
       fontSize: 11.5,
@@ -8569,7 +8577,15 @@ function ProgramEditorSupa({
       color: cbColors.zinc400,
       marginTop: 4
     }
-  }, "Determina la velocidad objetivo, % de carga, reps y p\xE9rdida de velocidad m\xE1xima que se muestran al paciente. Si el paciente no tiene c\xF3mo medir velocidad, igual sirve para el % de carga, reps y RIR.")), editEx.dx.velocityZone ? /*#__PURE__*/React.createElement(Field, {
+  }, "Determina la velocidad objetivo, % de carga, reps y p\xE9rdida de velocidad m\xE1xima que se muestran al paciente. Si el paciente no tiene c\xF3mo medir velocidad, igual sirve para el % de carga, reps y RIR.")), wk.macroFase && MACRO_FASE_VELOCITY_SUGGESTIONS[wk.macroFase] ? /*#__PURE__*/React.createElement("div", {
+    style: { gridColumn: '1/-1', display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: -6, marginBottom: 2 }
+  }, MACRO_FASE_VELOCITY_SUGGESTIONS[wk.macroFase].map(s => /*#__PURE__*/React.createElement("button", {
+    key: s.label,
+    type: "button",
+    onClick: () => setEditEx({ ...editEx, dx: { ...editEx.dx, velocityZone: s.velocityZone, zoneLevel: s.zoneLevel } }),
+    title: "Sugerido para semana " + MACRO_FASE_LABEL[wk.macroFase],
+    style: { border: '1px dashed ' + cbColors.violet500, background: cbColors.cardBg, color: cbColors.violet600, cursor: 'pointer', fontFamily: 'inherit', fontSize: 11, fontWeight: 700, padding: '3px 8px', borderRadius: 9999 }
+  }, "✨ " + s.label))) : null, editEx.dx.velocityZone ? /*#__PURE__*/React.createElement(Field, {
     label: "Nivel"
   }, /*#__PURE__*/React.createElement(Select, {
     value: editEx.dx.zoneLevel || 'general',
@@ -9779,6 +9795,26 @@ const ENERGY_QUALITY_ORDER = ['potencia', 'capacidad'];
 const ENERGY_QUALITY_LABEL = {
   potencia: 'Potencia',
   capacidad: 'Capacidad'
+};
+/* Sugerencias por bloque de periodización macro (Capacidad/Rendimiento,
+   material del usuario "Modelo de periodización de alto rendimiento" y
+   "Periodo preparatorio de desarrollo" -- ver MACRO_FASE_GUIDELINE para el
+   texto completo del bloque). Capacidad = fuerza máxima/hipertrofia límite,
+   sin zona de velocidad (usa la calculadora %1RM de PERIODIZATION_MODELS en
+   su lugar). Rendimiento = transferencia a fuerza-velocidad/potencia
+   máxima/velocidad-fuerza -- mapeado a las 3 zonas reales de
+   `velocity_zones` (no hay una zona "fuerza-velocidad" separada en la
+   fuente, así que se usa la más cercana al extremo de fuerza/velocidad de
+   cada una). Solo botones de sugerencia -- nunca se preseleccionan solos,
+   el coach sigue eligiendo con un clic como en la calculadora de
+   periodización. */
+const MACRO_FASE_VELOCITY_SUGGESTIONS = {
+  capacidad: [{ label: 'Fuerza máxima (sin zona de velocidad)', velocityZone: null, zoneLevel: null }],
+  rendimiento: [{ label: 'Fuerza-velocidad', velocityZone: 'potencia', zoneLevel: 'rendimiento' }, { label: 'Potencia máxima', velocityZone: 'potencia_velocidad', zoneLevel: 'rendimiento' }, { label: 'Velocidad-fuerza', velocityZone: 'velocidad', zoneLevel: 'rendimiento' }]
+};
+const MACRO_FASE_ENERGY_SUGGESTIONS = {
+  capacidad: [{ label: 'Capacidad aeróbica', energySystem: 'aerobico', energyQuality: 'capacidad' }, { label: 'Potencia anaeróbica aláctica', energySystem: 'alactico', energyQuality: 'potencia' }],
+  rendimiento: [{ label: 'Potencia anaeróbica aláctica', energySystem: 'alactico', energyQuality: 'potencia' }, { label: 'Capacidad anaeróbica láctica', energySystem: 'lactico', energyQuality: 'capacidad' }]
 };
 const energySummary = dx => {
   const parts = [];
