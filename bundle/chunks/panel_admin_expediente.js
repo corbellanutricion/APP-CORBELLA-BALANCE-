@@ -4724,19 +4724,20 @@ function DTAnaliticaSupa({
   const prItems = Object.entries(prByExercise).sort((a, b) => b[1].maxE - a[1].maxE);
   const prRecentCutoff = CB.addDays(CB.TODAY, -7);
   const prThisWeek = prItems.filter(([, p]) => p.maxEDate >= prRecentCutoff || p.maxWDate >= prRecentCutoff);
-  // ── Sobrecarga progresiva: ejercicios donde, en la sesión más reciente de la
-  // semana, TODAS las series reales llegaron al tope del rango de reps prescrito
-  // (bloque pesada/moderada/ligera) sin bajar del RIR objetivo -- señal de que se
-  // puede subir el peso sin salirse de ese RIR. Modelo de doble progresión: ACSM
-  // position stand (Ratamess et al. 2009, Med Sci Sports Exerc 41(3):687-708,
-  // "2-for-2 rule") y Plotkin, Coleman et al. 2022, PeerJ 10:e14142
-  // (10.7717/peerj.14142) -- progresar vía reps o vía carga son ambas estrategias
-  // válidas de sobrecarga progresiva. Deliberadamente informativo: nunca cambia
-  // `load`/weight_ref por su cuenta, el coach decide.
+  // ── Sobrecarga progresiva: ejercicios donde, en las ÚLTIMAS 2 SESIONES
+  // CONSECUTIVAS registradas (no solo la más reciente -- una sola sesión buena
+  // puede ser ruido), TODAS las series reales llegaron al tope del rango de reps
+  // prescrito (bloque pesada/moderada/ligera) sin bajar del RIR objetivo en
+  // ninguna de las dos -- señal de que se puede subir el peso sin salirse de ese
+  // RIR. Modelo de doble progresión: ACSM position stand (Ratamess et al. 2009,
+  // Med Sci Sports Exerc 41(3):687-708, "2-for-2 rule": 2 reps o más sobre el
+  // objetivo en 2 sesiones consecutivas) y Plotkin, Coleman et al. 2022, PeerJ
+  // 10:e14142 (10.7717/peerj.14142) -- progresar vía reps o vía carga son ambas
+  // estrategias válidas de sobrecarga progresiva. Deliberadamente informativo:
+  // nunca cambia `load`/weight_ref por su cuenta, el coach decide.
   const overloadReady = (() => {
-    const result = [];
-    const seenExercise = new Set();
-    logs.filter(l => l.week_number === maxWeek).forEach(l => {
+    const byExercise = {}; // exercise_id -> { name, sessions: [{date, reps, minRir, targetRir, load, passes}] }, más reciente primero (logs ya viene ordenado por fecha desc)
+    logs.forEach(l => {
       const bySet = {};
       (l.sets || []).forEach(s => {
         if (s.reps == null) return;
@@ -4750,26 +4751,39 @@ function DTAnaliticaSupa({
         if (s.rir != null) bySet[exId].rir.push(s.rir);
       });
       Object.entries(bySet).forEach(([exId, g]) => {
-        if (seenExercise.has(exId)) return; // ya evaluado en una sesión más reciente esta semana
-        seenExercise.add(exId);
-        if (g.reps.length < 2) return; // al menos 2 series reales para que la señal sea confiable
+        if (g.reps.length < 2) return; // al menos 2 series reales para que la sesión sea confiable
         const rx = l.rxByExercise && l.rxByExercise[exId];
         if (!rx || !rx.load) return;
         const nums = (rx.reps || '').match(/\d+/g);
         if (!nums || !nums.length) return;
         const topReps = Math.max(...nums.map(Number));
-        if (!g.reps.every(r => r >= topReps)) return;
         const targetRir = rx.rir != null ? rx.rir : LOAD_PRESET[rx.load].rir;
         const minRir = g.rir.length ? Math.min(...g.rir) : null;
-        if (minRir != null && minRir < targetRir) return;
-        result.push({
+        const passes = g.reps.every(r => r >= topReps) && (minRir == null || minRir >= targetRir);
+        if (!byExercise[exId]) byExercise[exId] = {
           name: g.name,
-          load: rx.load,
-          topReps,
+          sessions: []
+        };
+        byExercise[exId].sessions.push({
+          date: l.date,
           reps: g.reps,
           minRir,
-          targetRir
+          targetRir,
+          load: rx.load,
+          passes
         });
+      });
+    });
+    const result = [];
+    Object.values(byExercise).forEach(ex => {
+      const last2 = ex.sessions.slice(0, 2); // las 2 más recientes (sessions ya viene más-reciente-primero)
+      if (last2.length < 2 || !last2.every(s => s.passes)) return;
+      result.push({
+        name: ex.name,
+        load: last2[0].load,
+        targetRir: last2[0].targetRir,
+        // orden cronológico (más antigua primero) para mostrar la tendencia, no solo el último dato
+        sessions: last2.slice().reverse()
       });
     });
     return result;
@@ -4821,7 +4835,7 @@ function DTAnaliticaSupa({
   if (overloadReady.length) highlights.push({
     icon: '💪',
     tone: 'success',
-    text: overloadReady.length + ' ejercicio' + (overloadReady.length > 1 ? 's' : '') + ' ya puede' + (overloadReady.length > 1 ? 'n' : '') + ' subir de carga: ' + overloadReady.map(o => o.name).join(', ') + '.'
+    text: overloadReady.length + ' ejercicio' + (overloadReady.length > 1 ? 's' : '') + ' lleva' + (overloadReady.length > 1 ? 'n' : '') + ' 2 sesiones seguidas al tope del rango: ' + overloadReady.map(o => o.name).join(', ') + '.'
   });
   if (!highlights.length) highlights.push({
     icon: '👍',
@@ -5032,7 +5046,7 @@ function DTAnaliticaSupa({
         borderCollapse: 'collapse',
         fontSize: 12.5
       }
-    }, /*#__PURE__*/React.createElement("thead", null, /*#__PURE__*/React.createElement("tr", null, ['Ejercicio', 'Bloque', 'Reps (\u00FAltima sesi\u00F3n)', 'RIR real vs. objetivo'].map(hh => /*#__PURE__*/React.createElement("th", {
+    }, /*#__PURE__*/React.createElement("thead", null, /*#__PURE__*/React.createElement("tr", null, ['Ejercicio', 'Bloque', 'Sesi\u00F3n anterior', '\u00DAltima sesi\u00F3n'].map(hh => /*#__PURE__*/React.createElement("th", {
       key: hh,
       style: {
         textAlign: 'left',
@@ -5055,27 +5069,28 @@ function DTAnaliticaSupa({
         padding: '7px 10px',
         borderBottom: '1px solid ' + cbColors.zinc100
       }
-    }, LOAD_LABEL[o.load], " \xB7 ", LOAD_PRESET[o.load].reps), /*#__PURE__*/React.createElement("td", {
+    }, LOAD_LABEL[o.load], " \xB7 ", LOAD_PRESET[o.load].reps), o.sessions.map((s, si) => /*#__PURE__*/React.createElement("td", {
+      key: si,
       style: {
         padding: '7px 10px',
         borderBottom: '1px solid ' + cbColors.zinc100
       }
-    }, o.reps.join(', ')), /*#__PURE__*/React.createElement("td", {
+    }, /*#__PURE__*/React.createElement("div", null, s.reps.join(', '), /*#__PURE__*/React.createElement("span", {
       style: {
-        padding: '7px 10px',
-        borderBottom: '1px solid ' + cbColors.zinc100
+        color: cbColors.zinc400
       }
-    }, o.minRir != null ? /*#__PURE__*/React.createElement("b", {
+    }, " \xB7 RIR ", s.minRir != null ? s.minRir : '\u2014', "/", s.targetRir)), /*#__PURE__*/React.createElement("div", {
       style: {
-        color: cbColors.emerald600
+        fontSize: 10.5,
+        color: cbColors.zinc400
       }
-    }, o.minRir) : '\u2014', " / ", o.targetRir)))))), /*#__PURE__*/React.createElement("div", {
+    }, CB.fmtDate(s.date))))))))), /*#__PURE__*/React.createElement("div", {
       style: {
         fontSize: 11.5,
         color: cbColors.zinc500,
         marginTop: 8
       }
-    }, "Todas las series de la \xFAltima sesi\xF3n llegaron al tope del rango de reps de su bloque sin bajar del RIR objetivo \u2014 se puede subir el peso sin salirse de ese RIR. Modelo de doble progresi\xF3n (ACSM, Ratamess et al. 2009, ", /*#__PURE__*/React.createElement("i", null, "Med Sci Sports Exerc"), " 41(3):687-708 \u2014 regla \"2-for-2\"); subir reps o subir carga son ambas formas v\xE1lidas de sobrecarga progresiva (Plotkin, Coleman et al. 2022, PeerJ 10:e14142, ", /*#__PURE__*/React.createElement("a", {
+    }, "Las \xFAltimas 2 sesiones seguidas llegaron al tope del rango de reps de su bloque sin bajar del RIR objetivo en ninguna de las dos \u2014 se puede subir el peso sin salirse de ese RIR. Modelo de doble progresi\xF3n: regla \"2-for-2\" (ACSM, Ratamess et al. 2009, ", /*#__PURE__*/React.createElement("i", null, "Med Sci Sports Exerc"), " 41(3):687-708 \u2014 2+ reps sobre el objetivo en 2 sesiones consecutivas); subir reps o subir carga son ambas formas v\xE1lidas de sobrecarga progresiva (Plotkin, Coleman et al. 2022, PeerJ 10:e14142, ", /*#__PURE__*/React.createElement("a", {
       href: "https://doi.org/10.7717/peerj.14142",
       target: "_blank",
       rel: "noopener noreferrer"
