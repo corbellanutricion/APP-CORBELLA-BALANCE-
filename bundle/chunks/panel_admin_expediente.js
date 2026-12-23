@@ -4735,8 +4735,11 @@ function DTAnaliticaSupa({
   // 10:e14142 (10.7717/peerj.14142) -- progresar vía reps o vía carga son ambas
   // estrategias válidas de sobrecarga progresiva. Deliberadamente informativo:
   // nunca cambia `load`/weight_ref por su cuenta, el coach decide.
-  const overloadReady = (() => {
-    const byExercise = {}; // exercise_id -> { name, sessions: [{date, reps, minRir, targetRir, load, passes}] }, más reciente primero (logs ya viene ordenado por fecha desc)
+  // Historial por ejercicio (sesiones más reciente primero) -- base compartida
+  // para la alerta de "listo para subir carga" (overloadReady) y para la de
+  // "en progresión" (repsProgressing) de abajo.
+  const exerciseSessionLog = (() => {
+    const byExercise = {};
     logs.forEach(l => {
       const bySet = {};
       (l.sets || []).forEach(s => {
@@ -4745,21 +4748,25 @@ function DTAnaliticaSupa({
         if (!bySet[exId]) bySet[exId] = {
           reps: [],
           rir: [],
+          weights: [],
           name: s.exercises && s.exercises.name || exId
         };
         bySet[exId].reps.push(s.reps);
         if (s.rir != null) bySet[exId].rir.push(s.rir);
+        if (s.weight_kg != null) bySet[exId].weights.push(s.weight_kg);
       });
       Object.entries(bySet).forEach(([exId, g]) => {
         if (g.reps.length < 2) return; // al menos 2 series reales para que la sesión sea confiable
+        if (g.reps.some(r => r <= 0)) return; // 0 reps = serie fallida/incompleta, no una sesión real de referencia
         const rx = l.rxByExercise && l.rxByExercise[exId];
-        if (!rx || !rx.load) return;
-        const nums = (rx.reps || '').match(/\d+/g);
-        if (!nums || !nums.length) return;
-        const topReps = Math.max(...nums.map(Number));
-        const targetRir = rx.rir != null ? rx.rir : LOAD_PRESET[rx.load].rir;
+        const nums = rx && rx.load ? (rx.reps || '').match(/\d+/g) : null;
+        const topReps = nums && nums.length ? Math.max(...nums.map(Number)) : null;
+        const targetRir = rx && rx.load ? (rx.rir != null ? rx.rir : LOAD_PRESET[rx.load].rir) : null;
         const minRir = g.rir.length ? Math.min(...g.rir) : null;
-        const passes = g.reps.every(r => r >= topReps) && (minRir == null || minRir >= targetRir);
+        const avgReps = Math.round(g.reps.reduce((a, r) => a + r, 0) / g.reps.length * 10) / 10;
+        // peso redondeado al 0.5kg más cercano -- agrupa sesiones "a la misma carga"
+        // aunque el registro traiga decimales ligeramente distintos entre series/sesiones
+        const weight = g.weights.length ? Math.round(g.weights.reduce((a, w) => a + w, 0) / g.weights.length * 2) / 2 : null;
         if (!byExercise[exId]) byExercise[exId] = {
           name: g.name,
           sessions: []
@@ -4767,15 +4774,32 @@ function DTAnaliticaSupa({
         byExercise[exId].sessions.push({
           date: l.date,
           reps: g.reps,
+          avgReps,
+          weight,
           minRir,
           targetRir,
-          load: rx.load,
-          passes
+          load: rx && rx.load || null,
+          topReps,
+          passes: topReps != null && g.reps.every(r => r >= topReps) && (minRir == null || minRir >= targetRir)
         });
       });
     });
+    return byExercise;
+  })();
+  // ── Sobrecarga progresiva: ejercicios donde, en las ÚLTIMAS 2 SESIONES
+  // CONSECUTIVAS registradas (no solo la más reciente -- una sola sesión buena
+  // puede ser ruido), TODAS las series reales llegaron al tope del rango de reps
+  // prescrito (bloque pesada/moderada/ligera) sin bajar del RIR objetivo en
+  // ninguna de las dos -- señal de que se puede subir el peso sin salirse de ese
+  // RIR. Modelo de doble progresión: ACSM position stand (Ratamess et al. 2009,
+  // Med Sci Sports Exerc 41(3):687-708, "2-for-2 rule": 2 reps o más sobre el
+  // objetivo en 2 sesiones consecutivas) y Plotkin, Coleman et al. 2022, PeerJ
+  // 10:e14142 (10.7717/peerj.14142) -- progresar vía reps o vía carga son ambas
+  // estrategias válidas de sobrecarga progresiva. Deliberadamente informativo:
+  // nunca cambia `load`/weight_ref por su cuenta, el coach decide.
+  const overloadReady = (() => {
     const result = [];
-    Object.values(byExercise).forEach(ex => {
+    Object.values(exerciseSessionLog).forEach(ex => {
       const last2 = ex.sessions.slice(0, 2); // las 2 más recientes (sessions ya viene más-reciente-primero)
       if (last2.length < 2 || !last2.every(s => s.passes)) return;
       result.push({
@@ -4784,6 +4808,40 @@ function DTAnaliticaSupa({
         targetRir: last2[0].targetRir,
         // orden cronológico (más antigua primero) para mostrar la tendencia, no solo el último dato
         sessions: last2.slice().reverse()
+      });
+    });
+    return result;
+  })();
+  // ── En progresión: todavía no llega al tope del rango, pero a LA MISMA CARGA
+  // (incluida en overloadReady si ya topó) las reps promedio por sesión vienen
+  // subiendo de forma sostenida -- la otra mitad de la sobrecarga progresiva
+  // (Plotkin, Coleman et al. 2022, PeerJ 10:e14142) que overloadReady no cubre,
+  // porque esa solo marca cuando YA se puede subir la carga. Agrupa por "racha"
+  // de sesiones consecutivas al mismo peso (si el coach subió la carga, la
+  // racha anterior no cuenta -- se evalúa de nuevo desde ese peso nuevo).
+  const overloadReadyNames = new Set(overloadReady.map(o => o.name));
+  const repsProgressing = (() => {
+    const result = [];
+    Object.values(exerciseSessionLog).forEach(ex => {
+      if (overloadReadyNames.has(ex.name)) return; // ya tiene la señal más fuerte (ready) en la otra tarjeta
+      const sessions = ex.sessions.filter(s => s.weight != null);
+      if (!sessions.length) return;
+      const currentWeight = sessions[0].weight;
+      const streak = [];
+      for (const s of sessions) {
+        if (s.weight !== currentWeight) break;
+        streak.push(s);
+      }
+      if (streak.length < 2) return;
+      const chrono = streak.slice(0, 4).reverse(); // más antigua primero, máx. 4 puntos
+      const rising = chrono.every((s, i) => i === 0 || s.avgReps >= chrono[i - 1].avgReps) && chrono[chrono.length - 1].avgReps > chrono[0].avgReps;
+      if (!rising) return;
+      result.push({
+        name: ex.name,
+        weight: currentWeight,
+        load: streak[0].load,
+        topReps: streak[0].topReps,
+        sessions: chrono
       });
     });
     return result;
@@ -4836,6 +4894,11 @@ function DTAnaliticaSupa({
     icon: '💪',
     tone: 'success',
     text: overloadReady.length + ' ejercicio' + (overloadReady.length > 1 ? 's' : '') + ' lleva' + (overloadReady.length > 1 ? 'n' : '') + ' 2 sesiones seguidas al tope del rango: ' + overloadReady.map(o => o.name).join(', ') + '.'
+  });
+  if (repsProgressing.length) highlights.push({
+    icon: '📈',
+    tone: 'success',
+    text: repsProgressing.length + ' ejercicio' + (repsProgressing.length > 1 ? 's' : '') + ' subiendo reps a la misma carga: ' + repsProgressing.map(o => o.name).join(', ') + '.'
   });
   if (!highlights.length) highlights.push({
     icon: '👍',
@@ -5095,6 +5158,72 @@ function DTAnaliticaSupa({
       target: "_blank",
       rel: "noopener noreferrer"
     }, "10.7717/peerj.14142"), "). Sugerencia informativa \u2014 la decisi\xF3n y el ajuste del peso quedan en tus manos."));
+  })(), (() => {
+    if (!repsProgressing.length) return null;
+    return /*#__PURE__*/React.createElement(Card, {
+      pad: 16
+    }, /*#__PURE__*/React.createElement(SectionTitle, null, "\ud83d\udcc8 En progresi\xF3n (misma carga)"), /*#__PURE__*/React.createElement("div", {
+      style: {
+        overflowX: 'auto'
+      }
+    }, /*#__PURE__*/React.createElement("table", {
+      style: {
+        width: '100%',
+        borderCollapse: 'collapse',
+        fontSize: 12.5
+      }
+    }, /*#__PURE__*/React.createElement("thead", null, /*#__PURE__*/React.createElement("tr", null, ['Ejercicio', 'Carga', 'Reps por sesi\u00f3n (m\u00e1s antigua \u2192 reciente)'].map(hh => /*#__PURE__*/React.createElement("th", {
+      key: hh,
+      style: {
+        textAlign: 'left',
+        padding: '7px 10px',
+        fontSize: 10.5,
+        color: cbColors.zinc400,
+        textTransform: 'uppercase',
+        borderBottom: '1px solid ' + cbColors.zinc200
+      }
+    }, hh)))), /*#__PURE__*/React.createElement("tbody", null, repsProgressing.map((o, i) => /*#__PURE__*/React.createElement("tr", {
+      key: i
+    }, /*#__PURE__*/React.createElement("td", {
+      style: {
+        padding: '7px 10px',
+        fontWeight: 600,
+        borderBottom: '1px solid ' + cbColors.zinc100
+      }
+    }, o.name), /*#__PURE__*/React.createElement("td", {
+      style: {
+        padding: '7px 10px',
+        borderBottom: '1px solid ' + cbColors.zinc100
+      }
+    }, o.weight, "kg", o.load ? /*#__PURE__*/React.createElement("span", {
+      style: {
+        color: cbColors.zinc400,
+        fontSize: 11
+      }
+    }, " \xB7 ", LOAD_LABEL[o.load], o.topReps ? ' (tope ' + o.topReps + ')' : '') : null), /*#__PURE__*/React.createElement("td", {
+      style: {
+        padding: '7px 10px',
+        borderBottom: '1px solid ' + cbColors.zinc100,
+        color: cbColors.blue,
+        fontWeight: 600
+      }
+    }, o.sessions.map(s => s.avgReps).join(' \u2192 '), /*#__PURE__*/React.createElement("div", {
+      style: {
+        fontSize: 10.5,
+        fontWeight: 400,
+        color: cbColors.zinc400
+      }
+    }, o.sessions.map(s => CB.fmtDate(s.date)).join('  \xB7  ')))))))), /*#__PURE__*/React.createElement("div", {
+      style: {
+        fontSize: 11.5,
+        color: cbColors.zinc500,
+        marginTop: 8
+      }
+    }, "Mismo peso en todas estas sesiones, pero el promedio de reps por serie viene subiendo de forma sostenida -- progreso real aunque todav\xEDa no llegue al tope del rango. Subir reps y subir carga son ambas formas v\xE1lidas de sobrecarga progresiva (Plotkin, Coleman et al. 2022, PeerJ 10:e14142, ", /*#__PURE__*/React.createElement("a", {
+      href: "https://doi.org/10.7717/peerj.14142",
+      target: "_blank",
+      rel: "noopener noreferrer"
+    }, "10.7717/peerj.14142"), ")."));
   })(), /*#__PURE__*/React.createElement(Card, {
     pad: 16
   }, /*#__PURE__*/React.createElement("div", {
