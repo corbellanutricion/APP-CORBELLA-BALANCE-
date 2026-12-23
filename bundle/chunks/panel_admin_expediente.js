@@ -4724,6 +4724,56 @@ function DTAnaliticaSupa({
   const prItems = Object.entries(prByExercise).sort((a, b) => b[1].maxE - a[1].maxE);
   const prRecentCutoff = CB.addDays(CB.TODAY, -7);
   const prThisWeek = prItems.filter(([, p]) => p.maxEDate >= prRecentCutoff || p.maxWDate >= prRecentCutoff);
+  // ── Sobrecarga progresiva: ejercicios donde, en la sesión más reciente de la
+  // semana, TODAS las series reales llegaron al tope del rango de reps prescrito
+  // (bloque pesada/moderada/ligera) sin bajar del RIR objetivo -- señal de que se
+  // puede subir el peso sin salirse de ese RIR. Modelo de doble progresión: ACSM
+  // position stand (Ratamess et al. 2009, Med Sci Sports Exerc 41(3):687-708,
+  // "2-for-2 rule") y Plotkin, Coleman et al. 2022, PeerJ 10:e14142
+  // (10.7717/peerj.14142) -- progresar vía reps o vía carga son ambas estrategias
+  // válidas de sobrecarga progresiva. Deliberadamente informativo: nunca cambia
+  // `load`/weight_ref por su cuenta, el coach decide.
+  const overloadReady = (() => {
+    const result = [];
+    const seenExercise = new Set();
+    logs.filter(l => l.week_number === maxWeek).forEach(l => {
+      const bySet = {};
+      (l.sets || []).forEach(s => {
+        if (s.reps == null) return;
+        const exId = s.exercise_id;
+        if (!bySet[exId]) bySet[exId] = {
+          reps: [],
+          rir: [],
+          name: s.exercises && s.exercises.name || exId
+        };
+        bySet[exId].reps.push(s.reps);
+        if (s.rir != null) bySet[exId].rir.push(s.rir);
+      });
+      Object.entries(bySet).forEach(([exId, g]) => {
+        if (seenExercise.has(exId)) return; // ya evaluado en una sesión más reciente esta semana
+        seenExercise.add(exId);
+        if (g.reps.length < 2) return; // al menos 2 series reales para que la señal sea confiable
+        const rx = l.rxByExercise && l.rxByExercise[exId];
+        if (!rx || !rx.load) return;
+        const nums = (rx.reps || '').match(/\d+/g);
+        if (!nums || !nums.length) return;
+        const topReps = Math.max(...nums.map(Number));
+        if (!g.reps.every(r => r >= topReps)) return;
+        const targetRir = rx.rir != null ? rx.rir : LOAD_PRESET[rx.load].rir;
+        const minRir = g.rir.length ? Math.min(...g.rir) : null;
+        if (minRir != null && minRir < targetRir) return;
+        result.push({
+          name: g.name,
+          load: rx.load,
+          topReps,
+          reps: g.reps,
+          minRir,
+          targetRir
+        });
+      });
+    });
+    return result;
+  })();
   // ── Resumen para tu revisión: lo que vale la pena comentar con el paciente esta semana,
   // sin tener que escanear las 7 tarjetas de abajo una por una ──
   const highlights = [];
@@ -4767,6 +4817,11 @@ function DTAnaliticaSupa({
     icon: readinessZone.label.includes('Muy baja') ? '🔴' : '🟠',
     tone: readinessZone.label.includes('Muy baja') ? 'error' : 'warning',
     text: 'Cuestionario de preparación en ' + readinessZone.label.replace(/^[^ ]+ /, '') + ' esta semana (' + lastReadinessAvg.toFixed(1) + '/25).'
+  });
+  if (overloadReady.length) highlights.push({
+    icon: '💪',
+    tone: 'success',
+    text: overloadReady.length + ' ejercicio' + (overloadReady.length > 1 ? 's' : '') + ' ya puede' + (overloadReady.length > 1 ? 'n' : '') + ' subir de carga: ' + overloadReady.map(o => o.name).join(', ') + '.'
   });
   if (!highlights.length) highlights.push({
     icon: '👍',
@@ -4963,6 +5018,68 @@ function DTAnaliticaSupa({
         marginTop: 8
       }
     }, "e1RM estimado con f\xF3rmula de Epley (peso \xD7 (1 + reps/30)) \u2014 permite comparar progreso aunque cambien las repeticiones. \xDAsalo para felicitar r\xE9cords \uD83D\uDCAA."));
+  })(), (() => {
+    if (!overloadReady.length) return null;
+    return /*#__PURE__*/React.createElement(Card, {
+      pad: 16
+    }, /*#__PURE__*/React.createElement(SectionTitle, null, "\uD83D\uDCAA Listos para subir carga"), /*#__PURE__*/React.createElement("div", {
+      style: {
+        overflowX: 'auto'
+      }
+    }, /*#__PURE__*/React.createElement("table", {
+      style: {
+        width: '100%',
+        borderCollapse: 'collapse',
+        fontSize: 12.5
+      }
+    }, /*#__PURE__*/React.createElement("thead", null, /*#__PURE__*/React.createElement("tr", null, ['Ejercicio', 'Bloque', 'Reps (\u00FAltima sesi\u00F3n)', 'RIR real vs. objetivo'].map(hh => /*#__PURE__*/React.createElement("th", {
+      key: hh,
+      style: {
+        textAlign: 'left',
+        padding: '7px 10px',
+        fontSize: 10.5,
+        color: cbColors.zinc400,
+        textTransform: 'uppercase',
+        borderBottom: '1px solid ' + cbColors.zinc200
+      }
+    }, hh)))), /*#__PURE__*/React.createElement("tbody", null, overloadReady.map((o, i) => /*#__PURE__*/React.createElement("tr", {
+      key: i
+    }, /*#__PURE__*/React.createElement("td", {
+      style: {
+        padding: '7px 10px',
+        fontWeight: 600,
+        borderBottom: '1px solid ' + cbColors.zinc100
+      }
+    }, o.name), /*#__PURE__*/React.createElement("td", {
+      style: {
+        padding: '7px 10px',
+        borderBottom: '1px solid ' + cbColors.zinc100
+      }
+    }, LOAD_LABEL[o.load], " \xB7 ", LOAD_PRESET[o.load].reps), /*#__PURE__*/React.createElement("td", {
+      style: {
+        padding: '7px 10px',
+        borderBottom: '1px solid ' + cbColors.zinc100
+      }
+    }, o.reps.join(', ')), /*#__PURE__*/React.createElement("td", {
+      style: {
+        padding: '7px 10px',
+        borderBottom: '1px solid ' + cbColors.zinc100
+      }
+    }, o.minRir != null ? /*#__PURE__*/React.createElement("b", {
+      style: {
+        color: cbColors.emerald600
+      }
+    }, o.minRir) : '\u2014', " / ", o.targetRir)))))), /*#__PURE__*/React.createElement("div", {
+      style: {
+        fontSize: 11.5,
+        color: cbColors.zinc500,
+        marginTop: 8
+      }
+    }, "Todas las series de la \xFAltima sesi\xF3n llegaron al tope del rango de reps de su bloque sin bajar del RIR objetivo \u2014 se puede subir el peso sin salirse de ese RIR. Modelo de doble progresi\xF3n (ACSM, Ratamess et al. 2009, ", /*#__PURE__*/React.createElement("i", null, "Med Sci Sports Exerc"), " 41(3):687-708 \u2014 regla \"2-for-2\"); subir reps o subir carga son ambas formas v\xE1lidas de sobrecarga progresiva (Plotkin, Coleman et al. 2022, PeerJ 10:e14142, ", /*#__PURE__*/React.createElement("a", {
+      href: "https://doi.org/10.7717/peerj.14142",
+      target: "_blank",
+      rel: "noopener noreferrer"
+    }, "10.7717/peerj.14142"), "). Sugerencia informativa \u2014 la decisi\xF3n y el ajuste del peso quedan en tus manos."));
   })(), /*#__PURE__*/React.createElement(Card, {
     pad: 16
   }, /*#__PURE__*/React.createElement("div", {
@@ -5244,6 +5361,28 @@ function DTHistorialSupa({
   const lastKg = exProgression[exProgression.length - 1] && exProgression[exProgression.length - 1].maxKg;
   const gainKg = firstKg && lastKg ? Math.round((lastKg - firstKg) * 10) / 10 : null;
 
+  // Repeticiones promedio por serie, por semana -- "peso máximo" (arriba) solo mira
+  // la mejor serie de la semana; si el peso se mantiene pero las reps promedio de
+  // TODAS las series suben, hay progreso real que ese gráfico no refleja.
+  const exRepsProgression = (() => {
+    if (!selectedEx) return [];
+    const byWeek = {};
+    logs.forEach(l => {
+      const w = l.week_number;
+      (l.sets || []).filter(s => s.exercise_id === selectedEx && s.weight_kg && s.reps).forEach(s => {
+        if (!byWeek[w]) byWeek[w] = { week: w, repsSum: 0, setCount: 0 };
+        byWeek[w].repsSum += s.reps;
+        byWeek[w].setCount += 1;
+      });
+    });
+    return Object.values(byWeek).sort((a, b) => a.week - b.week);
+  })();
+  const exAvgRepsData = exRepsProgression.map(pt => ({
+    x: 'S' + pt.week,
+    y: Math.round(pt.repsSum / pt.setCount * 10) / 10
+  }));
+  const lastExSetCount = exRepsProgression.length ? exRepsProgression[exRepsProgression.length - 1].setCount : null;
+
   // Índice de grupos musculares registrados
   const mgMap = {};
   logs.forEach(l => (l.sets || []).forEach(s => {
@@ -5450,7 +5589,19 @@ function DTHistorialSupa({
       color: cbColors.zinc500,
       marginTop: 6
     }
-  }, "1RM = peso \xD7 (1 + reps/30). Normaliza cargas con distinto n\xFAmero de repeticiones para comparar fuerza real semana a semana, aunque no siempre entrenes al mismo rango de reps.")) : null, mgOptions.length > 0 ? /*#__PURE__*/React.createElement(Card, {
+  }, "1RM = peso \xD7 (1 + reps/30). Normaliza cargas con distinto n\xFAmero de repeticiones para comparar fuerza real semana a semana, aunque no siempre entrenes al mismo rango de reps.")) : null, exAvgRepsData.length >= 2 ? /*#__PURE__*/React.createElement(Card, {
+    pad: 16
+  }, /*#__PURE__*/React.createElement(SectionTitle, null, "🔁 Repeticiones promedio por serie"), /*#__PURE__*/React.createElement(LineChart, {
+    data: exAvgRepsData,
+    color: cbColors.blue,
+    yFmt: v => v.toFixed(1)
+  }), /*#__PURE__*/React.createElement("div", {
+    style: {
+      fontSize: 11.5,
+      color: cbColors.zinc500,
+      marginTop: 6
+    }
+  }, "Promedio de repeticiones por serie registrada esa semana (" + lastExSetCount + " serie" + (lastExSetCount !== 1 ? 's' : '') + " la \xFAltima semana). Si el peso se mantiene pero las reps promedio suben, tambi\xE9n es progreso real -- vale la pena revisarlo junto con el 1RM estimado de arriba.")) : null, mgOptions.length > 0 ? /*#__PURE__*/React.createElement(Card, {
     pad: 14
   }, /*#__PURE__*/React.createElement(SectionTitle, null, "\uD83D\uDCCA Progresi\xF3n por grupo muscular"), /*#__PURE__*/React.createElement("div", {
     style: {
