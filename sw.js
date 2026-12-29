@@ -9,8 +9,18 @@
 // la versión de "hace un momento" en vez de la última al segundo -- pero a cambio,
 // abrir la app siempre es instantáneo, sin importar qué tan grande crezca el archivo
 // ni qué tan buena o mala sea la señal en ese momento.
-const CACHE_NAME = 'corbella-balance-v4';
-const PRECACHE_URLS = ['./', './index.html', './supabase.js', './manifest.json', './corbella-icon-192.png', './corbella-icon-512.png'];
+const CACHE_NAME = 'corbella-balance-v5';
+// Los módulos de admin (bundle/dist/panel_admin_*.js) quedan fuera a propósito: la
+// mayoría de las aperturas son de pacientes que nunca los usan (ver isPatientHint en
+// index.html) -- se guardan solos la primera vez que un coach realmente los carga.
+const PRECACHE_URLS = [
+  './', './index.html', './supabase.js', './manifest.json',
+  './corbella-icon-192.png', './corbella-icon-512.png',
+  './bundle/vendor/react.production.min.js', './bundle/vendor/react-dom.production.min.js',
+  './bundle/dist/store_legacy.js', './bundle/dist/ui_compartida.js',
+  './bundle/dist/app_cliente.js', './bundle/dist/login_enrutamiento.js',
+  './bundle/fonts/dm-sans-latin-ext.woff2', './bundle/fonts/dm-sans-latin.woff2',
+];
 
 self.addEventListener('install', event => {
   event.waitUntil(
