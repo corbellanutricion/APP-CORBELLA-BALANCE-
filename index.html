@@ -1660,7 +1660,7 @@
   var isPatientHint = false;
   try { isPatientHint = localStorage.getItem('cb_last_role') === 'patient'; } catch (e) {}
 
-  var ADMIN_CHUNKS = ['bundle/chunks/panel_admin_shell.js', 'bundle/chunks/panel_admin_expediente.js'];
+  var ADMIN_CHUNKS = ['bundle/dist/panel_admin_shell.js', 'bundle/dist/panel_admin_expediente.js'];
   var adminChunksPromise = null;
   window.__cbLoadAdminChunks = function() {
     if (!adminChunksPromise) {
@@ -1674,17 +1674,21 @@
     return adminChunksPromise;
   };
 
+  // catalogo_completo.js/datos_semilla.js (window.CB_CATALOG/CB_SEED) quedaron sin uso:
+  // el catálogo real de alimentos ya viene de Supabase (window.CBS.listFoods()), y el
+  // único lugar que leía CB_SEED (CB.db dentro de store_legacy.js) era un componente
+  // (TrainHistory) que nunca se renderiza en ningún lado. Confirmado por búsqueda en
+  // todo el código antes de quitarlos del arranque -- dejan de descargarse para
+  // absolutamente todos, pacientes y coach, sin ningún cambio de comportamiento.
   var toLoad = [
     'bundle/vendor/react.production.min.js',
     'bundle/vendor/react-dom.production.min.js',
-    'bundle/chunks/catalogo_completo.js',
-    'bundle/chunks/datos_semilla.js',
-    'bundle/chunks/store_legacy.js',
-    'bundle/chunks/ui_compartida.js',
-    'bundle/chunks/app_cliente.js',
+    'bundle/dist/store_legacy.js',
+    'bundle/dist/ui_compartida.js',
+    'bundle/dist/app_cliente.js',
   ];
   if (!isPatientHint) toLoad = toLoad.concat(ADMIN_CHUNKS);
-  toLoad.push('bundle/chunks/login_enrutamiento.js');
+  toLoad.push('bundle/dist/login_enrutamiento.js');
 
   cbLoadSequential(toLoad);
 </script>
