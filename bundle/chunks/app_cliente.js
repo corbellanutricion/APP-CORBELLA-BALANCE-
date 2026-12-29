@@ -569,6 +569,31 @@ function ClientApp({
     loadAll();
   }, [user.id]);
 
+  // El coach puede congelar/descongelar manualmente desde Facturación (ver
+  // setManualFreeze) -- antes, si el paciente ya tenía la app abierta, el
+  // cambio no se reflejaba hasta cerrar y volver a abrir (billing solo se
+  // cargaba una vez, al montar, en loadAll). Ahora se refresca sola: en
+  // tiempo real si hay conexión, cada 30s como respaldo, y de inmediato al
+  // volver de que la pantalla estuviera apagada/la app en segundo plano --
+  // mismo patrón ya usado para los contadores en vivo del panel de coach.
+  React.useEffect(() => {
+    const loadBilling = () => window.CBS.getBillingStatus(user.id).then(setBilling);
+    const channel = window.CB_SUPA.channel('billing-patient-' + user.id).on('postgres_changes', {
+      event: '*',
+      schema: 'public',
+      table: 'patient_billing',
+      filter: 'patient_id=eq.' + user.id
+    }, loadBilling).subscribe();
+    const interval = setInterval(loadBilling, 30000);
+    const onVisible = () => { if (document.visibilityState === 'visible') loadBilling(); };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      clearInterval(interval);
+      document.removeEventListener('visibilitychange', onVisible);
+      window.CB_SUPA.removeChannel(channel);
+    };
+  }, [user.id]);
+
   // Si el servicio contratado oculta la pestaña actual, regresar a Hoy (debe ir antes de los returns tempranos)
   React.useEffect(() => {
     const svc = client && client.services || 'ambos';
