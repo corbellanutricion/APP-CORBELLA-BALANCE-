@@ -13,10 +13,34 @@
   <link rel="apple-touch-icon" href="corbella-icon-192.png">
   <script>
     if ('serviceWorker' in navigator) {
+      const hadController = !!navigator.serviceWorker.controller;
       window.addEventListener('load', () => {
         navigator.serviceWorker.register('sw.js')
           .then(r => console.log('SW registrado:', r.scope))
           .catch(e => console.warn('SW no disponible:', e));
+      });
+      // El Service Worker baja una versión nueva en segundo plano y la activa
+      // de inmediato (self.skipWaiting()+clients.claim() en sw.js), pero la
+      // página sigue corriendo el JS VIEJO que ya tenía cargado en memoria --
+      // antes, para que un arreglo de verdad llegara, había que cerrar y
+      // volver a abrir la app DOS veces, y si nadie avisaba de eso, un
+      // paciente se quedaba viendo el bug "arreglado" para siempre. Ahora,
+      // si ya hay una versión nueva lista Y la persona estuvo un rato con la
+      // app en segundo plano (más de 10s -- la señal de que de verdad "salió
+      // y entró", no solo un vistazo rápido a otra app), recargamos solos al
+      // volver, sin pedirle nada a nadie.
+      let cbUpdateReady = false;
+      let cbHiddenSince = null;
+      navigator.serviceWorker.addEventListener('controllerchange', () => {
+        if (!hadController) return; // primera instalación -- nada que recargar
+        cbUpdateReady = true;
+      });
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'hidden') {
+          cbHiddenSince = Date.now();
+        } else if (cbUpdateReady && cbHiddenSince && Date.now() - cbHiddenSince > 10000) {
+          location.reload();
+        }
       });
     }
   </script>
