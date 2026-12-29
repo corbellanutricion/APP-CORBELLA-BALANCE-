@@ -19,7 +19,14 @@ function LoginScreen({
       password: pass
     });
     setLoading(false);
-    if (error) setErr('Correo o contraseña incorrectos');else onLogin();
+    if (error) {
+      // signInWithPassword mete en el mismo "error" tanto credenciales
+      // inválidas como fallas de red (sin señal, tiempo de espera agotado) --
+      // mostrar siempre "contraseña incorrecta" confunde a quien SÍ tiene la
+      // contraseña correcta pero está en una zona con mala señal.
+      const isNetworkIssue = window.supabase && window.supabase.isAuthRetryableFetchError && window.supabase.isAuthRetryableFetchError(error);
+      setErr(isNetworkIssue ? 'No se pudo conectar -- revisa tu señal e intenta de nuevo.' : 'Correo o contraseña incorrectos');
+    } else onLogin();
   };
   const trySignup = async () => {
     if (!email.trim()) return setErr('Escribe tu correo');

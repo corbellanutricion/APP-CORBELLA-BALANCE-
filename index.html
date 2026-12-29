@@ -1605,14 +1605,27 @@
 
 <div id="root"><div class="boot">Cargando Corbella Balance…</div></div>
 <script>
+  // Con señal débil, un solo <script> que falla puede disparar este evento
+  // varias veces seguidas (reintentos de cbLoadScript) -- en vez de llenar la
+  // pantalla con la misma línea repetida (que se ve como que "todo" está roto),
+  // la colapsamos en un contador.
+  var __cbLastErrLine = '';
+  var __cbErrRepeat = 0;
   window.addEventListener('error', function(e) {
     var p = document.body || document.documentElement;
     var d = document.getElementById('__cb_err') || p.appendChild(document.createElement('div'));
     d.id = '__cb_err';
     d.style.cssText = 'position:fixed;bottom:12px;left:12px;right:12px;font:12px/1.4 ui-monospace,monospace;background:#2a1215;color:#ff8a80;padding:10px 14px;border-radius:8px;border:1px solid #5c2b2e;z-index:99999;white-space:pre-wrap;max-height:40vh;overflow:auto';
-    d.textContent = (d.textContent ? d.textContent + String.fromCharCode(10) : '') +
-      '[app] ' + (e.message || e.type) +
+    var line = '[app] ' + (e.message || e.type) +
       (e.filename ? ' (' + e.filename.slice(0, 60) + ':' + e.lineno + ')' : '');
+    if (line === __cbLastErrLine) {
+      __cbErrRepeat++;
+      d.textContent = d.textContent.replace(/( x\d+)?$/, ' x' + (__cbErrRepeat + 1));
+    } else {
+      __cbLastErrLine = line;
+      __cbErrRepeat = 0;
+      d.textContent = (d.textContent ? d.textContent + String.fromCharCode(10) : '') + line;
+    }
   }, true);
 
   // Crea un <script> real; si falla la descarga (señal débil, 404, etc.), reintenta unas
@@ -1690,6 +1703,20 @@
   if (!isPatientHint) toLoad = toLoad.concat(ADMIN_CHUNKS);
   toLoad.push('bundle/dist/login_enrutamiento.js');
 
-  cbLoadSequential(toLoad);
+  // Si con señal débil algún módulo necesario (ej. login_enrutamiento.js, que
+  // es el que finalmente monta React) se quedó sin cargar después de sus 3
+  // reintentos, antes la pantalla se quedaba en "Cargando..." para siempre,
+  // sin avisar nada más que el cartel de errores -- ahora, si React nunca
+  // llegó a montar, cambiamos ese mensaje por uno claro con un botón para
+  // reintentar.
+  cbLoadSequential(toLoad).then(function() {
+    if (document.querySelector('#root .boot')) {
+      document.getElementById('root').innerHTML =
+        '<div style="max-width:320px;margin:120px auto 0;text-align:center;font:15px/1.5 -apple-system,BlinkMacSystemFont,sans-serif;color:#333;padding:0 20px;">' +
+        'No se pudo cargar la app. Puede ser tu señal -- revisa tu conexión e intenta de nuevo.' +
+        '<br><br><button onclick="location.reload()" style="background:#10B981;color:#fff;border:none;border-radius:8px;padding:10px 22px;font-size:15px;font-weight:600;">Reintentar</button>' +
+        '</div>';
+    }
+  });
 </script>
 </body></html>
