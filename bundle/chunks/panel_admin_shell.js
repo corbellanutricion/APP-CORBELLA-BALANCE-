@@ -4000,16 +4000,42 @@ function fmtMoney(n) {
   if (n === null || n === undefined || n === '') return '—';
   return '$' + Number(n).toLocaleString('es-MX', { maximumFractionDigits: 2 });
 }
+const BILLING_EVENT_LABEL = {
+  freeze: '❄️ Congelada manualmente',
+  unfreeze: '✅ Descongelada',
+  payment: '💵 Pago registrado',
+  plan_updated: '⚙️ Plan de facturación actualizado'
+};
+const BILLING_EVENT_COLOR = {
+  freeze: cbColors.red700,
+  unfreeze: cbColors.emerald600,
+  payment: cbColors.amber600,
+  plan_updated: cbColors.zinc400
+};
+function fmtEventDateTime(iso) {
+  const d = new Date(iso);
+  return CB.fmtDate(iso.slice(0, 10)) + ' · ' + d.toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit' });
+}
 function AdmFacturacion({
   coachId
 }) {
   const [rows, setRows] = React.useState(null);
   const [planForm, setPlanForm] = React.useState(null);
   const [payForm, setPayForm] = React.useState(null);
+  const [historyFor, setHistoryFor] = React.useState(null);
+  const [historyEvents, setHistoryEvents] = React.useState(null);
   const [err, setErr] = React.useState('');
   const [busy, setBusy] = React.useState(false);
   const [q, setQ] = React.useState('');
   const load = () => window.CBS.listBilling(coachId).then(setRows);
+  // Historial de congelar/descongelar/pagos -- antes, si el coach creía haber
+  // hecho un cambio y no se guardó, no había forma de saberlo desde la app
+  // (caso Edith, 2026-12-29: hubo que revisar directo en la base de datos).
+  const openHistory = async r => {
+    setHistoryFor(r);
+    setHistoryEvents(null);
+    setHistoryEvents(await window.CBS.listBillingEvents(r.id));
+  };
   React.useEffect(() => {
     load();
   }, [coachId]);
@@ -4202,7 +4228,12 @@ function AdmFacturacion({
       disabled: busy,
       title: r.manual_freeze ? "Quitar el bloqueo manual -- vuelve a depender de su fecha de vencimiento" : "Bloquear su acceso de inmediato, sin importar su fecha de vencimiento",
       onClick: () => toggleFreeze(r)
-    }, r.manual_freeze ? "Descongelar" : "Congelar ahora")));
+    }, r.manual_freeze ? "Descongelar" : "Congelar ahora"), /*#__PURE__*/React.createElement(Btn, {
+      size: "sm",
+      variant: "ghost",
+      title: "Ver cu\xE1ndo se congel\xF3/descongel\xF3 o se registr\xF3 un pago",
+      onClick: () => openHistory(r)
+    }, "📋 Historial")));
   })), planForm ? /*#__PURE__*/React.createElement(Modal, {
     title: "Configurar facturaci\xF3n — " + planForm.name,
     onClose: () => {
@@ -4321,7 +4352,30 @@ function AdmFacturacion({
       note: e.target.value
     })),
     placeholder: "Referencia, comprobante, observaci\xF3n…"
-  }))) : null);
+  }))) : null, historyFor ? /*#__PURE__*/React.createElement(Modal, {
+    title: "Historial de facturaci\xF3n — " + historyFor.name,
+    onClose: () => setHistoryFor(null),
+    width: 420,
+    footer: /*#__PURE__*/React.createElement(Btn, {
+      variant: "ghost",
+      onClick: () => setHistoryFor(null)
+    }, "Cerrar")
+  }, historyEvents === null ? /*#__PURE__*/React.createElement("div", {
+    style: { padding: 16, textAlign: 'center', color: cbColors.zinc400 }
+  }, "Cargando…") : historyEvents.length === 0 ? /*#__PURE__*/React.createElement("div", {
+    style: { padding: 16, textAlign: 'center', color: cbColors.zinc400, fontSize: 13.5 }
+  }, "Todav\xEDa no hay movimientos registrados.") : /*#__PURE__*/React.createElement("div", {
+    style: { display: 'flex', flexDirection: 'column', gap: 10, maxHeight: 360, overflowY: 'auto' }
+  }, historyEvents.map(ev => /*#__PURE__*/React.createElement("div", {
+    key: ev.id,
+    style: { borderLeft: '3px solid ' + (BILLING_EVENT_COLOR[ev.event_type] || cbColors.zinc400), paddingLeft: 10 }
+  }, /*#__PURE__*/React.createElement("div", {
+    style: { fontSize: 13, fontWeight: 600 }
+  }, BILLING_EVENT_LABEL[ev.event_type] || ev.event_type), ev.detail ? /*#__PURE__*/React.createElement("div", {
+    style: { fontSize: 12.5, color: cbColors.zinc500 }
+  }, ev.detail) : null, /*#__PURE__*/React.createElement("div", {
+    style: { fontSize: 11.5, color: cbColors.zinc400, marginTop: 2 }
+  }, fmtEventDateTime(ev.created_at)))))) : null);
 }
 Object.assign(window, {
   AdminApp,
