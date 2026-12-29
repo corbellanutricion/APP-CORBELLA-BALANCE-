@@ -9,16 +9,26 @@
 // la versión de "hace un momento" en vez de la última al segundo -- pero a cambio,
 // abrir la app siempre es instantáneo, sin importar qué tan grande crezca el archivo
 // ni qué tan buena o mala sea la señal en ese momento.
-const CACHE_NAME = 'corbella-balance-v3';
+const CACHE_NAME = 'corbella-balance-v4';
 const PRECACHE_URLS = ['./', './index.html', './supabase.js', './manifest.json', './corbella-icon-192.png', './corbella-icon-512.png'];
 
 self.addEventListener('install', event => {
   event.waitUntil(
     caches.open(CACHE_NAME)
-      // { cache: 'reload' } para que este primer llenado también ignore el caché HTTP
-      // normal (GitHub Pages manda max-age=600) -- si no, podíamos instalar la versión
-      // nueva del Service Worker pero volver a guardar el index.html VIEJO adentro.
-      .then(cache => cache.addAll(PRECACHE_URLS.map(url => new Request(url, { cache: 'reload' }))))
+      .then(cache => Promise.allSettled(
+        // Uno por uno (no cache.addAll): con señal débil es fácil que UN solo
+        // archivo falle, y addAll cancela TODO el precache si cualquiera falla
+        // -- dejando el Service Worker sin instalar ninguna copia de respaldo.
+        // Así, lo que sí se alcanza a bajar queda guardado aunque algo más falle.
+        // { cache: 'reload' } para que este primer llenado también ignore el caché HTTP
+        // normal (GitHub Pages manda max-age=600) -- si no, podíamos instalar la versión
+        // nueva del Service Worker pero volver a guardar el index.html VIEJO adentro.
+        PRECACHE_URLS.map(url =>
+          fetch(new Request(url, { cache: 'reload' }))
+            .then(resp => { if (resp && resp.ok) return cache.put(url, resp); })
+            .catch(() => {})
+        )
+      ))
       .then(() => self.skipWaiting())
   );
 });
@@ -37,24 +47,40 @@ self.addEventListener('fetch', event => {
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return; // llamadas a Supabase van directo a la red, tal cual
 
-  event.respondWith(
-    caches.match(req, { ignoreSearch: true }).then(cached => {
-      // En paralelo, siempre intentamos traer la versión más reciente y la guardamos
-      // para la próxima -- pero esto NUNCA detiene la respuesta si ya hay algo guardado.
-      // { cache: 'reload' }: sin esto, un fetch() normal puede devolver la MISMA copia
-      // vieja que el navegador ya trae guardada por el Cache-Control: max-age=600 de
-      // GitHub Pages -- entonces esta "actualización en segundo plano" nunca actualizaba
-      // nada durante esos 10 minutos, aunque ya hubiera una versión nueva publicada.
-      const networkUpdate = fetch(req, { cache: 'reload' }).then(resp => {
-        if (resp && resp.ok) caches.open(CACHE_NAME).then(cache => cache.put(req, resp.clone()));
-        return resp;
-      }).catch(() => null);
+  event.respondWith((async () => {
+    const cached = await caches.match(req, { ignoreSearch: true });
 
-      // Si ya hay copia guardada, respondemos con ella AL INSTANTE, sin esperar a la red.
-      // Si no hay nada guardado todavía (primerísima vez), ahí sí esperamos la red.
-      return cached || networkUpdate;
-    })
-  );
+    // En paralelo, siempre intentamos traer la versión más reciente y la guardamos
+    // para la próxima. { cache: 'reload' }: sin esto, un fetch() normal puede devolver
+    // la MISMA copia vieja que el navegador ya trae guardada por el Cache-Control:
+    // max-age=600 de GitHub Pages -- entonces esta "actualización en segundo plano"
+    // nunca actualizaba nada durante esos 10 minutos, aunque ya hubiera una versión
+    // nueva publicada.
+    const networkUpdate = fetch(req, { cache: 'reload' }).then(resp => {
+      if (resp && resp.ok) caches.open(CACHE_NAME).then(cache => cache.put(req, resp.clone()));
+      return resp;
+    }).catch(() => null);
+
+    // Si ya hay copia guardada, respondemos con ella AL INSTANTE, sin esperar a la red.
+    if (cached) return cached;
+
+    // No hay nada guardado todavía (primerísima vez en este dispositivo, o modo
+    // incógnito que siempre empieza de cero): ahí sí dependemos de la red. ANTES,
+    // si la red fallaba aquí (señal débil, sin conexión), se respondía con `null`
+    // -- el navegador lo trata como fallo total y la app simplemente no cargaba,
+    // sin ningún mensaje. Ahora, si falla, devolvemos el index.html guardado como
+    // último recurso (si ya existe de una visita previa) en vez de un error mudo.
+    const net = await networkUpdate;
+    if (net) return net;
+    if (req.mode === 'navigate') {
+      const fallback = await caches.match('./index.html');
+      if (fallback) return fallback;
+    }
+    return new Response(
+      'Sin conexión y sin copia guardada todavía. Intenta de nuevo con mejor señal.',
+      { status: 503, statusText: 'Offline', headers: { 'Content-Type': 'text/plain; charset=utf-8' } }
+    );
+  })());
 });
 
 
