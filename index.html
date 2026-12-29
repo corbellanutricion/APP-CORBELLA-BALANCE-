@@ -239,12 +239,29 @@
       async setManualFreeze(patientId, frozen) {
         const { error } = await window.CB_SUPA.from('patient_billing')
           .upsert({ patient_id: patientId, manual_freeze: frozen }, { onConflict: 'patient_id' });
+        if (!error) await this._logBillingEvent(patientId, frozen ? 'freeze' : 'unfreeze');
         return { error: error ? error.message : null };
       },
       // El propio paciente la usa para saber si está congelado -- RLS solo le deja leer su fila.
       async getBillingStatus(patientId) {
         const { data, error } = await window.CB_SUPA.from('patient_billing').select('*').eq('patient_id', patientId).maybeSingle();
         return error ? null : data;
+      },
+      // Bitácora de facturación -- antes, si el coach creía haber descongelado
+      // a alguien y en realidad no se guardó, no había forma de saberlo desde
+      // la app (había que revisar directo en la base de datos, ver caso Edith
+      // 2026-12-29). No se avisa al paciente si esto falla -- es solo un
+      // registro informativo, nunca debe bloquear la acción real.
+      async _logBillingEvent(patientId, eventType, detail) {
+        try {
+          await window.CB_SUPA.from('patient_billing_events')
+            .insert({ patient_id: patientId, event_type: eventType, detail: detail || null });
+        } catch (e) { console.warn('No se pudo registrar el historial de facturación', e); }
+      },
+      async listBillingEvents(patientId) {
+        const { data, error } = await window.CB_SUPA.from('patient_billing_events')
+          .select('*').eq('patient_id', patientId).order('created_at', { ascending: false });
+        return error ? [] : data;
       },
       // El coach configura/actualiza la frecuencia y el monto de un paciente (sin registrar pago).
       async setBillingPlan(patientId, frequency, amount) {
@@ -265,6 +282,10 @@
         const nextDue = window.CBS._addMonthsISO(paidAt, months);
         const { error: billErr } = await window.CB_SUPA.from('patient_billing')
           .upsert({ patient_id: patientId, frequency, last_payment_date: paidAt, next_due_date: nextDue }, { onConflict: 'patient_id' });
+        if (!billErr) {
+          const detail = (amount ? '$' + amount + ' ' : '') + (method || '') + (note ? ' -- ' + note : '');
+          await this._logBillingEvent(patientId, 'payment', detail.trim() || null);
+        }
         return { error: billErr ? billErr.message : null };
       },
 

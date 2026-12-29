@@ -915,6 +915,7 @@ function ClientApp({
     client: client,
     user: user,
     program: program,
+    billing: billing,
     go: setTab,
     refresh: refresh,
     theme: theme
@@ -1490,10 +1491,21 @@ function CHome({
   client,
   user,
   program,
+  billing,
   go,
   refresh,
   theme
 }) {
+  const [billingBannerDismissed, setBillingBannerDismissed] = React.useState(false);
+  // Aviso preventivo unos días antes de que venza el pago -- antes el
+  // paciente solo se enteraba cuando ya quedaba bloqueada de golpe (ver
+  // MembershipFrozenScreen). No se muestra si ya está congelada (eso ya
+  // bloquea toda la app con su propia pantalla) ni si nunca se le configuró
+  // facturación (billing null o sin next_due_date).
+  const daysToDue = billing && billing.next_due_date && !billing.manual_freeze
+    ? Math.round((new Date(billing.next_due_date + 'T12:00:00') - new Date(CB.TODAY + 'T12:00:00')) / 864e5)
+    : null;
+  const dueSoon = daysToDue !== null && daysToDue >= 0 && daysToDue <= 3;
   const [plan, setPlan] = React.useState(undefined);
   const [planMenus, setPlanMenus] = React.useState([]);
   const [nutritionLogs, setNutritionLogs] = React.useState([]);
@@ -1808,7 +1820,22 @@ function CHome({
     weekday: 'long',
     day: 'numeric',
     month: 'long'
-  }), program ? ' · Semana ' + (curWeek || '—') + ' de tu bloque' : '')), checkinDue && !checkinBannerDismissed ? /*#__PURE__*/React.createElement("div", {
+  }), program ? ' · Semana ' + (curWeek || '—') + ' de tu bloque' : '')), dueSoon && !billingBannerDismissed ? /*#__PURE__*/React.createElement("div", {
+    className: 'cb-card',
+    style: {
+      background: cbColors.amber100, border: '1px solid ' + cbColors.amber300,
+      borderRadius: 18, padding: '14px 16px', display: 'flex', alignItems: 'flex-start', gap: 10, justifyContent: 'space-between'
+    }
+  }, /*#__PURE__*/React.createElement("div", {
+    style: { display: 'flex', alignItems: 'flex-start', gap: 10 }
+  }, /*#__PURE__*/React.createElement("span", { style: { fontSize: 20 } }, "⏳"), /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("div", {
+    style: { fontWeight: 800, fontSize: 14, color: cbColors.amber700 }
+  }, daysToDue === 0 ? "Tu pago vence hoy" : daysToDue === 1 ? "Tu pago vence ma\xF1ana" : "Tu pago vence en " + daysToDue + " d\xEDas"), /*#__PURE__*/React.createElement("div", {
+    style: { fontSize: 12.5, color: cbColors.amber700, marginTop: 2, lineHeight: 1.4 }
+  }, "Ponte al d\xEDa con tu coach para que tu acceso no se interrumpa."))), /*#__PURE__*/React.createElement("button", {
+    onClick: () => setBillingBannerDismissed(true),
+    style: { border: 'none', background: 'none', color: cbColors.amber700, fontSize: 12.5, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit', padding: '0 8px', flexShrink: 0 }
+  }, "Entendido")) : null, checkinDue && !checkinBannerDismissed ? /*#__PURE__*/React.createElement("div", {
     className: 'cb-card',
     style: {
       background: cbColors.amber100, border: '1px solid ' + cbColors.amber300,
