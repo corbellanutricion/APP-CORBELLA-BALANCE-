@@ -1656,7 +1656,20 @@
   // la colapsamos en un contador.
   var __cbLastErrLine = '';
   var __cbErrRepeat = 0;
+  // La caja roja con el error técnico ya NO se le muestra a los pacientes: asusta y casi
+  // siempre es un tropiezo menor (o algo del propio navegador del celular) que no impide
+  // usar la app. Sigue disponible para diagnosticar: abrir la app con ?debug=1 al final de
+  // la dirección (se queda activado en ese dispositivo) o ?debug=0 para apagarlo.
+  var __cbDebug = false;
+  try {
+    var __q = (location.search.match(/[?&]debug=([01])/) || [])[1];
+    if (__q === '1') localStorage.setItem('cb_debug', '1');
+    if (__q === '0') localStorage.removeItem('cb_debug');
+    __cbDebug = localStorage.getItem('cb_debug') === '1';
+  } catch (err) {}
   window.addEventListener('error', function(e) {
+    try { console.error('[app]', e.message || e.type, e.filename ? e.filename + ':' + e.lineno : ''); } catch (x) {}
+    if (!__cbDebug) return;
     var p = document.body || document.documentElement;
     var d = document.getElementById('__cb_err') || p.appendChild(document.createElement('div'));
     d.id = '__cb_err';
