@@ -477,6 +477,7 @@ function App() {
     }
   }, [profile, adminReady, adminFailed]);
   const logout = () => {
+    if (!window.confirm('\u00bfCerrar sesi\u00f3n? Para volver a usar la app tendr\u00e1s que entrar otra vez con tu correo.')) return;
     window.CB_SUPA.auth.signOut();
   };
   if (session === undefined) return /*#__PURE__*/React.createElement(LoadingScreen, null);

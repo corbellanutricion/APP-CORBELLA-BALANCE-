@@ -38,7 +38,8 @@ const CB_LIGHT_COLORS = {
   cardBg: '#fff',
   cardBorder: '1px solid transparent',
   cardShadow: '0 2px 8px rgba(0,0,0,0.06)',
-  inputBg: '#fff'
+  inputBg: '#fff',
+  modalBg: '#fff' // siempre sólido: cardBg es translúcido en Pulso/Constelación
 };
 const CB_DARK_COLORS = {
   emerald50: '#173C2D',
@@ -77,7 +78,8 @@ const CB_DARK_COLORS = {
   cardBg: '#132720',
   cardBorder: '1px solid rgba(255,255,255,0.08)',
   cardShadow: 'none',
-  inputBg: '#132720'
+  inputBg: '#132720',
+  modalBg: '#132720'
 };
 // Identidades visuales opcionales (independientes del tema claro/oscuro) — el
 // paciente las elige en el switch junto al botón de tema. Ambas son de fondo
@@ -95,7 +97,8 @@ const CB_STYLE_PULSO = {
   red: '#FF6B6B', red100: '#3D1616', red300: '#8A3535', red700: '#FFADAD',
   orange: '#FFB454',
   cardBg: 'rgba(18,38,31,.72)', cardBorder: '1px solid rgba(180,255,220,.16)',
-  cardShadow: 'none', inputBg: 'rgba(18,38,31,.6)'
+  cardShadow: 'none', inputBg: 'rgba(18,38,31,.6)',
+  modalBg: '#0E1D18'
 };
 const CB_STYLE_CONSTELACION = {
   emerald50: '#0E2229', emerald100: '#123540', emerald300: '#6FE8DC',
@@ -108,7 +111,8 @@ const CB_STYLE_CONSTELACION = {
   red: '#FF6B6B', red100: '#3D1616', red300: '#8A3535', red700: '#FFADAD',
   orange: '#FFB454',
   cardBg: 'rgba(13,22,32,.72)', cardBorder: '1px solid rgba(76,224,212,.22)',
-  cardShadow: 'none', inputBg: 'rgba(13,22,32,.6)'
+  cardShadow: 'none', inputBg: 'rgba(13,22,32,.6)',
+  modalBg: '#0D1620'
 };
 const CB_STYLES = { pulso: CB_STYLE_PULSO, constelacion: CB_STYLE_CONSTELACION };
 // Objeto mutable: Card/Btn/inputs y todo lo demás leen cbColors.X en cada render,
@@ -1512,7 +1516,8 @@ function Modal({
   }, /*#__PURE__*/React.createElement("div", {
     onClick: e => e.stopPropagation(),
     style: {
-      background: '#fff',
+      background: cbColors.modalBg,
+      color: cbColors.zinc900,
       borderRadius: 20,
       width: '100%',
       maxWidth: width,

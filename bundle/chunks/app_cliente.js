@@ -1556,7 +1556,7 @@ function CHome({
   const [w, setW] = React.useState('');
   const [habitAssigns, setHabitAssigns] = React.useState([]);
   const [habitLogs, setHabitLogs] = React.useState([]);
-  const [checkins, setCheckins] = React.useState([]);
+  const [checkins, setCheckins] = React.useState(null); // null = todavía no se sabe
   const [showCheckin, setShowCheckin] = React.useState(false);
   // Aviso insistente (no bloqueante) de check-in vencido: "Después" solo lo
   // oculta por esta sesión -- si cierra y vuelve a abrir la app y sigue
@@ -1605,9 +1605,13 @@ function CHome({
     });
     window.CBS.getNutritionLogs(client.id, CB.TODAY).then(setNutritionLogs);
   }, [client.id]);
-  const lastCheckin = checkins[0];
+  const lastCheckin = checkins && checkins[0];
   const daysSinceCheckin = lastCheckin ? Math.floor((new Date(CB.TODAY) - new Date(lastCheckin.created_at.slice(0, 10))) / 864e5) : null;
-  const checkinDue = !lastCheckin || daysSinceCheckin >= 6;
+  // Sin check-ins previos (paciente nuevo o bloque recién iniciado) no se le "pasó" nada: se
+  // pide hasta que lleve 6 días con su plan. Las fechas ISO se comparan bien como texto.
+  const startRef = [client.startDate, program && program.startDate].filter(Boolean).sort().pop();
+  const daysSinceStart = startRef ? Math.floor((new Date(CB.TODAY) - new Date(startRef.slice(0, 10))) / 864e5) : 99;
+  const checkinDue = checkins === null ? false : lastCheckin ? daysSinceCheckin >= 6 : !!(plan || program) && daysSinceStart >= 6;
   let adherence = null;
   if (habitAssigns.length) {
     let ok = 0,
@@ -1628,6 +1632,10 @@ function CHome({
   const nextDay = program && program.weeks.length ? (program.weeks.find(w2 => w2.week === curWeek) || {
     days: []
   }).days.find(d => !d.done) : null;
+  // "Semana completada" solo si de verdad había sesiones esta semana y todas están registradas
+  // (antes salía también sin programa o en pacientes de solo nutrición).
+  const curWeekDays = program && program.weeks.length ? (program.weeks.find(w2 => w2.week === curWeek) || { days: [] }).days : [];
+  const weekCompleted = curWeekDays.length > 0 && curWeekDays.every(d => d.done);
   const [trainingStreak, setTrainingStreak] = React.useState(0);
   React.useEffect(() => {
     if (!program || !program.weeks.length || !curWeek) return;
@@ -1869,7 +1877,7 @@ function CHome({
     style: { flex: 1 }
   }, /*#__PURE__*/React.createElement("div", {
     style: { fontWeight: 800, fontSize: 14, color: cbColors.amber700 }
-  }, "Se te pas\u00f3 tu check-in de la semana pasada"), /*#__PURE__*/React.createElement("div", {
+  }, lastCheckin ? 'Se te pas\u00f3 tu check-in de la semana pasada' : 'Te toca tu check-in de la semana'), /*#__PURE__*/React.createElement("div", {
     style: { fontSize: 12.5, color: cbColors.amber700, marginTop: 2, lineHeight: 1.4 }
   }, "Tu coach quiere saber c\u00f3mo te fue esta semana."))), /*#__PURE__*/React.createElement("div", {
     style: { display: 'flex', gap: 8, alignItems: 'center' }
@@ -2034,7 +2042,7 @@ function CHome({
       fontWeight: 700,
       fontSize: 13.5
     }
-  }, "Empezar →"))) : /*#__PURE__*/React.createElement("div", {
+  }, "Empezar →"))) : weekCompleted ? /*#__PURE__*/React.createElement("div", {
     style: {
       background: T.doneBg,
       border: T.doneBorder,
@@ -2052,7 +2060,7 @@ function CHome({
       color: T.doneText,
       marginTop: 2
     }
-  }, "Ya registraste todas tus sesiones de esta semana.")), /*#__PURE__*/React.createElement("div", {
+  }, "Ya registraste todas tus sesiones de esta semana.")) : null, /*#__PURE__*/React.createElement("div", {
     className: 'cb-card',
     style: { background: T.card, border: T.cardBorder, boxShadow: T.cardShadow, borderRadius: 18, padding: 18 }
   }, /*#__PURE__*/React.createElement(SectionTitle, {
@@ -2135,12 +2143,12 @@ function CHome({
       fontSize: 12,
       color: T.textSoft
     }
-  }, checkinDue ? 'Te toca contarle a tu coach cómo te fue' : 'Ya enviaste el de esta semana · toca para enviar otro')), checkinDue ? /*#__PURE__*/React.createElement(Badge, {
+  }, checkinDue ? 'Te toca contarle a tu coach cómo te fue' : lastCheckin ? 'Ya enviaste el de esta semana · toca para enviar otro' : 'Al terminar tu primera semana, cuéntale a tu coach cómo te fue')), checkinDue ? /*#__PURE__*/React.createElement(Badge, {
     tone: "warning",
     dot: true
-  }, "Pendiente") : /*#__PURE__*/React.createElement(Badge, {
+  }, "Pendiente") : lastCheckin ? /*#__PURE__*/React.createElement(Badge, {
     tone: "success"
-  }, "Al d\xEDa"))), checkins && checkins.length > 0 ? /*#__PURE__*/React.createElement("div", {
+  }, "Al d\xEDa") : null)), checkins && checkins.length > 0 ? /*#__PURE__*/React.createElement("div", {
     className: 'cb-card',
     style: { background: T.card, border: T.cardBorder, boxShadow: T.cardShadow, borderRadius: 18, padding: 18 }
   }, /*#__PURE__*/React.createElement(SectionTitle, null, /*#__PURE__*/React.createElement("span", { style: { color: T.text } }, "Mis check-ins anteriores")), /*#__PURE__*/React.createElement("div", {
@@ -2197,7 +2205,7 @@ function CHome({
   }))) : null, showCheckin ? /*#__PURE__*/React.createElement(CheckinSheet, {
     client: client,
     coachId: client.coach_id,
-    nextWeekNumber: checkins.length + 1,
+    nextWeekNumber: (checkins || []).length + 1,
     onClose: () => setShowCheckin(false),
     onSaved: () => {
       setShowCheckin(false);
@@ -2361,11 +2369,13 @@ function ReadinessModal({
   onClose,
   onDone
 }) {
-  const [answers, setAnswers] = React.useState({ sleep: 3, energy: 3, soreness: 3, nutrition: 3, mood: 3 });
+  const [answers, setAnswers] = React.useState({}); // vacío: un valor inicial se guardaba como respuesta real
   const [busy, setBusy] = React.useState(false);
   const [result, setResult] = React.useState(null);
   const setVal = (key, v) => setAnswers(a => ({ ...a, [key]: v }));
+  const missing = READINESS_ITEMS.filter(item => !answers[item.key]).length;
   const submit = () => {
+    if (missing || busy) return;
     setBusy(true);
     window.CBS.submitReadinessCheck(patientId, coachId, answers).then(res => {
       setBusy(false);
@@ -2399,7 +2409,8 @@ function ReadinessModal({
   }, /*#__PURE__*/React.createElement("div", {
     className: 'cb-card',
     style: {
-      background: cbColors.cardBg,
+      background: cbColors.modalBg,
+      color: cbColors.zinc900,
       borderRadius: '20px 20px 0 0',
       padding: 20,
       width: '100%',
@@ -2438,42 +2449,42 @@ function ReadinessModal({
         fontWeight: 700,
         fontSize: 13.5
       }
-    }, item.icon, " ", item.label), /*#__PURE__*/React.createElement("span", {
-      style: {
-        display: 'flex',
-        alignItems: 'center',
-        gap: 6
-      }
-    }, /*#__PURE__*/React.createElement("span", {
+    }, item.icon, " ", item.label), v ? /*#__PURE__*/React.createElement("span", {
       style: {
         fontSize: 22
       }
-    }, READINESS_FACES[v - 1]), /*#__PURE__*/React.createElement("span", {
+    }, READINESS_FACES[v - 1]) : null), /*#__PURE__*/React.createElement("div", {
+      role: 'radiogroup',
+      'aria-label': item.label,
       style: {
+        display: 'grid',
+        gridTemplateColumns: 'repeat(5, 1fr)',
+        gap: 6
+      }
+    }, [1, 2, 3, 4, 5].map(n => /*#__PURE__*/React.createElement("button", {
+      key: n,
+      type: 'button',
+      role: 'radio',
+      'aria-checked': v === n,
+      onClick: () => setVal(item.key, n),
+      style: {
+        minHeight: 44,
+        borderRadius: 12,
+        border: '2px solid ' + (v === n ? READINESS_COLORS[n - 1] : cbColors.zinc200),
+        background: v === n ? READINESS_COLORS[n - 1] : 'transparent',
+        color: v === n ? '#18181B' : cbColors.zinc700,
         fontSize: 16,
-        fontWeight: 800,
-        color: READINESS_COLORS[v - 1],
-        minWidth: 16,
-        textAlign: 'center'
+        fontWeight: 700,
+        cursor: 'pointer',
+        fontFamily: 'inherit'
       }
-    }, v))), /*#__PURE__*/React.createElement("input", {
-      type: 'range',
-      min: 1,
-      max: 5,
-      step: 1,
-      value: v,
-      onChange: e => setVal(item.key, parseInt(e.target.value, 10)),
-      style: {
-        width: '100%',
-        accentColor: READINESS_COLORS[v - 1]
-      }
-    }), /*#__PURE__*/React.createElement("div", {
+    }, n))), /*#__PURE__*/React.createElement("div", {
       style: {
         display: 'flex',
         justifyContent: 'space-between',
         fontSize: 10.5,
         color: cbColors.zinc400,
-        marginTop: 2
+        marginTop: 4
       }
     }, /*#__PURE__*/React.createElement("span", null, item.lo), /*#__PURE__*/React.createElement("span", null, item.hi)));
   }), /*#__PURE__*/React.createElement("div", {
@@ -2489,14 +2500,16 @@ function ReadinessModal({
       padding: '12px',
       borderRadius: 12,
       border: '1px solid ' + cbColors.zinc200,
-      background: cbColors.cardBg,
+      background: 'transparent',
+      color: cbColors.zinc700,
       fontWeight: 700,
       cursor: 'pointer'
     }
   }, "Cancelar"), /*#__PURE__*/React.createElement("button", {
     onClick: submit,
-    disabled: busy,
+    disabled: busy || missing > 0,
     style: {
+      opacity: missing ? 0.55 : 1,
       flex: 2,
       padding: '12px',
       borderRadius: 12,
@@ -2506,7 +2519,7 @@ function ReadinessModal({
       fontWeight: 700,
       cursor: 'pointer'
     }
-  }, busy ? 'Guardando…' : 'Ver mi recomendación'))) : /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("div", {
+  }, busy ? 'Guardando…' : missing ? missing === 1 ? 'Falta 1 respuesta' : 'Faltan ' + missing + ' respuestas' : 'Ver mi recomendación'))) : /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("div", {
     style: {
       textAlign: 'center',
       padding: '8px 0 20px'
@@ -4864,10 +4877,11 @@ function SessionLoggerSupa({
   const [sessionDone, setSessionDone] = React.useState(false);
   const [sessionSummary, setSessionSummary] = React.useState(null);
 
-  // Progreso: sets con al menos peso o reps registrados
+  // Progreso: solo cuentan las series que el paciente marcó como hechas. El peso y el RIR
+  // vienen sugeridos, así que tenerlos llenos NO significa que la serie se haya hecho.
   const principalExercises = day.exercises.filter(dx => dx.section !== 'calentamiento' && dx.section !== 'enfriamiento');
   const completedSets = principalExercises.reduce((total, dx) => {
-    return total + (rows[dx.id] || []).filter(r => r.weightKg !== '' || r.reps !== '').length;
+    return total + (rows[dx.id] || []).filter(r => r.done).length;
   }, 0);
   const totalSets = principalExercises.reduce((total, dx) => total + (dx.sets || 1), 0);
   const progressPct = totalSets > 0 ? Math.round(completedSets / totalSets * 100) : 0;
@@ -4881,7 +4895,8 @@ function SessionLoggerSupa({
         weightKg: dx.weightRef ?? '',
         reps: '',
         rir: dx.rir ?? '',
-        velocityMs: ''
+        velocityMs: '',
+        done: false
       }));
     });
     window.CBS.getWorkoutLog(day.id, week, client.id).then(async log => {
@@ -4904,17 +4919,27 @@ function SessionLoggerSupa({
         setNotes(log.notes || '');
         setCardioMinState(log.cardio_min ?? '');
         setCardioRpeState(log.cardio_rpe ?? '');
+        const timesSeen = {}; // el mismo ejercicio puede venir dos veces en el día
         day.exercises.forEach(dx => {
-          const mine = log.sets.filter(s => s.exercise_id === dx.exerciseId).sort((a, b) => a.set_number - b.set_number);
+          if (!init[dx.id]) return;
+          const nth = timesSeen[dx.exerciseId] || 0;
+          timesSeen[dx.exerciseId] = nth + 1;
+          const mine = log.sets.filter(s => s.exercise_id === dx.exerciseId);
           // init solo trae ejercicios del bloque principal: si el mismo ejercicio también está en el
           // calentamiento, ese renglón no tiene series que llenar (antes tronaba aquí).
-          if (mine.length && init[dx.id]) init[dx.id] = init[dx.id].map((r, i) => mine[i] ? {
-            setNumber: i + 1,
-            weightKg: mine[i].weight_kg ?? '',
-            reps: mine[i].reps ?? '',
-            rir: mine[i].rir ?? '',
-            velocityMs: mine[i].velocity_ms ?? ''
-          } : r);
+          // Se empata por NÚMERO de serie (no por posición): pueden faltar series intermedias
+          // porque solo se guardan las hechas.
+          init[dx.id] = init[dx.id].map(r => {
+            const saved = mine.filter(m => m.set_number === r.setNumber)[nth];
+            return saved ? {
+              setNumber: r.setNumber,
+              weightKg: saved.weight_kg ?? '',
+              reps: saved.reps ?? '',
+              rir: saved.rir ?? '',
+              velocityMs: saved.velocity_ms ?? '',
+              done: true
+            } : r;
+          });
         });
         setSavedAt(Date.now());
       } else {
@@ -4979,7 +5004,11 @@ function SessionLoggerSupa({
         const d = JSON.parse(localStorage.getItem(DRAFT_KEY) || 'null');
         if (d && d.at && Date.now() - d.at < 3 * 60 * 60 * 1000 && d.rows) {
           Object.keys(d.rows).forEach(k => {
-            if (init[k]) init[k] = d.rows[k];
+            // Un borrador de la versión anterior no trae "done": se deduce de lo guardado o las reps.
+            if (init[k]) init[k] = d.rows[k].map((r, i) => r.done === undefined ? {
+              ...r,
+              done: !!(init[k][i] && init[k][i].done) || r.reps !== '' && r.reps != null
+            } : r);
           });
           if (d.sessionRpe !== undefined && d.sessionRpe !== '') setSessionRpe(d.sessionRpe);
           if (d.durationMin !== undefined && d.durationMin !== '') setDurationMin(d.durationMin);
@@ -5002,7 +5031,7 @@ function SessionLoggerSupa({
     }
     dirty.current = false; // lo que se teclee durante el envío lo vuelve a marcar
     const sets = [];
-    day.exercises.filter(dx => dx.section !== 'calentamiento' && dx.section !== 'enfriamiento').forEach(dx => (snap.rows[dx.id] || []).forEach(r => sets.push({
+    day.exercises.filter(dx => dx.section !== 'calentamiento' && dx.section !== 'enfriamiento').forEach(dx => (snap.rows[dx.id] || []).filter(r => r.done).forEach(r => sets.push({
       exerciseId: dx.exerciseId,
       setNumber: r.setNumber,
       weightKg: r.weightKg,
@@ -5076,11 +5105,63 @@ function SessionLoggerSupa({
       ...rows,
       [dxId]: rows[dxId].map((r, i) => i === idx ? {
         ...r,
-        [field]: value
+        [field]: value,
+        // Escribir las reps ya dice que la serie se hizo: se marca sola.
+        ...(field === 'reps' && value !== '' ? { done: true } : null)
       } : r)
     });
     dirty.current = true;
   };
+  // Intervalos (sistemas energéticos): no tienen renglones que llenar, se marcan completos.
+  const isBlockDone = dx => (rows[dx.id] || []).length > 0 && rows[dx.id].every(r => r.done);
+  const toggleBlockDone = dx => {
+    const next = !isBlockDone(dx);
+    setRows({
+      ...rows,
+      [dx.id]: (rows[dx.id] || []).map(r => ({ ...r, done: next }))
+    });
+    dirty.current = true;
+  };
+  const doneButton = (dx, r, i, dark) => /*#__PURE__*/React.createElement("button", {
+    type: 'button',
+    role: 'checkbox',
+    'aria-checked': !!r.done,
+    'aria-label': 'Serie ' + r.setNumber + ' de ' + dx.name + ' hecha',
+    onClick: () => setCell(dx.id, i, 'done', !r.done),
+    style: {
+      width: 44,
+      height: 44,
+      padding: 0,
+      borderRadius: 12,
+      border: '2px solid ' + (r.done ? '#047857' : dark ? '#64748B' : cbColors.zinc400),
+      background: r.done ? '#047857' : 'transparent',
+      color: '#fff',
+      fontSize: 20,
+      fontWeight: 800,
+      lineHeight: 1,
+      cursor: 'pointer',
+      fontFamily: 'inherit'
+    }
+  }, r.done ? '\u2713' : '');
+  const blockDoneButton = (dx, dark) => /*#__PURE__*/React.createElement("button", {
+    type: 'button',
+    role: 'checkbox',
+    'aria-checked': isBlockDone(dx),
+    onClick: () => toggleBlockDone(dx),
+    style: {
+      width: '100%',
+      minHeight: 44,
+      marginTop: 8,
+      borderRadius: 12,
+      border: '2px solid ' + (isBlockDone(dx) ? '#047857' : dark ? '#64748B' : cbColors.zinc400),
+      background: isBlockDone(dx) ? '#047857' : 'transparent',
+      color: isBlockDone(dx) || dark ? '#fff' : cbColors.zinc700,
+      fontSize: 14,
+      fontWeight: 700,
+      cursor: 'pointer',
+      fontFamily: 'inherit'
+    }
+  }, isBlockDone(dx) ? '\u2713 Hecho' : 'Marcar como hecho');
   const velocityZoneOf = dx => velocityZones.find(z => z.id === dx.velocityZone);
   const velocityFmtRange = (min, max) => min != null && max != null ? min + '\u2013' + max : min != null ? '\u2265' + min : max != null ? '\u2264' + max : '--';
   const velocityTargetLine = dx => {
@@ -5255,6 +5336,8 @@ function SessionLoggerSupa({
       alert('Antes de terminar, completa el RPE de la sesión y la duración real — le ayudan mucho a tu coach a ajustar tu plan.');
       return;
     }
+    const missing = totalSets - completedSets;
+    if (missing > 0 && !window.confirm((completedSets === 0 ? 'No marcaste ninguna serie como hecha.' : 'Te ' + (missing === 1 ? 'falta 1 serie' : 'faltan ' + missing + ' series') + ' por marcar.') + ' Solo se guardan las series marcadas con \u2713. \u00bfTerminar as\u00ed?')) return;
     if (timer.current) clearTimeout(timer.current); // el guardado de aquí ya incluye lo que iba a autoguardar
     setBusy(true);
     const ok = await persist(false);
@@ -5268,7 +5351,7 @@ function SessionLoggerSupa({
     if (ok) {
       // Calcular resumen
       const totalKg = principalExercises.reduce((t, dx) => {
-        return t + (rows[dx.id] || []).reduce((s, r) => s + (parseFloat(r.weightKg) || 0) * (parseInt(r.reps) || 0), 0);
+        return t + (rows[dx.id] || []).filter(r => r.done).reduce((s, r) => s + (parseFloat(r.weightKg) || 0) * (parseInt(r.reps) || 0), 0);
       }, 0);
       setSessionSummary({
         dayName: day.name,
@@ -5522,12 +5605,12 @@ function SessionLoggerSupa({
     }, '\u{1F525} ' + techniqueSummaryCB(dx)) : null, dx.pillar !== 'sistemas_energeticos' ? /*#__PURE__*/React.createElement("div", {
       style: {
         display: 'grid',
-        gridTemplateColumns: dx.velocityZone ? '40px 1fr 1fr 1fr 1fr' : '40px 1fr 1fr 1fr',
+        gridTemplateColumns: dx.velocityZone ? '28px 1fr 1fr 1fr 1fr 44px' : '28px 1fr 1fr 1fr 44px',
         gap: 8,
         alignItems: 'center',
         marginBottom: 12
       }
-    }, (dx.velocityZone ? ['Set', 'Peso', 'Reps', 'RIR', 'm/s'] : ['Set', 'Peso', 'Reps', 'RIR']).map(h => /*#__PURE__*/React.createElement("div", {
+    }, (dx.velocityZone ? ['Set', 'Peso', 'Reps', 'RIR', 'm/s', 'Hecha'] : ['Set', 'Peso', 'Reps', 'RIR', 'Hecha']).map(h => /*#__PURE__*/React.createElement("div", {
       key: h,
       onClick: h === 'Peso' ? () => toggleUnit(dx.id) : undefined,
       title: h === 'Peso' ? 'Cambiar a ' + (getUnit(dx.id) === 'kg' ? 'libras' : 'kilos') + ' solo para este ejercicio' : undefined,
@@ -5614,7 +5697,7 @@ function SessionLoggerSupa({
         width: '100%',
         fontFamily: 'inherit'
       }
-    }) : null, velocitySetWarning(dx, i) ? /*#__PURE__*/React.createElement("div", {
+    }) : null, doneButton(dx, r, i, true), velocitySetWarning(dx, i) ? /*#__PURE__*/React.createElement("div", {
       style: {
         gridColumn: '1/-1',
         fontSize: 11.5,
@@ -5624,11 +5707,12 @@ function SessionLoggerSupa({
       }
     }, velocitySetWarning(dx, i)) : null)), dx.velocityZone ? /*#__PURE__*/React.createElement("div", {
       style: {
+        gridColumn: '1/-1',
         fontSize: 11,
         color: '#94A3B8',
         marginBottom: 10
       }
-    }, velocityTargetLine(dx)) : null) : null, /*#__PURE__*/React.createElement("button", {
+    }, velocityTargetLine(dx)) : null) : blockDoneButton(dx, true), /*#__PURE__*/React.createElement("button", {
       onClick: () => startRest(dx.restSec || 90),
       style: {
         width: '100%',
@@ -5788,7 +5872,7 @@ function SessionLoggerSupa({
       fontSize: 12,
       color: cbColors.zinc500
     }
-  }, "Semana ", week, " \xB7 registra lo que de verdad hiciste"))), savedAt ? (queuedOffline ? /*#__PURE__*/React.createElement("span", {
+  }, "Semana ", week, " \xB7 marca \u2713 cada serie que hagas"))), savedAt ? (queuedOffline ? /*#__PURE__*/React.createElement("span", {
     style: {
       fontSize: 11,
       color: cbColors.amber600 || cbColors.amber700,
@@ -5991,7 +6075,7 @@ function SessionLoggerSupa({
   }), dx.pillar !== 'sistemas_energeticos' ? /*#__PURE__*/React.createElement("div", {
     style: {
       display: 'grid',
-      gridTemplateColumns: dx.velocityZone ? '34px 1fr 1fr 1fr 1fr' : '34px 1fr 1fr 1fr',
+      gridTemplateColumns: dx.velocityZone ? '22px 1fr 1fr 1fr 1fr 44px' : '26px 1fr 1fr 1fr 44px',
       gap: 6,
       alignItems: 'center'
     }
@@ -6030,7 +6114,14 @@ function SessionLoggerSupa({
       color: cbColors.zinc400,
       textTransform: 'uppercase'
     }
-  }, "m/s") : null, (rows[dx.id] || []).map((r, i) => /*#__PURE__*/React.createElement(React.Fragment, {
+  }, "m/s") : null, /*#__PURE__*/React.createElement("span", {
+    style: {
+      fontSize: 10.5,
+      color: cbColors.zinc400,
+      textTransform: 'uppercase',
+      textAlign: 'center'
+    }
+  }, "Hecha"), (rows[dx.id] || []).map((r, i) => /*#__PURE__*/React.createElement(React.Fragment, {
     key: i
   }, /*#__PURE__*/React.createElement("span", {
     style: {
@@ -6067,7 +6158,7 @@ function SessionLoggerSupa({
       padding: '6px 7px',
       fontSize: 13
     }
-  }) : null, velocitySetWarning(dx, i) ? /*#__PURE__*/React.createElement("div", {
+  }) : null, doneButton(dx, r, i, false), velocitySetWarning(dx, i) ? /*#__PURE__*/React.createElement("div", {
     style: {
       gridColumn: '1/-1',
       fontSize: 11,
@@ -6077,11 +6168,12 @@ function SessionLoggerSupa({
     }
   }, velocitySetWarning(dx, i)) : null)), dx.velocityZone ? /*#__PURE__*/React.createElement("div", {
     style: {
+        gridColumn: '1/-1',
       fontSize: 10.5,
       color: cbColors.zinc400,
       marginTop: 6
     }
-  }, velocityTargetLine(dx)) : null) : null, /*#__PURE__*/React.createElement("div", {
+  }, velocityTargetLine(dx)) : null) : blockDoneButton(dx, false), /*#__PURE__*/React.createElement("div", {
     style: {
       display: 'flex',
       gap: 10,
