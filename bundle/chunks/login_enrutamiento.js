@@ -388,6 +388,8 @@ function App() {
     } = window.CB_SUPA.auth.onAuthStateChange((_event, sess) => {
       setSession(sess);
       if (!sess) {
+        // Sesión cerrada: borrar la copia local de datos del paciente (celulares compartidos).
+        try { if (_event === 'SIGNED_OUT' && window.cbClearLocalCache) window.cbClearLocalCache(); } catch (e) {}
         profileUserIdRef.current = null;
         setProfile(null);
         return;

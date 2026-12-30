@@ -62,7 +62,20 @@
     window.CB_SUPABASE_URL = 'https://uzldrfsejsaqtjmkyyff.supabase.co';
     // 2) Clave "Publishable key" (NUNCA la "Secret key")
     window.CB_SUPABASE_KEY = 'sb_publishable_bwTysOo-bqllO5O8yseHfQ_VgUguBlJ';
-    window.CB_SUPA = window.supabase.createClient(window.CB_SUPABASE_URL, window.CB_SUPABASE_KEY);
+    // fetch propio SOLO para contar fallas de conexión (sin señal, red caída): las lecturas de
+    // CBS devuelven null/[] tanto si "no hay datos" como si "no se pudo conectar", y la app
+    // no podía distinguirlos. No cambia nada de cómo se hacen las peticiones.
+    window.__cbNetFailCount = 0;
+    window.CB_SUPA = window.supabase.createClient(window.CB_SUPABASE_URL, window.CB_SUPABASE_KEY, {
+      global: {
+        fetch: function (input, init) {
+          return fetch(input, init).catch(function (err) {
+            if (!(err && err.name === 'AbortError')) window.__cbNetFailCount++;
+            throw err;
+          });
+        }
+      }
+    });
 
     // Si el paciente registró un entrenamiento sin señal, queda guardado en su teléfono
     // (CBS.saveWorkoutSession) y se manda solo en cuanto haya conexión otra vez — sin que
@@ -1649,6 +1662,69 @@
 <body>
 
 <div id="root"><div class="boot">Cargando Corbella Balance…</div></div>
+<script>
+  // ===== Copia local de lo que el paciente ve, para usar la app con mala señal =====
+  // Cada lectura importante (ficha, plan de nutrición, programa de entreno, menús, comidas de
+  // hoy) se guarda en el teléfono cuando llega bien. Si después una lectura falla POR FALTA DE
+  // CONEXIÓN, se muestra la última copia (con aviso de la fecha) en vez de "no hay plan".
+  // Reglas de seguridad:
+  //  - Solo se usa la copia cuando de verdad falló la conexión; datos reales siempre ganan.
+  //  - Si hubo falla de red durante la lectura NO se guarda (podría ser un resultado parcial).
+  //  - Se borra todo al cerrar sesión (cbClearLocalCache) -- así dos personas con el mismo
+  //    celular nunca se ven datos entre sí.
+  //  - Todo va en try/catch: si algo de esto falla, la app se comporta exactamente como antes.
+  (function () {
+    var PREFIX = 'cb_cache_v1_';
+    var NAMES = ['getPatient', 'getActiveProgram', 'getActiveNutritionPlan', 'listMenus', 'getMealEquivalences', 'getNutritionLogs'];
+    function isEmpty(v) { return v == null || (Array.isArray(v) && v.length === 0); }
+    function keyOf(name, args) { return PREFIX + name + '_' + JSON.stringify(args); }
+    function save(key, data) { try { localStorage.setItem(key, JSON.stringify({ at: Date.now(), data: data })); } catch (e) {} }
+    function load(key) {
+      try {
+        var raw = localStorage.getItem(key);
+        if (!raw) return null;
+        var o = JSON.parse(raw);
+        return o && typeof o === 'object' && 'data' in o && o.at ? o : null;
+      } catch (e) { return null; }
+    }
+    window.cbClearLocalCache = function () {
+      try {
+        var ks = [];
+        for (var i = 0; i < localStorage.length; i++) {
+          var k = localStorage.key(i);
+          if (k && k.indexOf(PREFIX) === 0) ks.push(k);
+        }
+        ks.forEach(function (k) { localStorage.removeItem(k); });
+      } catch (e) {}
+      window.__cbStaleAt = 0;
+    };
+    window.__cbStaleAt = 0;
+    NAMES.forEach(function (name) {
+      var orig = window.CBS && window.CBS[name];
+      if (typeof orig !== 'function') return;
+      window.CBS[name] = async function () {
+        var args = Array.prototype.slice.call(arguments);
+        var failsBefore = window.__cbNetFailCount || 0;
+        var res = await orig.apply(window.CBS, args);
+        try {
+          var key = keyOf(name, args);
+          var netFailed = (window.__cbNetFailCount || 0) !== failsBefore;
+          if (!netFailed) {
+            if (!isEmpty(res)) save(key, res);
+            return res;
+          }
+          var c = load(key);
+          if (c && !isEmpty(c.data)) {
+            window.__cbStaleAt = window.__cbStaleAt ? Math.min(window.__cbStaleAt, c.at) : c.at;
+            window.dispatchEvent(new CustomEvent('cb-stale-data', { detail: { at: window.__cbStaleAt } }));
+            return c.data;
+          }
+        } catch (e) {}
+        return res;
+      };
+    });
+  })();
+</script>
 <script>
   // Con señal débil, un solo <script> que falla puede disparar este evento
   // varias veces seguidas (reintentos de cbLoadScript) -- en vez de llenar la

@@ -491,6 +491,8 @@ function ClientApp({
   const refresh = useDB();
   const [client, setClient] = React.useState(undefined);
   const [billing, setBilling] = React.useState(null);
+  const [loadError, setLoadError] = React.useState(false); // true = no se pudo conectar y no hay copia guardada
+  const [staleAt, setStaleAt] = React.useState(() => window.__cbStaleAt || 0); // fecha de la copia guardada que se está mostrando
   const [program, setProgram] = React.useState(null);
   const [tab, setTabState] = React.useState(parseClientHash);
   const setTab = t => {
@@ -555,7 +557,14 @@ function ClientApp({
     });
   };
   const loadAll = async () => {
+    const failsBefore = window.__cbNetFailCount || 0;
     const p = await window.CBS.getPatient(user.id);
+    if (!p && (window.__cbNetFailCount || 0) !== failsBefore) {
+      // No es que no tenga ficha: no hubo conexión (y tampoco hay copia guardada).
+      setLoadError(true);
+      return;
+    }
+    setLoadError(false);
     const [prog, bill] = await Promise.all([
       p ? window.CBS.getActiveProgram(user.id) : Promise.resolve(null),
       p ? window.CBS.getBillingStatus(user.id) : Promise.resolve(null)
@@ -568,6 +577,12 @@ function ClientApp({
   React.useEffect(() => {
     loadAll();
   }, [user.id]);
+  // Aviso cuando lo que se muestra es la última copia guardada (sin conexión).
+  React.useEffect(() => {
+    const onStale = e => setStaleAt(e && e.detail && e.detail.at || window.__cbStaleAt || 0);
+    window.addEventListener('cb-stale-data', onStale);
+    return () => window.removeEventListener('cb-stale-data', onStale);
+  }, []);
 
   // El coach puede congelar/descongelar manualmente desde Facturación (ver
   // setManualFreeze) -- antes, si el paciente ya tenía la app abierta, el
@@ -599,6 +614,48 @@ function ClientApp({
     const svc = client && client.services || 'ambos';
     if (svc === 'nutricion' && tab === 'entreno' || svc === 'entreno' && tab === 'nutricion') setTab('hoy');
   }, [client, tab]);
+  if (loadError && !client) {
+    return /*#__PURE__*/React.createElement("div", {
+      style: {
+        maxWidth: 430,
+        margin: '0 auto',
+        minHeight: '100vh',
+        background: cbColors.zinc50,
+        display: 'flex',
+        flexDirection: 'column',
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: 14,
+        padding: 24,
+        textAlign: 'center',
+        color: cbColors.zinc900
+      }
+    }, /*#__PURE__*/React.createElement("div", {
+      style: { fontSize: 38 }
+    }, "\uD83D\uDCF6"), /*#__PURE__*/React.createElement("h2", {
+      style: { fontSize: 18, fontWeight: 700, margin: 0 }
+    }, "No se pudo conectar"), /*#__PURE__*/React.createElement("p", {
+      style: { fontSize: 14, color: cbColors.zinc500, margin: 0, lineHeight: 1.5 }
+    }, "Revisa tu se\u00F1al e intenta de nuevo. Tu informaci\u00F3n sigue guardada, no se ha perdido nada."), /*#__PURE__*/React.createElement("button", {
+      onClick: () => {
+        setLoadError(false);
+        setClient(undefined);
+        loadAll();
+      },
+      style: {
+        padding: '12px 24px',
+        borderRadius: 12,
+        border: 'none',
+        background: '#10B981',
+        color: '#fff',
+        fontSize: 15,
+        fontWeight: 600
+      }
+    }, "Reintentar"), /*#__PURE__*/React.createElement("button", {
+      onClick: onLogout,
+      style: { background: 'none', border: 'none', color: cbColors.zinc500, textDecoration: 'underline', fontSize: 13 }
+    }, "Cerrar sesi\u00F3n"));
+  }
   if (client === undefined) {
     return /*#__PURE__*/React.createElement("div", {
       style: {
@@ -798,7 +855,22 @@ function ClientApp({
       position: 'relative',
       boxShadow: '0 0 40px rgba(0,0,0,0.1)'
     }
-  }, /*#__PURE__*/React.createElement("header", {
+  }, staleAt ? /*#__PURE__*/React.createElement("div", {
+    style: {
+      background: '#FEF3C7',
+      color: '#92400E',
+      fontSize: 12.5,
+      lineHeight: 1.4,
+      padding: '8px 14px',
+      display: 'flex',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: 10
+    }
+  }, /*#__PURE__*/React.createElement("span", null, "Sin conexi\u00F3n \u2014 mostrando lo \u00FAltimo guardado (" + new Date(staleAt).toLocaleString('es-MX', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) + ")."), /*#__PURE__*/React.createElement("button", {
+    onClick: () => window.location.reload(),
+    style: { background: '#92400E', color: '#fff', border: 'none', borderRadius: 8, padding: '5px 10px', fontSize: 12, fontWeight: 600, whiteSpace: 'nowrap' }
+  }, "Actualizar")) : null, /*#__PURE__*/React.createElement("header", {
     style: {
       display: 'flex',
       alignItems: 'center',
