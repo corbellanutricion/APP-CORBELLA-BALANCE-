@@ -1,0 +1,41 @@
+name: Publicar sitio y pruebas por rama
+
+# La rama gh-pages se genera sola: NO se edita a mano.
+# Raíz = app real (main). /preview/<rama>/ = copia de cada otra rama para probarla.
+on:
+  push:
+    branches-ignore: [gh-pages]
+  delete:
+  workflow_dispatch:
+
+concurrency:
+  group: publicar-sitio
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  publicar:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Traer todas las ramas
+        run: git fetch origin '+refs/heads/*:refs/remotes/origin/*'
+
+      - name: Armar el sitio
+        run: bash .github/scripts/build-pages.sh _site
+
+      - name: Publicar en gh-pages
+        run: |
+          cd _site
+          git init -q -b gh-pages
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -q -m "Sitio armado (${GITHUB_REF_NAME} @ ${GITHUB_SHA::7})"
+          git remote add origin "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git"
+          git push --force origin gh-pages
