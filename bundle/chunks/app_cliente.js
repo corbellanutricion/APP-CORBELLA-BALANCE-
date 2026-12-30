@@ -4090,6 +4090,24 @@ function CNutrition({
   })() : null);
 }
 
+// A nivel de archivo (no dentro de CTraining) porque SessionLoggerSupa también los usa;
+// antes estaban dentro de CTraining y el registro de la sesión truena con
+// "techniqueSummaryCB is not defined" en ejercicios con técnica (dropset, rest-pause...).
+const TECHNIQUE_LABEL_CB = {
+  rest_pause: 'Rest-pause',
+  myo_reps: 'Myo-reps',
+  cluster: 'Cluster',
+  dropset: 'Dropset'
+};
+const techniqueSummaryCB = dx => {
+  const parts = [TECHNIQUE_LABEL_CB[dx.technique] || dx.technique];
+  if (dx.techniqueDropPct) parts.push('baja ' + dx.techniqueDropPct + '% de peso');
+  if (dx.techniquePauseSec) parts.push('pausa ' + dx.techniquePauseSec + 's');
+  if (dx.techniqueRounds) parts.push(dx.techniqueRounds + (dx.techniqueRounds === 1 ? ' ronda extra' : ' rondas extra'));
+  if (dx.techniqueMiniReps) parts.push(dx.techniqueMiniReps + ' reps c/u');
+  return parts.join(' · ');
+};
+
 /* ── Entrenamiento ── */
 function CTraining({
   client,
@@ -4128,20 +4146,6 @@ function CTraining({
   const ENERGY_QUALITY_LABEL_CB = {
     potencia: 'Potencia',
     capacidad: 'Capacidad'
-  };
-  const TECHNIQUE_LABEL_CB = {
-    rest_pause: 'Rest-pause',
-    myo_reps: 'Myo-reps',
-    cluster: 'Cluster',
-    dropset: 'Dropset'
-  };
-  const techniqueSummaryCB = dx => {
-    const parts = [TECHNIQUE_LABEL_CB[dx.technique] || dx.technique];
-    if (dx.techniqueDropPct) parts.push('baja ' + dx.techniqueDropPct + '% de peso');
-    if (dx.techniquePauseSec) parts.push('pausa ' + dx.techniquePauseSec + 's');
-    if (dx.techniqueRounds) parts.push(dx.techniqueRounds + (dx.techniqueRounds === 1 ? ' ronda extra' : ' rondas extra'));
-    if (dx.techniqueMiniReps) parts.push(dx.techniqueMiniReps + ' reps c/u');
-    return parts.join(' · ');
   };
   const energySummaryCB = dx => {
     const parts = [];
