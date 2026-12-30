@@ -1665,7 +1665,8 @@
     var __q = (location.search.match(/[?&]debug=([01])/) || [])[1];
     if (__q === '1') localStorage.setItem('cb_debug', '1');
     if (__q === '0') localStorage.removeItem('cb_debug');
-    __cbDebug = localStorage.getItem('cb_debug') === '1';
+    // El coach SIEMPRE ve los errores (cb_last_role la deja guardada el login); los pacientes no.
+    __cbDebug = localStorage.getItem('cb_debug') === '1' || localStorage.getItem('cb_last_role') === 'coach';
   } catch (err) {}
   window.addEventListener('error', function(e) {
     try { console.error('[app]', e.message || e.type, e.filename ? e.filename + ':' + e.lineno : ''); } catch (x) {}
