@@ -289,10 +289,24 @@ function LoadingScreen({
     }
   }, label || 'Cargando…');
 }
+// ¿El error de una consulta vino de la SESIÓN (token vencido/inválido) o de la RED?
+// Solo en el primer caso tiene sentido cerrar sesión. Con mala señal (sobre todo en
+// iPhone: "Load failed" / "Failed to fetch") la sesión sigue siendo válida y borrarla
+// manda al paciente al login justo cuando no puede conectarse para volver a entrar.
+function cbIsAuthError(err) {
+  if (!err) return false;
+  const status = err.status || err.statusCode;
+  const code = String(err.code || '');
+  const msg = String(err.message || '').toLowerCase();
+  return status === 401 || status === 403 || code === 'PGRST301' || code === 'PGRST303' || msg.includes('jwt') || msg.includes('invalid refresh token') || msg.includes('refresh token not found');
+}
 function App() {
   const [session, setSession] = React.useState(undefined); // undefined = todavía no se sabe
   const [profile, setProfile] = React.useState(null);
   const [profileLoading, setProfileLoading] = React.useState(false);
+  // true = la consulta del perfil falló por mala señal (NO por sesión inválida): se
+  // conserva la sesión y se ofrece reintentar, en vez de mandar al login.
+  const [profileNetErr, setProfileNetErr] = React.useState(false);
   // El chunk del panel de coach puede haberse saltado en el arranque (ver
   // window.__cbLoadAdminChunks / ADMIN_ONLY_UUIDS en el bootstrap) si la última vez
   // este dispositivo era de un paciente. AdminApp ya existe como global si SÍ se
@@ -311,18 +325,24 @@ function App() {
       return;
     }
     setProfileLoading(true);
+    setProfileNetErr(false);
     // maybeSingle() en vez de single(): así "no existe perfil todavía" (alguien
     // completando su registro autogestionado por primera vez) no se ve igual que
-    // "la consulta falló" (ej. token vencido) — son dos casos distintos.
-    let { data, error } = await window.CB_SUPA.from('profiles').select('full_name, role').eq('id', sess.user.id).maybeSingle();
-    if (error) {
-      // La consulta falló de verdad (típicamente: el token de la sesión ya venció).
-      // Antes esto se quedaba pegado en "Cargando tu perfil..." para siempre. Ahora:
-      // intentamos refrescar la sesión una vez y reintentar; si sigue fallando,
-      // cerramos sesión y mandamos de vuelta al login.
+    // "la consulta falló".
+    const fetchProfile = () => window.CB_SUPA.from('profiles').select('full_name, role').eq('id', sess.user.id).maybeSingle();
+    let { data, error } = await fetchProfile();
+    if (error && !cbIsAuthError(error)) {
+      // Probable falla de red: un par de reintentos con espera antes de rendirse.
+      for (let i = 0; i < 2 && error && !cbIsAuthError(error); i++) {
+        await new Promise(r => setTimeout(r, 1500 * (i + 1)));
+        ({ data, error } = await fetchProfile());
+      }
+    }
+    if (error && cbIsAuthError(error)) {
+      // La sesión de verdad venció: intentamos refrescarla una vez y reintentar.
       const { data: refreshed } = await window.CB_SUPA.auth.refreshSession();
       if (refreshed && refreshed.session) {
-        const retry = await window.CB_SUPA.from('profiles').select('full_name, role').eq('id', sess.user.id).maybeSingle();
+        const retry = await fetchProfile();
         data = retry.data;
         error = retry.error;
       }
@@ -330,7 +350,13 @@ function App() {
     if (error) {
       setProfileLoading(false);
       setProfile(null);
-      await window.CB_SUPA.auth.signOut();
+      if (cbIsAuthError(error)) {
+        // Sesión inválida de verdad: ahora sí, de vuelta al login.
+        await window.CB_SUPA.auth.signOut();
+      } else {
+        // Mala señal: NO se cierra la sesión. Se muestra pantalla con "Reintentar".
+        setProfileNetErr(true);
+      }
       return;
     }
     if (!data) {
@@ -375,6 +401,12 @@ function App() {
     return () => sub.subscription.unsubscribe();
   }, []);
   React.useEffect(() => {
+    if (!profileNetErr || !session) return;
+    const onBack = () => loadProfile(session);
+    window.addEventListener('online', onBack);
+    return () => window.removeEventListener('online', onBack);
+  }, [profileNetErr, session]);
+  React.useEffect(() => {
     if (profile && profile.role === 'coach' && typeof AdminApp === 'undefined' && !adminReady) {
       window.__cbLoadAdminChunks().then(() => setAdminReady(true));
     }
@@ -386,6 +418,41 @@ function App() {
   if (!session) return /*#__PURE__*/React.createElement(LoginScreen, {
     onLogin: () => {}
   });
+  if (profileNetErr && !profileLoading && !profile) return /*#__PURE__*/React.createElement("div", {
+    style: {
+      minHeight: '100vh',
+      display: 'flex',
+      flexDirection: 'column',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 14,
+      padding: 24,
+      textAlign: 'center',
+      background: cbColors.emerald900,
+      color: '#fff',
+      fontSize: 14
+    }
+  }, /*#__PURE__*/React.createElement("div", null, "No se pudo conectar \u2014 revisa tu se\u00f1al. Tu sesi\u00f3n sigue guardada."), /*#__PURE__*/React.createElement("button", {
+    onClick: () => loadProfile(session),
+    style: {
+      padding: '12px 22px',
+      borderRadius: 12,
+      border: 'none',
+      background: '#12b57c',
+      color: '#fff',
+      fontSize: 15,
+      fontWeight: 600
+    }
+  }, "Reintentar"), /*#__PURE__*/React.createElement("button", {
+    onClick: logout,
+    style: {
+      background: 'none',
+      border: 'none',
+      color: '#9fe3c8',
+      textDecoration: 'underline',
+      fontSize: 13
+    }
+  }, "Cerrar sesi\u00f3n"));
   if (profileLoading || !profile) return /*#__PURE__*/React.createElement(LoadingScreen, {
     label: "Cargando tu perfil\u2026"
   });
