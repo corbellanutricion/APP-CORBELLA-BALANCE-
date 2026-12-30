@@ -16,7 +16,7 @@
       const hadController = !!navigator.serviceWorker.controller;
       window.addEventListener('load', () => {
         navigator.serviceWorker.register('sw.js')
-          .then(r => console.log('SW registrado:', r.scope))
+          .then(r => { console.log('SW registrado:', r.scope); window.__cbSwReg = r; })
           .catch(e => console.warn('SW no disponible:', e));
       });
       // El Service Worker baja una versión nueva en segundo plano y la activa
@@ -29,6 +29,13 @@
       // app en segundo plano (más de 10s -- la señal de que de verdad "salió
       // y entró", no solo un vistazo rápido a otra app), recargamos solos al
       // volver, sin pedirle nada a nadie.
+      // Los navegadores solo buscan una versión nueva al abrir/recargar la página, así que una pestaña
+      // que se queda abierta todo el día (el panel del coach) nunca se enteraba. Aquí se lo pedimos
+      // nosotros: al salir de la app y cada hora. Nunca debe causar un error (todo en try/catch).
+      function cbCheckUpdate() {
+        try { if (window.__cbSwReg) window.__cbSwReg.update().catch(() => {}); } catch (e) {}
+      }
+      setInterval(cbCheckUpdate, 60 * 60 * 1000);
       let cbUpdateReady = false;
       let cbHiddenSince = null;
       navigator.serviceWorker.addEventListener('controllerchange', () => {
@@ -38,6 +45,7 @@
       document.addEventListener('visibilitychange', () => {
         if (document.visibilityState === 'hidden') {
           cbHiddenSince = Date.now();
+          cbCheckUpdate(); // al salir de la app, buscar versión nueva: para cuando regrese ya estará lista
         } else if (cbUpdateReady && cbHiddenSince && Date.now() - cbHiddenSince > 10000) {
           location.reload();
         }

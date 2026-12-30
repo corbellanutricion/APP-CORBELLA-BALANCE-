@@ -9,7 +9,10 @@
 // la versión de "hace un momento" en vez de la última al segundo -- pero a cambio,
 // abrir la app siempre es instantáneo, sin importar qué tan grande crezca el archivo
 // ni qué tan buena o mala sea la señal en ese momento.
-const CACHE_NAME = 'corbella-balance-v5';
+// IMPORTANTE: cada vez que se suba un arreglo que deba llegar a TODOS los celulares, hay que subir
+// este número (v6 -> v7...). Los navegadores solo "se enteran" de que hay versión nueva cuando este
+// archivo cambia; si no cambia, la gente sigue con la copia guardada hasta reabrir la app dos veces.
+const CACHE_NAME = 'corbella-balance-v6';
 // Los módulos de admin (bundle/dist/panel_admin_*.js) quedan fuera a propósito: la
 // mayoría de las aperturas son de pacientes que nunca los usan (ver isPatientHint en
 // index.html) -- se guardan solos la primera vez que un coach realmente los carga.
