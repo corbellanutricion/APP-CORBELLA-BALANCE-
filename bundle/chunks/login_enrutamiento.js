@@ -300,6 +300,58 @@ function cbIsAuthError(err) {
   const msg = String(err.message || '').toLowerCase();
   return status === 401 || status === 403 || code === 'PGRST301' || code === 'PGRST303' || msg.includes('jwt') || msg.includes('invalid refresh token') || msg.includes('refresh token not found');
 }
+// Última red de seguridad: si una pantalla truena al dibujarse, React quita TODA la app y
+// queda en blanco. Con esto se ve un mensaje con botón para volver a abrirla.
+class CbErrorBoundary extends React.Component {
+  constructor(props) {
+    super(props);
+    this.state = {
+      failed: false
+    };
+  }
+  static getDerivedStateFromError() {
+    return {
+      failed: true
+    };
+  }
+  componentDidCatch(error) {
+    // Se relanza fuera de React para que lo vea el manejador global de errores (caja del coach).
+    setTimeout(() => {
+      throw error;
+    }, 0);
+  }
+  render() {
+    if (!this.state.failed) return this.props.children;
+    return /*#__PURE__*/React.createElement("div", {
+      style: {
+        maxWidth: 320,
+        margin: '0 auto',
+        paddingTop: 120,
+        textAlign: 'center',
+        fontSize: 15,
+        lineHeight: 1.5
+      }
+    }, "Algo sali\xF3 mal en esta pantalla. Lo que ya guardaste no se pierde.", /*#__PURE__*/React.createElement("div", {
+      style: {
+        marginTop: 18
+      }
+    }, /*#__PURE__*/React.createElement("button", {
+      onClick: () => {
+        window.location.hash = '';
+        window.location.reload();
+      },
+      style: {
+        background: '#10B981',
+        color: '#fff',
+        border: 'none',
+        borderRadius: 12,
+        padding: '12px 22px',
+        fontSize: 15,
+        fontWeight: 600
+      }
+    }, "Volver al inicio")));
+  }
+}
 function App() {
   const [session, setSession] = React.useState(undefined); // undefined = todavía no se sabe
   const [profile, setProfile] = React.useState(null);
@@ -312,6 +364,10 @@ function App() {
   // este dispositivo era de un paciente. AdminApp ya existe como global si SÍ se
   // cargó de entrada -- por eso el estado inicial revisa typeof en vez de asumir false.
   const [adminReady, setAdminReady] = React.useState(typeof AdminApp !== 'undefined');
+  const [adminFailed, setAdminFailed] = React.useState(false);
+  // true = hay una sesión guardada en el teléfono pero venció y no se pudo renovar por falta
+  // de señal. No es un cierre de sesión: se ofrece reintentar en vez de pedir contraseña.
+  const [sessionNetErr, setSessionNetErr] = React.useState(false);
   // Para qué user.id ya tenemos perfil cargado -- evita que un simple refresh
   // de token (Supabase revalida la sesión SOLO cada vez que la pestaña vuelve
   // a estar visible/en foco, no solo al iniciar sesión real) tire toda la app
@@ -376,16 +432,23 @@ function App() {
     setProfile(data);
     setProfileLoading(false);
   };
+  const loadSession = () => window.CB_SUPA.auth.getSession().then(({
+    data,
+    error
+  }) => {
+    setSessionNetErr(!data.session && !!error && !!(window.supabase && window.supabase.isAuthRetryableFetchError && window.supabase.isAuthRetryableFetchError(error)));
+    setSession(data.session);
+    loadProfile(data.session);
+  });
   React.useEffect(() => {
-    window.CB_SUPA.auth.getSession().then(({
-      data
-    }) => {
-      setSession(data.session);
-      loadProfile(data.session);
-    });
+    loadSession();
     const {
       data: sub
     } = window.CB_SUPA.auth.onAuthStateChange((_event, sess) => {
+      // INITIAL_SESSION sin sesión: lo resuelve loadSession, que sí distingue "no hay sesión"
+      // de "no hay señal" (si no, aparecía el login un instante o de plano se quedaba ahí).
+      if (_event === 'INITIAL_SESSION' && !sess) return;
+      if (sess || _event === 'SIGNED_OUT') setSessionNetErr(false);
       setSession(sess);
       if (!sess) {
         profileUserIdRef.current = null;
@@ -401,24 +464,26 @@ function App() {
     return () => sub.subscription.unsubscribe();
   }, []);
   React.useEffect(() => {
-    if (!profileNetErr || !session) return;
-    const onBack = () => loadProfile(session);
+    if (!sessionNetErr && (!profileNetErr || !session)) return;
+    // Con la sesión vencida se recarga la página: supabase-js recuerda un rato la renovación que
+    // falló y, sin recargar, seguiría contestando "sin conexión" aunque ya haya señal.
+    const onBack = () => sessionNetErr ? window.location.reload() : loadProfile(session);
     window.addEventListener('online', onBack);
     return () => window.removeEventListener('online', onBack);
-  }, [profileNetErr, session]);
+  }, [profileNetErr, sessionNetErr, session]);
   React.useEffect(() => {
-    if (profile && profile.role === 'coach' && typeof AdminApp === 'undefined' && !adminReady) {
-      window.__cbLoadAdminChunks().then(() => setAdminReady(true));
+    if (profile && profile.role === 'coach' && typeof AdminApp === 'undefined' && !adminReady && !adminFailed) {
+      window.__cbLoadAdminChunks().then(() => typeof AdminApp !== 'undefined' ? setAdminReady(true) : setAdminFailed(true));
     }
-  }, [profile, adminReady]);
+  }, [profile, adminReady, adminFailed]);
   const logout = () => {
     window.CB_SUPA.auth.signOut();
   };
   if (session === undefined) return /*#__PURE__*/React.createElement(LoadingScreen, null);
-  if (!session) return /*#__PURE__*/React.createElement(LoginScreen, {
+  if (!session && !sessionNetErr) return /*#__PURE__*/React.createElement(LoginScreen, {
     onLogin: () => {}
   });
-  if (profileNetErr && !profileLoading && !profile) return /*#__PURE__*/React.createElement("div", {
+  if (sessionNetErr && !session || adminFailed || profileNetErr && !profileLoading && !profile) return /*#__PURE__*/React.createElement("div", {
     style: {
       minHeight: '100vh',
       display: 'flex',
@@ -433,7 +498,9 @@ function App() {
       fontSize: 14
     }
   }, /*#__PURE__*/React.createElement("div", null, "No se pudo conectar \u2014 revisa tu se\u00f1al. Tu sesi\u00f3n sigue guardada."), /*#__PURE__*/React.createElement("button", {
-    onClick: () => loadProfile(session),
+    onClick: () => {
+      if (adminFailed) setAdminFailed(false);else if (sessionNetErr) window.location.reload();else loadProfile(session);
+    },
     style: {
       padding: '12px 22px',
       borderRadius: 12,
@@ -443,7 +510,7 @@ function App() {
       fontSize: 15,
       fontWeight: 600
     }
-  }, "Reintentar"), /*#__PURE__*/React.createElement("button", {
+  }, "Reintentar"), sessionNetErr && !session ? null : /*#__PURE__*/React.createElement("button", {
     onClick: logout,
     style: {
       background: 'none',
@@ -481,4 +548,4 @@ function App() {
     onLogout: logout
   });
 }
-ReactDOM.createRoot(document.getElementById('root')).render(/*#__PURE__*/React.createElement(App, null));
+ReactDOM.createRoot(document.getElementById('root')).render(/*#__PURE__*/React.createElement(CbErrorBoundary, null, /*#__PURE__*/React.createElement(App, null)));

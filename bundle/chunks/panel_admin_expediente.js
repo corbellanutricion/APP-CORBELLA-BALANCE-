@@ -1531,6 +1531,11 @@ function PlanEditor({
     setBusy(false);
     if (res.error) {
       setErr(res.error);
+      // Si el plan nuevo alcanzó a crearse, el siguiente intento lo actualiza en vez de duplicarlo.
+      if (res.planId && !p.id) setP(prev => ({
+        ...prev,
+        id: res.planId
+      }));
       return;
     }
     // Tras guardar, las comidas se recrearon con IDs nuevos (saveNutritionPlan borra y
