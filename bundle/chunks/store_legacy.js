@@ -15,7 +15,12 @@
       const raw = localStorage.getItem(KEY);
       if (raw) { db = JSON.parse(raw); if (db.version === window.CB_SEED.version) return db; }
     } catch (e) { /* corrupt -> reseed */ }
-    db = JSON.parse(JSON.stringify(window.CB_SEED));
+    // window.CB_SEED (datos_semilla.js) ya no se descarga al arrancar. Sin este respaldo,
+    // JSON.stringify(undefined) devuelve undefined y JSON.parse(undefined) truena con
+    // "\"undefined\" is not valid JSON" -- que es justo lo que le pasaba a quien abría
+    // Nutrición con fecha de nacimiento guardada (CB.ageFrom -> load()).
+    const seed = window.CB_SEED || { version: 0, today: new Date().toISOString().slice(0, 10), users: [], clients: [], workoutLogs: [] };
+    db = JSON.parse(JSON.stringify(seed));
     save();
     return db;
   }
@@ -199,7 +204,10 @@
   function ageFrom(dob) {
     if (!dob) return null;
     const b = new Date(dob.slice(0, 10) + 'T12:00:00');
-    const t = new Date(load().today + 'T12:00:00');
+    // Fecha REAL de hoy (antes salía de load().today: la fecha fija de los datos demo
+    // y, sin esos datos cargados, truena). No se toca el resto de la función.
+    const now = new Date();
+    const t = new Date(now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0') + '-' + String(now.getDate()).padStart(2, '0') + 'T12:00:00');
     let a = t.getFullYear() - b.getFullYear();
     const m = t.getMonth() - b.getMonth();
     if (m < 0 || (m === 0 && t.getDate() < b.getDate())) a--;
