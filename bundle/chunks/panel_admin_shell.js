@@ -3870,6 +3870,156 @@ function AdmSeguimiento({
     onClick: () => setBroadcastOpen(true)
   }, "📢 Mandar aviso a todos")), broadcastModal, expedienteModal, alertsSection, pendingSignupsSection, messagesSection, checkinsSection, adherenceSection);
 }
+/* ── Errores de la app (los reportan los celulares; solo el coach los ve) ── */
+function AppErrorsCard() {
+  // items: undefined = cargando · null = no se pudo leer · [] = no hay errores · [...] = lista
+  const [items, setItems] = React.useState(undefined);
+  const [openId, setOpenId] = React.useState(null);
+  const [busy, setBusy] = React.useState(false);
+  const load = React.useCallback(() => {
+    setBusy(true);
+    window.CBS.listAppErrors(40).then(r => {
+      setItems(r);
+      setBusy(false);
+    }, () => {
+      setItems(null);
+      setBusy(false);
+    });
+  }, []);
+  React.useEffect(() => {
+    load();
+  }, [load]);
+  const clearAll = () => {
+    if (!window.confirm('¿Borrar todos los errores registrados? Ya no se podrán consultar.')) return;
+    setBusy(true);
+    window.CBS.clearAppErrors().then(() => load(), () => setBusy(false));
+  };
+  const fmt = iso => {
+    try {
+      return new Date(iso).toLocaleString('es-MX', {
+        day: 'numeric',
+        month: 'short',
+        hour: '2-digit',
+        minute: '2-digit'
+      });
+    } catch (e) {
+      return '';
+    }
+  };
+  const weekAgo = Date.now() - 7 * 86400000;
+  const recent = Array.isArray(items) ? items.filter(r => new Date(r.created_at).getTime() >= weekAgo).length : 0;
+  const btn = {
+    border: '1px solid ' + cbColors.zinc200,
+    background: cbColors.cardBg,
+    color: cbColors.zinc700,
+    borderRadius: 10,
+    padding: '7px 14px',
+    fontSize: 12.5,
+    fontWeight: 600,
+    cursor: 'pointer',
+    fontFamily: 'inherit'
+  };
+  let status;
+  if (items === undefined) status = ['Cargando…', cbColors.zinc500];else if (items === null) status = ['No se pudo leer el registro. Si es la primera vez, falta correr el SQL de “app_errors” en Supabase.', '#b45309'];else if (items.length === 0) status = ['✓ Sin errores registrados', cbColors.emerald600];else status = [recent + (recent === 1 ? ' error' : ' errores') + ' en los últimos 7 días · ' + items.length + ' guardados', recent > 0 ? '#b45309' : cbColors.zinc500];
+  return /*#__PURE__*/React.createElement(Card, {
+    style: {
+      marginBottom: 14
+    }
+  }, /*#__PURE__*/React.createElement(SectionTitle, null, "Errores de la app"), /*#__PURE__*/React.createElement("div", {
+    style: {
+      fontSize: 12.5,
+      color: cbColors.zinc500,
+      lineHeight: 1.45,
+      marginBottom: 10
+    }
+  }, "Lo que truena en los celulares de tus pacientes y en el tuyo. No incluye problemas de señal."), /*#__PURE__*/React.createElement("div", {
+    style: {
+      fontSize: 13,
+      fontWeight: 700,
+      color: status[1],
+      marginBottom: Array.isArray(items) && items.length ? 10 : 0
+    }
+  }, status[0]), Array.isArray(items) && items.length > 0 ? /*#__PURE__*/React.createElement("div", {
+    style: {
+      display: 'flex',
+      flexDirection: 'column',
+      gap: 8,
+      maxHeight: 420,
+      overflowY: 'auto'
+    }
+  }, items.map(r => {
+    const open = openId === r.id;
+    return /*#__PURE__*/React.createElement("div", {
+      key: r.id,
+      onClick: () => setOpenId(open ? null : r.id),
+      style: {
+        background: cbColors.zinc50,
+        border: '1px solid ' + cbColors.zinc200,
+        borderRadius: 12,
+        padding: '10px 12px',
+        cursor: 'pointer'
+      }
+    }, /*#__PURE__*/React.createElement("div", {
+      style: {
+        display: 'flex',
+        justifyContent: 'space-between',
+        gap: 8,
+        fontSize: 11.5,
+        color: cbColors.zinc500,
+        marginBottom: 3
+      }
+    }, /*#__PURE__*/React.createElement("span", null, /*#__PURE__*/React.createElement("b", {
+      style: {
+        color: cbColors.zinc700
+      }
+    }, r.who || (r.role === 'coach' ? 'Tú (coach)' : 'Sin nombre')), r.role ? ' · ' + r.role : ''), /*#__PURE__*/React.createElement("span", null, fmt(r.created_at))), /*#__PURE__*/React.createElement("div", {
+      style: {
+        fontSize: 13,
+        color: cbColors.zinc700,
+        wordBreak: 'break-word',
+        lineHeight: 1.4
+      }
+    }, r.message), r.where_at ? /*#__PURE__*/React.createElement("div", {
+      style: {
+        fontSize: 11,
+        color: cbColors.zinc400,
+        marginTop: 2,
+        wordBreak: 'break-all'
+      }
+    }, r.where_at) : null, open ? /*#__PURE__*/React.createElement("div", {
+      style: {
+        marginTop: 8,
+        paddingTop: 8,
+        borderTop: '1px solid ' + cbColors.zinc200,
+        fontSize: 11,
+        color: cbColors.zinc500,
+        lineHeight: 1.5,
+        wordBreak: 'break-word'
+      }
+    }, /*#__PURE__*/React.createElement("div", null, "Tipo: ", r.kind, " · App instalada: ", r.standalone ? 'sí' : 'no', " · Versión: ", r.app_build || '—'), /*#__PURE__*/React.createElement("div", null, "Pantalla: ", r.route || '—'), /*#__PURE__*/React.createElement("div", null, "Teléfono: ", r.user_agent || '—'), r.stack ? /*#__PURE__*/React.createElement("pre", {
+      style: {
+        margin: '6px 0 0',
+        whiteSpace: 'pre-wrap',
+        fontSize: 10.5,
+        fontFamily: 'ui-monospace, monospace'
+      }
+    }, r.stack) : null) : null);
+  })) : null, /*#__PURE__*/React.createElement("div", {
+    style: {
+      display: 'flex',
+      gap: 8,
+      marginTop: 12
+    }
+  }, /*#__PURE__*/React.createElement("button", {
+    onClick: load,
+    disabled: busy,
+    style: btn
+  }, busy ? 'Actualizando…' : 'Actualizar'), Array.isArray(items) && items.length > 0 ? /*#__PURE__*/React.createElement("button", {
+    onClick: clearAll,
+    disabled: busy,
+    style: btn
+  }, "Borrar todos") : null));
+}
 function AdmConfig({
   user,
   coachId,
@@ -3962,7 +4112,7 @@ function AdmConfig({
       color: cbColors.zinc400,
       lineHeight: 1.3
     }
-  }, label)))) : null), /*#__PURE__*/React.createElement(Card, null, /*#__PURE__*/React.createElement(SectionTitle, null, "Sesi\xF3n"), /*#__PURE__*/React.createElement("div", {
+  }, label)))) : null), /*#__PURE__*/React.createElement(AppErrorsCard, null), /*#__PURE__*/React.createElement(Card, null, /*#__PURE__*/React.createElement(SectionTitle, null, "Sesi\xF3n"), /*#__PURE__*/React.createElement("div", {
     style: {
       display: "flex",
       gap: 10

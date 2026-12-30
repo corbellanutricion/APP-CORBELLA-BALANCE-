@@ -243,6 +243,28 @@
         return { error: error ? error.message : null };
       },
       // El propio paciente la usa para saber si está congelado -- RLS solo le deja leer su fila.
+      // cb:app_errors:inicio
+      // Errores reportados desde los celulares (tabla app_errors; solo el coach puede leerla).
+      // Devuelve null si no se pudo leer (p. ej. si todavía no se corrió el SQL), a propósito
+      // distinto de [] (= leyó bien y no hay errores).
+      async listAppErrors(limit) {
+        try {
+          const { data, error } = await window.CB_SUPA.from('app_errors').select('*').order('created_at', { ascending: false }).limit(limit || 40);
+          if (error || !Array.isArray(data)) return null;
+          const ids = Array.from(new Set(data.map(r => r.user_id).filter(Boolean)));
+          let names = {};
+          if (ids.length) {
+            const { data: ps } = await window.CB_SUPA.from('profiles').select('id, full_name').in('id', ids);
+            (ps || []).forEach(x => { names[x.id] = x.full_name; });
+          }
+          return data.map(r => Object.assign({}, r, { who: names[r.user_id] || null }));
+        } catch (e) { return null; }
+      },
+      async clearAppErrors() {
+        const { error } = await window.CB_SUPA.from('app_errors').delete().neq('id', '00000000-0000-0000-0000-000000000000');
+        return !error;
+      },
+      // cb:app_errors:fin
       async getBillingStatus(patientId) {
         const { data, error } = await window.CB_SUPA.from('patient_billing').select('*').eq('patient_id', patientId).maybeSingle();
         return error ? null : data;
@@ -1668,8 +1690,95 @@
     // El coach SIEMPRE ve los errores (cb_last_role la deja guardada el login); los pacientes no.
     __cbDebug = localStorage.getItem('cb_debug') === '1' || localStorage.getItem('cb_last_role') === 'coach';
   } catch (err) {}
+  // ── cbLogError:inicio ──
+  // Deja en la base de datos (tabla app_errors) un renglón cuando algo truena en el celular de
+  // alguien, para que el coach lo vea en Configuración > "Errores de la app" sin esperar a que
+  // el paciente se queje ni mande capturas. Reglas: NUNCA debe causar un error ni trabar la app
+  // (todo va en try/catch y sin esperar respuesta), no reporta problemas de señal (eso ya tiene
+  // su propia pantalla), no repite el mismo error, y no guarda la dirección completa (los
+  // enlaces de acceso traen tokens): solo la ruta.
+  var __cbErrSent = 0;
+  function cbCleanPath(u) {
+    return String(u || '').replace(/^https?:\/\/[^\/]+/, '').replace(/[?#].*$/, '');
+  }
+  function cbSeenRecently(key) {
+    try {
+      var h = 5381;
+      for (var i = 0; i < key.length; i++) h = ((h << 5) + h + key.charCodeAt(i)) | 0;
+      var id = String(h), now = Date.now();
+      var m = JSON.parse(localStorage.getItem('cb_errlog_seen') || '{}');
+      if (m[id] && now - m[id] < 6 * 3600 * 1000) return true;   // mismo error: 1 vez cada 6 h por celular
+      m[id] = now;
+      var ks = Object.keys(m);
+      if (ks.length > 30) {
+        ks.sort(function(a, b) { return m[a] - m[b]; });
+        for (var j = 0; j < ks.length - 30; j++) delete m[ks[j]];
+      }
+      localStorage.setItem('cb_errlog_seen', JSON.stringify(m));
+    } catch (x) {}
+    return false;
+  }
+  function cbLogError(kind, message, stack, where) {
+    try {
+      message = String(message || '').slice(0, 300);
+      if (!message) return;
+      // Ruido que NO es un defecto de la app: señal débil/caída y avisos internos del navegador.
+      if (/Failed to fetch|Load failed|NetworkError|network request failed|network connection was lost|AbortError|aborted|ResizeObserver|Script error|cancelled|cancelado|Importing a module script failed/i.test(message)) return;
+      if (navigator.onLine === false) return;
+      if (__cbErrSent >= 8) return;                                 // tope por apertura de la app
+      if (cbSeenRecently(kind + '|' + message + '|' + (where || ''))) return;
+      var sb = window.CB_SUPA;
+      if (!sb || !sb.auth || !sb.from) return;
+      __cbErrSent++;
+      var st = String(stack || '').split(String.fromCharCode(10)).slice(0, 7).join(String.fromCharCode(10))
+        .replace(/https?:\/\/[^\/\s)]+/g, '').replace(/[?#][^\s):]*/g, '').slice(0, 1500);
+      var hash = (location.hash || '').match(/^#\/[A-Za-z0-9_\-\/]*$/) ? location.hash : '';
+      var row = {
+        kind: kind,
+        role: (function() { try { return localStorage.getItem('cb_last_role') || null; } catch (x) { return null; } })(),
+        message: message,
+        where_at: String(where || '').slice(0, 300) || null,
+        route: (location.pathname + hash).slice(0, 250),
+        stack: st || null,
+        user_agent: String(navigator.userAgent || '').slice(0, 300),
+        app_build: String(document.lastModified || '').slice(0, 60),
+        standalone: !!((window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) || navigator.standalone === true)
+      };
+      // Solo si hay sesión iniciada (la base solo acepta reportes de gente con sesión). Sin esperar respuesta.
+      sb.auth.getSession().then(function(r) {
+        if (!(r && r.data && r.data.session)) return;
+        return sb.from('app_errors').insert(row);
+      }).then(function() {}, function() {});
+    } catch (x) {}
+  }
+  function cbReportFromEvent(e) {
+    if (e && e.target && e.target !== window && e.target.tagName) {
+      // Un archivo de la app que no se pudo descargar (típico con señal débil)
+      var t = e.target, u = cbCleanPath(t.src || t.href);
+      if (t.tagName === 'SCRIPT' && u) cbLogError('recurso', 'No cargó ' + u, '', u);
+      return;
+    }
+    cbLogError('error', e && e.message, e && e.error && e.error.stack,
+      e && e.filename ? cbCleanPath(e.filename) + ':' + e.lineno + ':' + e.colno : '');
+  }
+  window.addEventListener('unhandledrejection', function(ev) {
+    try {
+      var r = ev && ev.reason;
+      cbLogError('promesa', (r && r.message) || (typeof r === 'string' ? r : 'Promesa rechazada sin mensaje'),
+        r && r.stack, '');
+    } catch (x) {}
+  });
+  // ── cbLogError:fin ──
+  // Para comprobar que el registro llega a tu panel: abrir la app con sesión iniciada y ?probar_error=1
+  // al final de la dirección provoca UN error de prueba a propósito (aparece en Configuración > Errores de la app).
+  try {
+    if (/[?&]probar_error=1/.test(location.search || '')) {
+      setTimeout(function() { throw new Error('Prueba de registro de errores (a propósito)'); }, 3000);
+    }
+  } catch (x) {}
   window.addEventListener('error', function(e) {
     try { console.error('[app]', e.message || e.type, e.filename ? e.filename + ':' + e.lineno : ''); } catch (x) {}
+    try { cbReportFromEvent(e); } catch (x) {}
     if (!__cbDebug) return;
     var p = document.body || document.documentElement;
     var d = document.getElementById('__cb_err') || p.appendChild(document.createElement('div'));
