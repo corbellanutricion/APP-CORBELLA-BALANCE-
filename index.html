@@ -1535,6 +1535,18 @@
         const weekTargets = {}; (wk || []).forEach(r => { if (r.target_sets != null) weekTargets[r.week_number] = r.target_sets; });
         return { volumeTargets, dayPlan, weekTargets };
       },
+      // Prioridades ya guardadas en otros programas del coach, para copiarlas a uno nuevo. Solo lee.
+      async listPrioridadesGuardadas(coachId, programId) {
+        const { data: progs, error } = await window.CB_SUPA.from('programs').select('id, name, patient_id, created_at').eq('coach_id', coachId).order('created_at', { ascending: false }).limit(60);
+        if (error) return { data: [], error: error.message };
+        const ids = (progs || []).map(p => p.id).filter(x => x !== programId);
+        if (!ids.length) return { data: [], error: null };
+        const { data: vt, error: e2 } = await window.CB_SUPA.from('volume_targets').select('program_id, muscle_group, priority').in('program_id', ids);
+        if (e2) return { data: [], error: e2.message };
+        const byProg = {};
+        (vt || []).forEach(r => { if (r.priority && r.priority !== '—') (byProg[r.program_id] = byProg[r.program_id] || {})[r.muscle_group] = r.priority; });
+        return { data: progs.filter(p => byProg[p.id]).map(p => ({ id: p.id, name: p.name, patient_id: p.patient_id, prioridades: byProg[p.id] })), error: null };
+      },
       async setVolumeTarget(programId, patientId, coachId, muscleGroup, patch) {
         const { data: existing } = await window.CB_SUPA.from('volume_targets').select('id').eq('program_id', programId).eq('muscle_group', muscleGroup).maybeSingle();
         if (existing) { const { error } = await window.CB_SUPA.from('volume_targets').update(patch).eq('id', existing.id); return { error: error ? error.message : null }; }
@@ -1557,6 +1569,40 @@
         if (!rows.length) return { error: null };
         const { error } = await window.CB_SUPA.from('day_plan').upsert(rows, { onConflict: 'program_id,week_number,day_index,muscle_group' });
         return { error: error ? error.message : null };
+      },
+      async upsertDayPlan(rows) {
+        for (let i = 0; i < rows.length; i += 500) { const { error } = await window.CB_SUPA.from('day_plan').upsert(rows.slice(i, i + 500), { onConflict: 'program_id,week_number,day_index,muscle_group' }); if (error) return { error: error.message }; }
+        return { error: null };
+      },
+      async bulkPatchExercises(changes) { // [{id, patch}] -- solo los campos de patch
+        for (let i = 0; i < changes.length; i += 20) {
+          const res = await Promise.all(changes.slice(i, i + 20).map(c => window.CB_SUPA.from('program_exercises').update(c.patch).eq('id', c.id)));
+          const bad = res.find(r => r.error); if (bad) return { error: bad.error.message };
+        }
+        return { error: null };
+      },
+      // Cambia, agrega y quita ejercicios de una vez y regresa la operación contraria, para "Deshacer".
+      // Primero agrega y al final borra: si algo falla a la mitad no se pierde lo que ya estaba.
+      async editarEjercicios({ patches = [], deleteIds = [], insertRows = [] }) {
+        const T = () => window.CB_SUPA.from('program_exercises');
+        const undo = { patches: [], deleteIds: [], insertRows: [] };
+        const ids = [...patches.map(x => x.id), ...deleteIds];
+        const old = {};
+        for (let i = 0; i < ids.length; i += 100) { const { data, error } = await T().select('*').in('id', ids.slice(i, i + 100)); if (error) return { error: error.message, undo }; data.forEach(r => { old[r.id] = { ...r }; }); }
+        if (ids.some(id => !old[id])) return { error: 'Este programa cambió en otra pantalla. Vuelve a abrirlo.', undo };
+        for (let i = 0; i < insertRows.length; i += 200) { const { data, error } = await T().insert(insertRows.slice(i, i + 200)).select('id'); if (error) return { error: error.message, undo }; undo.deleteIds.push(...data.map(r => r.id)); }
+        for (let i = 0; i < patches.length; i += 20) {
+          const part = patches.slice(i, i + 20);
+          const res = await Promise.all(part.map(c => T().update(c.patch).eq('id', c.id)));
+          part.forEach((c, k) => { if (!res[k].error) undo.patches.push({ id: c.id, patch: Object.fromEntries(Object.keys(c.patch).map(f => [f, old[c.id][f]])) }); });
+          const bad = res.find(r => r.error); if (bad) return { error: bad.error.message, undo };
+        }
+        for (let i = 0; i < deleteIds.length; i += 100) { const part = deleteIds.slice(i, i + 100); const { error } = await T().delete().in('id', part); if (error) return { error: error.message, undo }; undo.insertRows.push(...part.map(id => old[id])); }
+        return { error: null, undo };
+      },
+      async listProgramasDelCoach(coachId) {
+        const { data, error } = await window.CB_SUPA.from('programs').select('id, name, patient_id, days_per_week, split, goal, level, created_at').eq('coach_id', coachId).order('created_at', { ascending: false }).limit(100);
+        return { data: data || [], error: error ? error.message : null };
       },
       async propagateProgramExercises(targetDayIds, rows) {
         // Copia el programa de ejercicios de una semana hacia otras: reemplaza (borra + inserta) en las semanas destino.
@@ -1618,6 +1664,11 @@
           (l.program_days && l.program_days.program_exercises || []).forEach(e => { rxByExercise[e.exercise_id] = e; });
           return { ...l, dayName: l.program_days ? l.program_days.name : '', rxByExercise, sets: (l.set_logs || []).sort((a, b) => a.set_number - b.set_number) };
         });
+      },
+      // Cierra una sesión que quedó sin RPE. Solo toca esos dos datos, y solo si siguen vacíos.
+      async completarSesion(logId, rpe, minutos) {
+        const { error } = await window.CB_SUPA.from('workout_logs').update({ session_rpe: parseFloat(rpe), duration_min: parseInt(minutos) }).eq('id', logId).is('session_rpe', null);
+        return { error: error ? error.message : null };
       },
       // Sesiones de OTROS programas desde 4 semanas antes de este: para que la carga no empiece de cero.
       async listPreviousLoad(program) {

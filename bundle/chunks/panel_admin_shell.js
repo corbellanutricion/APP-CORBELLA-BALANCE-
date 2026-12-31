@@ -2555,7 +2555,7 @@ function AdmCatalogEjercicios({
     tone: "neutral"
   }, PILLAR_LABEL[pillarOf(e)] || pillarOf(e)), /*#__PURE__*/React.createElement(Badge, {
     tone: "neutral"
-  }, LOAD_LABEL[e.load] || e.load), e.movement_category ? /*#__PURE__*/React.createElement(Badge, {
+  }, LOAD_LABEL[e.load] ? LOAD_LABEL[e.load] + ', fatiga ' + fatigaDe(e) : e.load), e.movement_category ? /*#__PURE__*/React.createElement(Badge, {
     tone: "neutral"
   }, e.region + ' · ' + e.movement_category) : null, e.video_url ? /*#__PURE__*/React.createElement("a", {
     href: e.video_url,
@@ -3112,7 +3112,7 @@ function CoachUso({ active, data, training }) {
     cbE(Card, { pad: 16, style: { marginBottom: 14 } }, cbE("div", { style: { fontWeight: 800, fontSize: 15, marginBottom: 8 } }, "Lo que no se puede medir bien"),
       cbE("ul", { style: { margin: 0, paddingLeft: 18, fontSize: 13, lineHeight: 1.5 } },
         cbE("li", null, cbE("b", null, "RIR: "), "sale ya lleno con el programado. " + (rir ? 'En ' + rir.ok + ' de ' + rir.total + ' series (' + P(rir) + '%) pusieron otro número; en las demás no se sabe si lo revisaron.' : 'Aún no hay series que comparar.')),
-        cbE("li", null, cbE("b", null, "Duración: "), "sale ya llena con tu estimado. " + (dur ? 'En ' + dur.ok + ' de ' + dur.total + ' sesiones (' + P(dur) + '%) la cambiaron.' : 'Aún no hay sesiones que comparar.')),
+        cbE("li", null, cbE("b", null, "Duración: "), "antes del 31 de diciembre salía ya llena con tu estimado; ahora la mide un cronómetro. " + (dur ? 'En ' + dur.ok + ' de ' + dur.total + ' sesiones (' + P(dur) + '%) es distinta a tu estimado, así que esa sí es real.' : 'Aún no hay sesiones que comparar.')),
         cbE("li", null, cbE("b", null, "Fotos: "), "la app no les pone fecha, así que no hay un porcentaje. " + (fotos === null ? 'Leyendo…' : conFoto === null ? 'No se pudieron leer.' : conFoto + ' de ' + active.length + (conFoto === 1 ? ' subió' : ' subieron') + ' al menos una.')),
         cbE("li", null, cbE("b", null, "Cuestionario: "), "la app lo pide para abrir la sesión, por eso debe salir alto."),
         cbE("li", null, "Un hábito o un plan recién puesto, una pausa que ya terminó o algo guardado sin señal en el teléfono puede bajar el porcentaje sin ser descuido."))),
