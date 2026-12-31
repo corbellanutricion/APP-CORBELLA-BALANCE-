@@ -81,6 +81,60 @@
       This page requires JavaScript to display.
     </div>
   </noscript>
+</head>
+<body>
+<!-- Va ANTES que supabase.js: si ese archivo tarda, se ve la C y no una pantalla en blanco.
+     Todo va aquí adentro (sin imágenes ni letras de fuera) para que salga desde el primer instante.
+     data-c="B" = difuminada con brillo; data-c="A" = solo líneas. Con cambiar esa letra basta. -->
+<style>
+  .cb-splash { min-height: 100vh; min-height: 100dvh; box-sizing: border-box; padding: 24px; display: flex; flex-direction: column; align-items: center; justify-content: center; background: #064E3B; color: #fff; text-align: center; font-family: 'DM Sans', -apple-system, BlinkMacSystemFont, sans-serif; }
+  .cb-splash b { font-size: 32px; line-height: 1.1; font-weight: 800; letter-spacing: -0.03em; }
+  .cb-splash i { font-style: normal; font-size: 15px; line-height: 1.4; color: #A7F3D0; margin-top: 8px; }
+  .cb-splash .cb-aviso { min-height: 20px; margin-top: 22px; font-size: 14px; color: #A7F3D0; }
+  .cb-c { width: 260px; height: 260px; max-width: 70vw; display: block; }
+  .cb-splash .cb-c { animation: cbLatido 2.4s ease-in-out infinite; }
+  .cb-c[data-c="A"] .cb-brillo { display: none; }
+  .cb-c[data-c="A"] .cb-lineas { stroke: #D1FAE5; }
+  .cb-c-chica .cb-c { width: 100%; height: 100%; }
+  .cb-entrada { flex: 1; width: 100%; max-width: 480px; display: flex; flex-direction: column; }
+  .cb-entrada-marca { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; }
+  .cb-entrada-hoja { background: #fff; color: #18181B; border-radius: 30px 30px 0 0; padding: 26px 20px calc(26px + env(safe-area-inset-bottom, 0px)); }
+  @media (min-width: 640px) {
+    .cb-entrada { flex: none; padding: 20px 0; }
+    .cb-entrada-hoja { border-radius: 26px; padding: 28px; }
+  }
+  @keyframes cbLatido { 50% { opacity: .62; } }
+  @media (prefers-reduced-motion: reduce) { .cb-splash .cb-c { animation: none; } }
+</style>
+<div id="root"><div class="boot cb-splash" role="status" aria-label="Cargando Corbella Balance"><svg class="cb-c" data-c="B" viewBox="-20 -20 140 140" fill="none" stroke-linecap="round" aria-hidden="true"><defs><linearGradient id="cbCg" gradientUnits="userSpaceOnUse" x1="0" y1="20" x2="100" y2="80"><stop stop-color="#ECFDF5"/><stop offset=".5" stop-color="#6EE7B7"/><stop offset="1" stop-color="#6EE7B7" stop-opacity=".12"/></linearGradient><filter id="cbCf" x="-40%" y="-40%" width="180%" height="180%"><feGaussianBlur stdDeviation="6"/></filter></defs><path class="cb-brillo" d="M28.2 5H67.4M20 10H74M14.3 15H78.6M10 20H82M6.7 25H33.4M66.6 25H93.3M4.2 30H27.6M72.4 30H94M2.3 35H24M76 35H94M1 40H21.7M0.3 45H20.4M0 50H20M0.3 55H20.4M1 60H21.7M2.3 65H24M76 65H94M4.2 70H27.6M72.4 70H94M6.7 75H33.4M66.6 75H93.3M10 80H82M14.3 85H78.6M20 90H74M28.2 95H67.4" stroke="#10B981" stroke-width="5" filter="url(#cbCf)" opacity=".85"/><path class="cb-lineas" d="M28.2 5H67.4M20 10H74M14.3 15H78.6M10 20H82M6.7 25H33.4M66.6 25H93.3M4.2 30H27.6M72.4 30H94M2.3 35H24M76 35H94M1 40H21.7M0.3 45H20.4M0 50H20M0.3 55H20.4M1 60H21.7M2.3 65H24M76 65H94M4.2 70H27.6M72.4 70H94M6.7 75H33.4M66.6 75H93.3M10 80H82M14.3 85H78.6M20 90H74M28.2 95H67.4" stroke="url(#cbCg)" stroke-width="2.6"/></svg><b>Corbella Balance</b><i>Coaching de nutrición y entrenamiento</i><div class="cb-aviso"></div></div></div>
+  <script>
+    // La misma C se usa después en "Cargando tu perfil…" y en el inicio de sesión (login_enrutamiento.js).
+    window.CB_C_SVG = document.querySelector('#root .cb-c').outerHTML;
+    // Entrar con un código al correo, sin contraseña. APAGADO: antes de poner true, la plantilla
+    // "Magic link or OTP" de Supabase debe incluir {{ .Token }} y el envío no debe ser el de prueba
+    // (2 correos por hora). Para probarlo sin encenderlo a todos: abrir la app con ?codigo=1
+    window.CB_ENTRAR_CON_CODIGO = false || /[?&]codigo=1(&|$)/.test(location.search);
+    // Si un archivo se queda COLGADO (no falla, solo nunca termina de llegar), el navegador lo
+    // espera sin límite y la app se quedaba en "Cargando" para siempre. A los 20 segundos se
+    // muestra un aviso con botón. No cancela nada: si el archivo llega después, la app abre sola.
+    function cbBootMessage(text) {
+      var boot = document.querySelector('#root .boot');
+      if (!boot) return; // la app ya abrió
+      var d = document.createElement('div');
+      d.style.cssText = 'max-width:320px;padding:0 20px;text-align:center;font:15px/1.5 -apple-system,BlinkMacSystemFont,sans-serif;color:#fff;';
+      d.textContent = text;
+      var b = document.createElement('button');
+      b.textContent = 'Reintentar';
+      b.style.cssText = 'display:block;margin:20px auto 0;background:#10B981;color:#fff;border:none;border-radius:8px;padding:10px 22px;font-size:15px;font-weight:600;';
+      b.onclick = function() { location.reload(); };
+      d.appendChild(b);
+      boot.textContent = '';
+      boot.appendChild(d);
+    }
+    setTimeout(function() {
+      cbBootMessage('La app está tardando más de lo normal. Puede ser tu señal. Puedes esperar o intentar de nuevo.');
+    }, 20000);
+  </script>
   <script src="supabase.js"></script>
   <!-- Antes: <script src="https://unpkg.com/@supabase/supabase-js@2"></script>
        Se cambió a un archivo local porque esa carga bloqueaba TODA la página
@@ -92,7 +146,28 @@
     window.CB_SUPABASE_URL = 'https://uzldrfsejsaqtjmkyyff.supabase.co';
     // 2) Clave "Publishable key" (NUNCA la "Secret key")
     window.CB_SUPABASE_KEY = 'sb_publishable_bwTysOo-bqllO5O8yseHfQ_VgUguBlJ';
-    window.CB_SUPA = window.supabase.createClient(window.CB_SUPABASE_URL, window.CB_SUPABASE_KEY);
+    // La sesión solo se cierra si la persona la cierra, o si Supabase dice claramente que ya no
+    // existe. La librería borra la sesión del celular con CUALQUIER otra respuesta rara al renovar
+    // (por ejemplo "demasiados intentos"): aquí esas se convierten en un 503, que ella toma como
+    // falla pasajera, y entonces conserva la sesión y lo vuelve a intentar.
+    const CB_SESSION_GONE = /refresh_token_not_found|refresh_token_already_used|session_not_found|session_expired|user_not_found|user_banned|invalid refresh token/i;
+    async function cbFetch(input, init) {
+      const resp = await fetch(input, init);
+      const url = String((input && input.url) || input);
+      if (!url.includes('/auth/v1/token?grant_type=refresh_token')) return resp;
+      const body = await resp.clone().text();
+      if (resp.ok ? body.includes('"access_token"') : CB_SESSION_GONE.test(body)) return resp;
+      return new Response('{"message":"renovación pendiente"}', { status: 503, headers: { 'Content-Type': 'application/json' } });
+    }
+    window.CB_SUPA = window.supabase.createClient(window.CB_SUPABASE_URL, window.CB_SUPABASE_KEY, { global: { fetch: cbFetch } });
+
+    // Le pide al celular no borrar los datos de la app instalada cuando le falta espacio (ahí
+    // viven la sesión y lo pendiente de enviar). Solo instalada: en el navegador puede preguntar.
+    try {
+      if (navigator.storage && navigator.storage.persist && matchMedia('(display-mode: standalone)').matches) {
+        navigator.storage.persist().catch(() => {});
+      }
+    } catch (e) {}
 
     // Si el paciente registró un entrenamiento sin señal, queda guardado en su teléfono
     // (CBS.saveWorkoutSession) y se manda solo en cuanto haya conexión otra vez — sin que
@@ -458,6 +533,11 @@
           fat: Math.round((plan.fat || 0) * ratio),
         };
         if (newSteps != null && newSteps > 0) patch.steps = newSteps;
+        // El cambio también queda en la calculadora del plan: antes, al moverla después se perdía.
+        if (plan.calc && newKcal !== oldKcal) {
+          const campo = plan.calc.formula === 'kcal/día (manual)' ? 'manualKcal' : 'adjustKcal';
+          patch.calc = { ...plan.calc, [campo]: (parseInt(plan.calc[campo]) || 0) + newKcal - oldKcal };
+        }
         const { error } = await window.CB_SUPA.from('nutrition_plans').update(patch).eq('id', plan.id);
         return { error: error ? error.message : null, oldKcal, newKcal };
       },
@@ -1782,6 +1862,13 @@
   src: url("bundle/fonts/dm-sans-latin.woff2") format('woff2');
   unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
 }
+/* Letras del estilo Constelación. Van en la propia app: antes se pedían a Google en cada
+   apertura y, si Google no contestaba, la app entera se quedaba en "Cargando". El celular
+   solo las baja si el paciente usa ese estilo. */
+@font-face { font-family: 'Rajdhani'; font-style: normal; font-weight: 500; font-display: swap; src: url("bundle/fonts/rajdhani-500.woff2") format('woff2'); }
+@font-face { font-family: 'Rajdhani'; font-style: normal; font-weight: 600; font-display: swap; src: url("bundle/fonts/rajdhani-600.woff2") format('woff2'); }
+@font-face { font-family: 'Rajdhani'; font-style: normal; font-weight: 700; font-display: swap; src: url("bundle/fonts/rajdhani-700.woff2") format('woff2'); }
+@font-face { font-family: 'Share Tech Mono'; font-style: normal; font-weight: 400; font-display: swap; src: url("bundle/fonts/share-tech-mono.woff2") format('woff2'); }
 </style>
 <style>
   * { margin: 0; padding: 0; }
@@ -1796,7 +1883,6 @@
   ::-webkit-scrollbar { width: 10px; height: 10px; }
   ::-webkit-scrollbar-thumb { background: #D4D4D8; border-radius: 9999px; border: 2px solid #FAFAFA; }
   #root { min-height: 100vh; }
-  .boot { min-height: 100vh; display: flex; align-items: center; justify-content: center; color: #71717A; font-size: 14px; }
 
   /* Identidades visuales opcionales (Pulso / Constelación) — el paciente las
      elige desde el botón junto al de modo claro/oscuro. Solo tienen efecto
@@ -1845,11 +1931,6 @@
   .morbit-nucleus .n { font-family: 'Share Tech Mono', monospace !important; font-weight: 700; font-size: 15px; color: #4CE0D4; line-height: 1; text-shadow: 0 0 6px rgba(76,224,212,.6); }
   .morbit-nucleus .u { font-size: 8px; color: #6E8E96; letter-spacing: .05em; margin-top: 2px; }
 </style>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Rajdhani:wght@500;600;700&family=Share+Tech+Mono&display=swap">
-</head>
-<body>
-
-<div id="root"><div class="boot">Cargando Corbella Balance…</div></div>
 <script>
   // Con señal débil, un solo <script> que falla puede disparar este evento
   // varias veces seguidas (reintentos de cbLoadScript) -- en vez de llenar la
@@ -1915,12 +1996,14 @@
     });
   }
 
-  // Carga la lista en orden (cada módulo puede depender del anterior), pero un fallo
-  // definitivo en uno no detiene a los siguientes.
+  // Carga la lista en orden (cada módulo puede depender del anterior). Si falta uno necesario
+  // se detiene y devuelve false: seguir sin él solo llevaba a una pantalla de error confusa.
+  // Los del panel de coach no detienen nada: se vuelven a pedir cuando hacen falta.
   async function cbLoadSequential(list) {
     for (var i = 0; i < list.length; i++) {
-      await cbLoadScript(list[i]);
+      if (!(await cbLoadScript(list[i])) && ADMIN_CHUNKS.indexOf(list[i]) === -1) return false;
     }
+    return true;
   }
 
   // El panel de coach ("Panel Admin: shell" + "expediente de cliente") pesa ~650KB de JS
@@ -1965,20 +2048,10 @@
   if (!isPatientHint) toLoad = toLoad.concat(ADMIN_CHUNKS);
   toLoad.push('bundle/dist/login_enrutamiento.js');
 
-  // Si con señal débil algún módulo necesario (ej. login_enrutamiento.js, que
-  // es el que finalmente monta React) se quedó sin cargar después de sus 3
-  // reintentos, antes la pantalla se quedaba en "Cargando..." para siempre,
-  // sin avisar nada más que el cartel de errores -- ahora, si React nunca
-  // llegó a montar, cambiamos ese mensaje por uno claro con un botón para
-  // reintentar.
-  cbLoadSequential(toLoad).then(function() {
-    if (document.querySelector('#root .boot')) {
-      document.getElementById('root').innerHTML =
-        '<div style="max-width:320px;margin:120px auto 0;text-align:center;font:15px/1.5 -apple-system,BlinkMacSystemFont,sans-serif;color:#333;padding:0 20px;">' +
-        'No se pudo cargar la app. Puede ser tu señal -- revisa tu conexión e intenta de nuevo.' +
-        '<br><br><button onclick="location.reload()" style="background:#10B981;color:#fff;border:none;border-radius:8px;padding:10px 22px;font-size:15px;font-weight:600;">Reintentar</button>' +
-        '</div>';
-    }
+  // Sin CB_SUPA (no llegó supabase.js) la app no puede funcionar: mejor avisar de una vez.
+  (window.CB_SUPA ? cbLoadSequential(toLoad) : Promise.resolve(false)).then(function(ok) {
+    // React dibuja un instante después de cargar; si ya abrió, cbBootMessage no hace nada.
+    if (!ok) cbBootMessage('No se pudo cargar la app. Puede ser tu señal: revisa tu conexión e intenta de nuevo.');
   });
 </script>
 </body></html>

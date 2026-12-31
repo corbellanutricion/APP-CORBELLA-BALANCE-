@@ -1,9 +1,25 @@
 /* CORBELLA BALANCE — Login y enrutamiento por rol (Supabase) */
 
+// La C de la pantalla de apertura. El dibujo vive en index.html para que salga antes que este archivo.
+const CbMarca = React.memo(function CbMarca({
+  size
+}) {
+  return /*#__PURE__*/React.createElement("div", {
+    style: size ? {
+      width: size,
+      height: size,
+      display: 'inline-block'
+    } : null,
+    className: size ? 'cb-c-chica' : null,
+    dangerouslySetInnerHTML: {
+      __html: window.CB_C_SVG || ''
+    }
+  });
+});
 function LoginScreen({
   onLogin
 }) {
-  const [mode, setMode] = React.useState('login'); // 'login' | 'signup' | 'signup_sent'
+  const [mode, setMode] = React.useState('login'); // 'login' | 'signup' | 'signup_sent' | 'codigo' | 'codigo_enviado'
   const [signupIntent, setSignupIntent] = React.useState('self_managed'); // 'self_managed' | 'coached_pending'
   const [email, setEmail] = React.useState('');
   const [pass, setPass] = React.useState('');
@@ -51,6 +67,124 @@ function LoginScreen({
     }
     setMode('signup_sent');
   };
+  const [codigo, setCodigo] = React.useState('');
+  const [espera, setEspera] = React.useState(0); // segundos para poder pedir otro código
+  React.useEffect(() => {
+    if (espera <= 0) return;
+    const t = setTimeout(() => setEspera(espera - 1), 1000);
+    return () => clearTimeout(t);
+  }, [espera]);
+  const esFallaDeRed = error => window.supabase && window.supabase.isAuthRetryableFetchError && window.supabase.isAuthRetryableFetchError(error);
+  const SIN_SENAL = 'No se pudo conectar -- revisa tu señal e intenta de nuevo.';
+  const pedirCodigo = async () => {
+    if (!/^\S+@\S+\.\S+$/.test(email.trim())) return setErr('Escribe tu correo completo');
+    setErr('');
+    setLoading(true);
+    const { error } = await window.CB_SUPA.auth.signInWithOtp({
+      email: email.trim(),
+      options: {
+        // Solo sirve a quien ya tiene cuenta: nunca crea una nueva.
+        shouldCreateUser: false,
+        emailRedirectTo: window.location.href.split('#')[0].split('?')[0]
+      }
+    });
+    setLoading(false);
+    if (error && esFallaDeRed(error)) return setErr(SIN_SENAL);
+    // Cualquier otro error (correo sin cuenta, demasiados intentos) se ve igual que un envío
+    // correcto: así nadie puede averiguar qué correos están registrados.
+    setCodigo('');
+    setEspera(60);
+    setMode('codigo_enviado');
+  };
+  const entrarConCodigo = async () => {
+    if (codigo.length < 6) return setErr('Escribe el código completo');
+    setErr('');
+    setLoading(true);
+    const { error } = await window.CB_SUPA.auth.verifyOtp({
+      email: email.trim(),
+      token: codigo,
+      type: 'email'
+    });
+    setLoading(false);
+    if (error) setErr(esFallaDeRed(error) ? SIN_SENAL : 'El código no es correcto o ya venció');else onLogin();
+  };
+  const avisoError = () => err ? React.createElement("div", {
+    role: "alert",
+    style: {
+      marginTop: 12,
+      background: cbColors.red100,
+      color: cbColors.red700,
+      fontSize: 14,
+      padding: '9px 13px',
+      borderRadius: 12
+    }
+  }, err) : null;
+  const botonAncho = (onClick, apagado, texto) => React.createElement(Btn, {
+    size: "lg",
+    onClick,
+    disabled: apagado,
+    style: {
+      width: '100%',
+      justifyContent: 'center',
+      marginTop: 18,
+      opacity: apagado ? 0.7 : 1
+    }
+  }, texto);
+  const pantallaCodigo = () => mode === 'codigo' ? React.createElement(React.Fragment, {
+    key: "codigo"
+  }, React.createElement("p", {
+    style: {
+      margin: '0 0 14px',
+      fontSize: 15,
+      lineHeight: 1.45
+    }
+  }, "Te mandamos un código para entrar sin contraseña. Tu contraseña no cambia."), React.createElement(Field, {
+    label: "Correo electrónico"
+  }, React.createElement(TextInput, {
+    type: "email",
+    value: email,
+    onChange: e => setEmail(e.target.value),
+    placeholder: "tu@correo.com",
+    autoComplete: "username",
+    onKeyDown: e => e.key === 'Enter' && !loading && pedirCodigo()
+  })), avisoError(), botonAncho(pedirCodigo, loading || espera > 0, loading ? 'Enviando…' : espera > 0 ? `Espera ${espera} s` : 'Enviarme el código')) : React.createElement(React.Fragment, {
+    key: "codigo_enviado"
+  }, React.createElement("p", {
+    style: {
+      margin: '0 0 14px',
+      fontSize: 15,
+      lineHeight: 1.45,
+      overflowWrap: 'anywhere'
+    }
+  }, "Si ", React.createElement("b", null, email.trim()), " tiene cuenta, el código te llega en un momento. Revisa también tu correo no deseado."), React.createElement(Field, {
+    label: "Código"
+  }, React.createElement(TextInput, {
+    value: codigo,
+    onChange: e => setCodigo(e.target.value.replace(/\D/g, '').slice(0, 10)),
+    inputMode: "numeric",
+    autoComplete: "one-time-code",
+    placeholder: "000000",
+    onKeyDown: e => e.key === 'Enter' && !loading && entrarConCodigo(),
+    style: {
+      fontSize: 24,
+      letterSpacing: '0.2em',
+      textAlign: 'center'
+    }
+  })), avisoError(), botonAncho(entrarConCodigo, loading, loading ? 'Entrando…' : 'Entrar'), React.createElement("button", {
+    onClick: pedirCodigo,
+    disabled: loading || espera > 0,
+    style: {
+      display: 'block',
+      margin: '14px auto 0',
+      padding: 8,
+      background: 'none',
+      border: 'none',
+      fontFamily: 'inherit',
+      fontSize: 14,
+      fontWeight: 600,
+      color: espera > 0 ? '#56605B' : '#04603F'
+    }
+  }, espera > 0 ? `Pedir otro en ${espera} s` : 'Pedir otro código'));
   if (mode === 'signup_sent') {
     return /*#__PURE__*/React.createElement("div", {
       "data-screen-label": "Registro enviado",
@@ -72,12 +206,7 @@ function LoginScreen({
         textAlign: 'center',
         boxShadow: '0 24px 64px rgba(0,0,0,0.3)'
       }
-    }, /*#__PURE__*/React.createElement("div", {
-      style: {
-        fontSize: 40,
-        marginBottom: 10
-      }
-    }, "\uD83D\uDCE9"), /*#__PURE__*/React.createElement("h2", {
+    }, /*#__PURE__*/React.createElement("h2", {
       style: {
         margin: '0 0 8px',
         fontSize: 18
@@ -95,57 +224,38 @@ function LoginScreen({
     style: {
       minHeight: '100vh',
       display: 'flex',
+      flexDirection: 'column',
       alignItems: 'center',
       justifyContent: 'center',
-      background: cbColors.emerald900,
-      padding: 20
+      background: '#064E3B'
     }
   }, /*#__PURE__*/React.createElement("div", {
-    style: {
-      width: '100%',
-      maxWidth: 400
-    }
+    className: "cb-entrada"
   }, /*#__PURE__*/React.createElement("div", {
+    className: "cb-entrada-marca",
     style: {
       textAlign: 'center',
-      marginBottom: 28
+      padding: '28px 20px 24px'
     }
-  }, /*#__PURE__*/React.createElement("div", {
-    style: {
-      width: 56,
-      height: 56,
-      borderRadius: 18,
-      background: cbColors.emerald500,
-      color: '#fff',
-      display: 'inline-flex',
-      alignItems: 'center',
-      justifyContent: 'center',
-      fontWeight: 800,
-      fontSize: 26,
-      marginBottom: 14
-    }
-  }, "C"), /*#__PURE__*/React.createElement("h1", {
+  }, /*#__PURE__*/React.createElement(CbMarca, {
+    size: 150
+  }), /*#__PURE__*/React.createElement("h1", {
     style: {
       margin: 0,
-      fontSize: 24,
+      fontSize: 30,
       fontWeight: 800,
       color: '#fff',
-      letterSpacing: '-0.02em'
+      letterSpacing: '-0.03em'
     }
   }, "Corbella Balance"), /*#__PURE__*/React.createElement("div", {
     style: {
-      color: cbColors.emerald300,
-      fontSize: 13.5,
-      marginTop: 4
+      color: '#A7F3D0',
+      fontSize: 15,
+      marginTop: 6
     }
   }, "Coaching de nutrici\xF3n y entrenamiento")), /*#__PURE__*/React.createElement("div", {
-    style: {
-      background: '#fff',
-      borderRadius: 22,
-      padding: 28,
-      boxShadow: '0 24px 64px rgba(0,0,0,0.3)'
-    }
-  }, mode === 'login' ? /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement(Field, {
+    className: "cb-entrada-hoja"
+  }, mode === 'codigo' || mode === 'codigo_enviado' ? pantallaCodigo() : mode === 'login' ? /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement(Field, {
     label: "Correo electr\xF3nico"
   }, /*#__PURE__*/React.createElement(TextInput, {
     value: email,
@@ -187,7 +297,19 @@ function LoginScreen({
       justifyContent: 'center',
       opacity: loading ? 0.7 : 1
     }
-  }, loading ? 'Entrando…' : 'Iniciar sesión'))) : /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement(Field, {
+  }, loading ? 'Entrando…' : 'Iniciar sesión')), window.CB_ENTRAR_CON_CODIGO ? /*#__PURE__*/React.createElement(Btn, {
+    size: "lg",
+    variant: "secondary",
+    onClick: () => {
+      setMode('codigo');
+      setErr('');
+    },
+    style: {
+      width: '100%',
+      justifyContent: 'center',
+      marginTop: 10
+    }
+  }, "Entrar con un código a mi correo") : null) : /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement(Field, {
     label: "Correo electr\xF3nico"
   }, /*#__PURE__*/React.createElement(TextInput, {
     value: email,
@@ -217,12 +339,12 @@ function LoginScreen({
       justifyContent: 'center',
       opacity: loading ? 0.7 : 1
     }
-  }, loading ? 'Enviando…' : 'Enviarme mi enlace de acceso')))), /*#__PURE__*/React.createElement("div", {
+  }, loading ? 'Enviando…' : 'Enviarme mi enlace de acceso'))), /*#__PURE__*/React.createElement("div", {
     style: {
       textAlign: 'center',
-      marginTop: 16,
-      fontSize: 12.5,
-      color: cbColors.emerald300
+      marginTop: 18,
+      fontSize: 14,
+      color: '#04603F'
     }
   }, mode === 'login' ? /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("div", {
     style: {
@@ -272,22 +394,18 @@ function LoginScreen({
       textDecoration: 'underline',
       fontFamily: 'inherit'
     }
-  }, "\u2190 Ya tengo cuenta, iniciar sesi\xF3n"))));
+  }, mode === 'signup' ? "\u2190 Ya tengo cuenta, iniciar sesi\xF3n" : "\u2190 Volver a iniciar sesi\xF3n")))));
 }
 function LoadingScreen({
   label
 }) {
   return /*#__PURE__*/React.createElement("div", {
-    style: {
-      minHeight: '100vh',
-      display: 'flex',
-      alignItems: 'center',
-      justifyContent: 'center',
-      background: cbColors.emerald900,
-      color: '#fff',
-      fontSize: 14
-    }
-  }, label || 'Cargando…');
+    className: "cb-splash",
+    role: "status",
+    "aria-label": label || 'Cargando Corbella Balance'
+  }, /*#__PURE__*/React.createElement(CbMarca, null), /*#__PURE__*/React.createElement("b", null, "Corbella Balance"), /*#__PURE__*/React.createElement("i", null, "Coaching de nutrici\xF3n y entrenamiento"), /*#__PURE__*/React.createElement("div", {
+    className: "cb-aviso"
+  }, label || ''));
 }
 // ¿El error de una consulta vino de la SESIÓN (token vencido/inválido) o de la RED?
 // Solo en el primer caso tiene sentido cerrar sesión. Con mala señal (sobre todo en
@@ -387,6 +505,9 @@ function App() {
     // "la consulta falló".
     const fetchProfile = () => window.CB_SUPA.from('profiles').select('full_name, role').eq('id', sess.user.id).maybeSingle();
     let { data, error } = await fetchProfile();
+    // true = Supabase confirmó que la sesión ya no existe. Que una consulta sea rechazada no basta:
+    // si no se pudo renovar por mala señal, o ya se renovó bien, la sesión sigue siendo válida.
+    let sessionGone = false;
     if (error && !cbIsAuthError(error)) {
       // Probable falla de red: un par de reintentos con espera antes de rendirse.
       for (let i = 0; i < 2 && error && !cbIsAuthError(error); i++) {
@@ -396,21 +517,23 @@ function App() {
     }
     if (error && cbIsAuthError(error)) {
       // La sesión de verdad venció: intentamos refrescarla una vez y reintentar.
-      const { data: refreshed } = await window.CB_SUPA.auth.refreshSession();
+      const { data: refreshed, error: refreshErr } = await window.CB_SUPA.auth.refreshSession();
       if (refreshed && refreshed.session) {
         const retry = await fetchProfile();
         data = retry.data;
         error = retry.error;
+      } else {
+        sessionGone = !!refreshErr && cbIsAuthError(refreshErr);
       }
     }
     if (error) {
       setProfileLoading(false);
       setProfile(null);
-      if (cbIsAuthError(error)) {
-        // Sesión inválida de verdad: ahora sí, de vuelta al login.
-        await window.CB_SUPA.auth.signOut();
+      if (sessionGone) {
+        // Sesión inválida de verdad: ahora sí, de vuelta al login (solo en este celular).
+        await window.CB_SUPA.auth.signOut({ scope: 'local' });
       } else {
-        // Mala señal: NO se cierra la sesión. Se muestra pantalla con "Reintentar".
+        // Mala señal o falla pasajera: NO se cierra la sesión. Se muestra pantalla con "Reintentar".
         setProfileNetErr(true);
       }
       return;
@@ -478,7 +601,8 @@ function App() {
   }, [profile, adminReady, adminFailed]);
   const logout = () => {
     if (!window.confirm('\u00bfCerrar sesi\u00f3n? Para volver a usar la app tendr\u00e1s que entrar otra vez con tu correo.')) return;
-    window.CB_SUPA.auth.signOut();
+    // 'local' = solo este celular. Sin eso, Supabase cierra la sesión en TODOS los dispositivos.
+    window.CB_SUPA.auth.signOut({ scope: 'local' });
   };
   if (session === undefined) return /*#__PURE__*/React.createElement(LoadingScreen, null);
   if (!session && !sessionNetErr) return /*#__PURE__*/React.createElement(LoginScreen, {

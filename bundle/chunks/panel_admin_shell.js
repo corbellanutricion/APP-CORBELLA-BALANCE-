@@ -106,15 +106,29 @@ function CoachLoading({ title, label }) {
 // Señales de carga de entrenamiento por paciente (mismas reglas que ya usaba
 // Seguimiento). La usan Inicio y Seguimiento; se recuerda 5 minutos para no
 // volver a bajar todos los programas cada vez que se cambia de pantalla.
+// Programa activo y registros de cada paciente, tal como están guardados. Los usan las alertas
+// de carga y los patrones, para no bajarlos dos veces.
+let cbTrainingCache = null;
+function cbLoadTraining(patients) {
+  const active = patients.filter(p => p.status === 'active');
+  const key = active.map(p => p.id).join(',');
+  if (cbTrainingCache && cbTrainingCache.key === key && Date.now() - cbTrainingCache.at < 3e5) return cbTrainingCache.promise;
+  const promise = Promise.all(active.map(async p => {
+    const program = await window.CBS.getActiveProgram(p.id);
+    const logs = program && program.weeks && program.weeks.length ? await window.CBS.listWorkoutLogs(program.id) : [];
+    return { patientId: p.id, patientName: p.name, program, logs };
+  }));
+  cbTrainingCache = { key, at: Date.now(), promise };
+  promise.catch(() => { cbTrainingCache = null; });
+  return promise;
+}
 let cbAlertsCache = null;
 function cbLoadCoachAlerts(patients) {
   const active = patients.filter(p => p.status === 'active');
   const key = active.map(p => p.id).join(',');
   if (cbAlertsCache && cbAlertsCache.key === key && Date.now() - cbAlertsCache.at < 3e5) return cbAlertsCache.promise;
-  const promise = Promise.all(active.map(async p => {
-      const program = await window.CBS.getActiveProgram(p.id);
+  const promise = cbLoadTraining(patients).then(all => all.map(({ patientId, patientName, program, logs }) => {
       if (!program || !program.weeks || !program.weeks.length) return null;
-      const logs = await window.CBS.listWorkoutLogs(program.id);
       if (!logs.length) return null;
       const byWeek = {};
       logs.forEach(l => {
@@ -163,7 +177,7 @@ function cbLoadCoachAlerts(patients) {
         });
       }
       if (!patientAlerts.length) return null;
-      return { patientId: p.id, patientName: p.name, alerts: patientAlerts };
+      return { patientId, patientName, alerts: patientAlerts };
   })).then(results => results.filter(Boolean));
   cbAlertsCache = { key, at: Date.now(), promise };
   promise.catch(() => { cbAlertsCache = null; });
@@ -2861,6 +2875,142 @@ function AdmProgresoGlobal({
 }
 
 /* ── Seguimiento (bandeja) ── */
+/* ── Patrones de entrenamiento de varias semanas ──
+   Solo reglas, sin IA. Cada aviso trae los datos que lo sustentan y, si no alcanzan, se dice en
+   vez de suponer. Nunca cambia el programa. NÚMEROS POR VALIDAR POR AZAEL: están todos aquí. */
+const CB_PATRONES = {
+  semanas: 4, // semanas terminadas que se revisan
+  minSemanas: 3, // con menos semanas registradas no se opina de días ni de series
+  sesionesEstancado: 4, diasEstancado: 21, // mismo ejercicio sin mejorar
+  sesionesEsfuerzo: 3, bajaRir: 1, // mismo peso, cada vez con menos RIR
+  seriesPct: 60, minSeries: 6, // series registradas contra programadas, por músculo
+  saltado: 0.75, // parte de las semanas en que no registró ese día
+  diasMolestia: 42, vecesMolestia: 2
+};
+const CB_ZONAS = [['hombro', /\bhombros?\b/], ['rodilla', /\brodillas?\b/], ['espalda baja', /\b(espalda baja|lumbar(es)?|lumbago)\b/], ['espalda', /\bespalda\b(?! baja)/], ['cadera', /\bcaderas?\b/], ['ingle', /\bingles?\b/], ['tobillo', /\btobillos?\b/], ['pie', /\bpies?\b/], ['muñeca', /\bmunecas?\b/], ['codo', /\bcodos?\b/], ['cuello', /\b(cuello|cervical(es)?)\b/], ['isquiotibiales', /\b(isquios?|isquiotibial(es)?|femoral(es)?)\b/], ['pantorrilla', /\b(pantorrillas?|gemelos?)\b/], ['cuádriceps', /\bcuadriceps\b/], ['pecho', /\b(pecho|pectoral(es)?)\b/], ['bíceps', /\bbiceps\b/], ['tríceps', /\btriceps\b/], ['mano', /\bmanos?\b/]];
+const CB_DOLOR = /\b(dolor|dolores|duele|duelen|dolio|dolieron|doliendo|dolia|adolorid|molest|incomod|lesion|lastim|inflam|pinch|punzad|tiron|ardor)/;
+const CB_SIN_DOLOR = /\b(sin|no|nada|ningun|ninguna|cero|nunca|tampoco)\b/;
+function cbMolestias(textos) {
+  const zonas = {};
+  textos.forEach(({ date, text }) => {
+    const plano = (text || '').toString().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+    // Por frase: "sin dolor de rodilla, pero me molestó el hombro" solo cuenta el hombro.
+    plano.split(/[.,;\n!?]|\bpero\b|\baunque\b/).forEach(f => {
+      const m = f.match(CB_DOLOR);
+      if (!m || CB_SIN_DOLOR.test(f.slice(0, m.index))) return;
+      CB_ZONAS.forEach(([z, re]) => { if (re.test(f)) (zonas[z] = zonas[z] || {})[date] = text.trim(); });
+    });
+  });
+  return zonas;
+}
+function cbPatronesDe(program, logs, textos, today) {
+  const C = CB_PATRONES, found = [], missing = [];
+  const f = d => CB.fmtDate(d), r1 = n => Math.round(n * 10) / 10;
+  const kinds = ['hipertrofia', 'fuerza'];
+  // Molestias: no dependen del programa
+  const desde = CB.addDays(today, -C.diasMolestia);
+  const recientes = textos.filter(t => t.date >= desde && t.date <= today && (t.text || '').trim());
+  if (!recientes.length) missing.push('Molestias: no hay notas ni comentarios escritos en ' + C.diasMolestia / 7 + ' semanas.');
+  const zonas = cbMolestias(recientes);
+  Object.keys(zonas).forEach(z => {
+    const ds = Object.keys(zonas[z]).sort();
+    if (ds.length >= C.vecesMolestia) found.push({ id: 'dolor-' + z, title: 'Molestia repetida: ' + z, data: 'La mencionó ' + ds.length + ' días en ' + C.diasMolestia / 7 + ' semanas.', list: ds.slice(-3).map(d => f(d) + ': “' + zonas[z][d] + '”') });
+  });
+  if (!program || !program.weeks || !program.weeks.length) {
+    missing.push('Entreno: no tiene programa activo o no se pudo leer.');
+    return { found, missing };
+  }
+  if (!logs.length) {
+    missing.push('Entreno: no hay sesiones de este programa que comparar.');
+    return { found, missing };
+  }
+  const weekOf = n => program.weeks.find(w => w.week === n);
+  const deload = n => (weekOf(n) || {}).phase === 'descarga';
+
+  // Por ejercicio: solo hipertrofia y fuerza del bloque principal, fuera de semanas de descarga.
+  const info = {}, warm = new Set();
+  program.weeks.forEach(w => w.days.forEach(d => d.exercises.forEach(e => {
+    if (e.section !== 'principal') warm.add(d.id + '|' + e.exerciseId);
+    else if (kinds.includes(e.pillar)) info[e.exerciseId] = e;
+  })));
+  const byEx = {};
+  logs.slice().sort((a, b) => a.date < b.date ? -1 : 1).forEach(l => {
+    if (deload(l.week_number)) return;
+    const per = {};
+    l.sets.forEach(s => {
+      const w = parseFloat(s.weight_kg), n = parseInt(s.reps);
+      if (!info[s.exercise_id] || warm.has(l.program_day_id + '|' + s.exercise_id) || !(w > 0) || !(n > 0)) return;
+      (per[s.exercise_id] = per[s.exercise_id] || []).push({ w, n, rir: s.rir == null || s.rir === '' ? null : parseFloat(s.rir) });
+    });
+    Object.keys(per).forEach(id => {
+      const sets = per[id], best = sets.reduce((a, b) => b.w * (1 + b.n / 30) > a.w * (1 + a.n / 30) ? b : a);
+      const rirs = sets.map(s => s.rir).filter(x => x != null && !isNaN(x));
+      const w = Math.max(...sets.map(s => s.w)), top = sets.filter(s => s.w === w);
+      (byEx[id] = byEx[id] || []).push({ date: l.date, best, e1: best.w * (1 + best.n / 30), w, reps: top.reduce((a, s) => a + s.n, 0) / top.length, rir: rirs.length ? rirs.reduce((a, b) => a + b, 0) / rirs.length : null });
+    });
+  });
+  const days = (a, b) => Math.round((new Date(b) - new Date(a)) / 864e5);
+  let comparables = 0, conRir = 0;
+  Object.keys(byEx).forEach(id => {
+    const all = byEx[id], name = info[id].name;
+    if (days(all[all.length - 1].date, today) > 14) return; // ya no lo está haciendo
+    const st = all.slice(-C.sesionesEsfuerzo);
+    let harder = false;
+    if (st.length === C.sesionesEsfuerzo && st.every(x => x.rir != null)) {
+      conRir++;
+      harder = st.every((x, i) => !i || Math.abs(x.w - st[0].w) < 0.5 && x.reps <= st[0].reps + 0.5 && x.rir <= st[i - 1].rir) && st[0].rir - st[st.length - 1].rir >= C.bajaRir;
+      if (harder) found.push({ id: 'esfuerzo-' + id, title: name + ': el mismo peso le cuesta más', data: st[0].w + ' kg en ' + st.length + ' sesiones, con RIR promedio ' + st.map(x => r1(x.rir)).join(' → ') + ' (menos RIR es más esfuerzo).', list: [f(st[0].date) + ' a ' + f(st[st.length - 1].date)] });
+    }
+    // Ventana: las sesiones más recientes que cubran al menos esos días.
+    let k = all.length - C.sesionesEstancado;
+    while (k > 0 && days(all[k].date, all[all.length - 1].date) < C.diasEstancado) k--;
+    if (k < 0 || days(all[k].date, all[all.length - 1].date) < C.diasEstancado) return;
+    comparables++;
+    const win = all.slice(k), first = win[0], last = win[win.length - 1];
+    // Si con lo mismo le sobra más (sube el RIR), sí está mejorando.
+    const easier = first.rir != null && last.rir != null && last.rir - first.rir >= 1;
+    if (!easier && win.slice(1).every(x => x.e1 <= first.e1 + 0.01)) found.push({ id: 'estancado-' + id, title: name + ': sin mejora', data: win.length + ' sesiones en ' + days(first.date, last.date) + ' días sin superar ' + first.best.w + ' kg × ' + first.best.n + '.', list: ['Mejor serie: ' + win.slice(-6).map(x => x.best.w + '×' + x.best.n).join(', ')] });
+  });
+  if (!comparables) missing.push('Avance por ejercicio: hacen falta ' + C.sesionesEstancado + ' sesiones con peso del mismo ejercicio en ' + C.diasEstancado / 7 + ' semanas.');
+  if (!conRir) missing.push('Esfuerzo: hacen falta ' + C.sesionesEsfuerzo + ' sesiones seguidas del mismo ejercicio con peso y RIR.');
+
+  // Por semana terminada del programa. Una semana sin nada registrado no se cuenta como fallada.
+  const start = program.startDate;
+  const cur = start ? Math.floor((new Date(today) - new Date(start)) / 6048e5) + 1 : 0;
+  const past = program.weeks.filter(w => w.week < cur && w.week >= cur - C.semanas);
+  const used = past.filter(w => logs.some(l => l.week_number === w.week));
+  const empty = past.length - used.length;
+  if (used.length < C.minSemanas) {
+    missing.push('Días saltados y series por músculo: hacen falta ' + C.minSemanas + ' semanas terminadas con registro; hay ' + used.length + '.');
+    return { found, missing };
+  }
+  if (empty) missing.push((empty === 1 ? '1 semana' : empty + ' semanas') + ' sin ningún registro: no se sabe si no entrenó o no lo anotó, así que no se contó.');
+  const names = used.map(w => w.week).join(', ');
+  const byDay = {};
+  used.forEach(w => w.days.forEach(d => {
+    // Deporte y recuperación no se registran como sesión: su falta no dice nada.
+    if (['deporte', 'recuperacion'].includes(d.sessionType) || !d.exercises.some(e => e.section === 'principal')) return;
+    const x = byDay[d.dayIndex] = byDay[d.dayIndex] || { name: d.name, total: 0, miss: [] };
+    x.total++;
+    x.name = d.name;
+    if (!logs.some(l => l.program_day_id === d.id && l.week_number === w.week)) x.miss.push(w.week);
+  }));
+  Object.keys(byDay).forEach(k => {
+    const x = byDay[k];
+    if (x.total >= C.minSemanas && x.miss.length / x.total >= C.saltado) found.push({ id: 'dia-' + k, title: 'Casi nunca registra el día “' + x.name + '”', data: 'Faltó en ' + x.miss.length + ' de ' + x.total + ' semanas.', list: ['Semanas del programa sin ese día: ' + x.miss.join(', ')] });
+  });
+  const plan = {}, done = {};
+  used.forEach(w => {
+    w.days.forEach(d => d.exercises.forEach(e => { if (e.section === 'principal' && kinds.includes(e.pillar) && e.group) plan[e.group] = (plan[e.group] || 0) + (parseInt(e.sets) || 0); }));
+    logs.filter(l => l.week_number === w.week).forEach(l => l.sets.forEach(s => {
+      const g = s.exercises && s.exercises.muscle_group;
+      if (g && parseInt(s.reps) > 0 && !warm.has(l.program_day_id + '|' + s.exercise_id)) done[g] = (done[g] || 0) + 1;
+    }));
+  });
+  const low = Object.keys(plan).filter(g => plan[g] >= C.minSeries && (done[g] || 0) / plan[g] * 100 < C.seriesPct).sort((a, b) => (done[a] || 0) / plan[a] - (done[b] || 0) / plan[b]);
+  if (low.length) found.push({ id: 'series', title: 'Menos series de las programadas', data: 'Semanas ' + names + ' del programa, series registradas contra programadas:', list: low.map(g => g + ': ' + (done[g] || 0) + ' de ' + plan[g] + ' (' + Math.round((done[g] || 0) / plan[g] * 100) + '%)') });
+  return { found, missing };
+}
 /* ── Semana de cada paciente ──
    Junta lo que el paciente ya registra (check-in, wellness, entreno, comidas, peso, hábitos) y
    pone arriba a quien tiene más señales. Solo ordena y muestra: no cambia ningún plan.
@@ -2962,6 +3112,7 @@ function cbWeekOf(p, d, today) {
 }
 function CoachWeek({ patients, alerts, alertsFailed, go }) {
   const [state, setState] = React.useState(null);
+  const [training, setTraining] = React.useState(null); // null = cargando, false = no se pudo leer
   const [filter, setFilter] = React.useState('todos');
   const active = patients.filter(p => p.status === 'active');
   const key = active.map(p => p.id).join(',');
@@ -2974,6 +3125,7 @@ function CoachWeek({ patients, alerts, alertsFailed, go }) {
     if (!active.length) return;
     setState(null);
     window.CBS.getCoachWeek(active.map(p => p.id), CB.addDays(CB.TODAY, -27)).then(r => { if (!cancelled) setState(r); });
+    cbLoadTraining(patients).then(t => { if (!cancelled) setTraining(t); }).catch(() => { if (!cancelled) setTraining(false); });
     return () => { cancelled = true; };
   }, [key]);
   if (!active.length) return cbE(Card, null, cbE(Empty, { icon: 'clientes', title: 'Sin clientes activos', sub: 'Aquí verás la semana de cada cliente activo.' }));
@@ -2983,8 +3135,17 @@ function CoachWeek({ patients, alerts, alertsFailed, go }) {
     const w = cbWeekOf(p, state.data, CB.TODAY);
     const a = alerts.find(x => x.patientId === p.id);
     const reasons = (a ? a.alerts.map(x => ({ level: x.severity === 'high' ? 2 : 1, text: x.text })) : []).concat(w.reasons).sort((x, y) => y.level - x.level);
-    return { ...w, reasons, level: reasons.length ? reasons[0].level : 0 };
-  }).sort((a, b) => b.level - a.level || b.reasons.length - a.reasons.length || a.patient.name.localeCompare(b.patient.name, 'es'));
+    let patterns = null;
+    if (w.trains && training) {
+      const t = training.find(x => x.patientId === p.id) || { program: null, logs: [] };
+      const textos = t.logs.map(l => ({ date: l.date, text: l.notes })).concat(state.data.checkins.filter(c => c.patient_id === p.id).flatMap(c => [c.patient_difficult, c.patient_comment].map(text => ({ date: c.week_date, text }))));
+      // La consulta de registros devuelve vacío si falla: si la otra sí trae sesiones, no fue falta de registro.
+      const lost = !!t.program && !t.logs.length && state.data.workouts.some(l => l.program_id === t.program.id);
+      patterns = lost ? { found: [], missing: ['No se pudieron leer sus sesiones. Vuelve a abrir esta pantalla.'] } : cbPatronesDe(t.program, t.logs, textos, CB.TODAY);
+    }
+    const nPat = patterns ? patterns.found.length : 0;
+    return { ...w, reasons, patterns, signals: reasons.length + nPat, level: Math.max(reasons.length ? reasons[0].level : 0, nPat ? 1 : 0) };
+  }).sort((a, b) => b.level - a.level || b.signals - a.signals || a.patient.name.localeCompare(b.patient.name, 'es'));
   const LV = [
     { label: 'En orden', tone: 'success', color: cbColors.emerald700, border: cbColors.zinc200 },
     { label: 'Revisar', tone: 'warning', color: cbColors.amber700, border: cbColors.amber300 },
@@ -3015,12 +3176,17 @@ function CoachWeek({ patients, alerts, alertsFailed, go }) {
       r.reasons.length ? cbE("ul", { style: { margin: '0 0 12px', paddingLeft: 18, fontSize: 13.5, lineHeight: 1.5 } }, r.reasons.map((x, i) => cbE("li", { key: i, style: { color: LV[x.level].color } }, x.text))) : null,
       cbE("div", { style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(118px, 1fr))', gap: 12 } }, m),
       quotes.length ? cbE("div", { style: { marginTop: 10 } }, quotes) : null,
+      !r.trains ? null : cbE("details", { open: !!(r.patterns && r.patterns.found.length), style: { marginTop: 14, borderTop: '1px solid ' + cbColors.zinc200, paddingTop: 10, fontSize: 13, lineHeight: 1.45 } },
+        cbE("summary", { style: { cursor: 'pointer', fontWeight: 700, fontSize: 13.5, padding: '4px 0' } }, training === null ? 'Patrones: revisando…' : training === false ? 'Patrones: no se pudieron revisar' : 'Patrones de varias semanas (' + r.patterns.found.length + ')' + (r.patterns.missing.length ? ' · faltan datos' : '')),
+        r.patterns ? cbE(React.Fragment, null, r.patterns.found.map(x => cbE("div", { key: x.id, 'data-patron': x.id, style: { marginTop: 10, overflowWrap: 'anywhere' } }, cbE("div", { style: { fontWeight: 700 } }, x.title), cbE("div", { style: { color: cbColors.zinc600 } }, x.data), x.list.map((l, i) => cbE("div", { key: i, style: { color: cbColors.zinc500, fontSize: 12.5 } }, l)))),
+          r.patterns.found.length ? cbE("div", { style: { marginTop: 10, color: cbColors.zinc500, fontSize: 12.5 } }, "Es para revisar, no una indicación.") : null,
+          r.patterns.missing.length ? cbE("div", { style: { marginTop: 10, color: cbColors.zinc500, fontSize: 12.5 } }, cbE("b", null, "Lo que no se pudo evaluar"), r.patterns.missing.map((m, i) => cbE("div", { key: i }, m))) : !r.patterns.found.length ? cbE("div", { style: { marginTop: 8, color: cbColors.zinc500 } }, "Sin patrones que revisar con estos datos.") : null) : null),
       cbE("div", { style: { display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 14 } }, cbE(Btn, { size: 'sm', onClick: () => go('clientes', p.id, 'seguimiento') }, r.recent && r.checkin.status === 'submitted' ? 'Responder check-in' : 'Seguimiento'), r.trains ? cbE(Btn, { size: 'sm', variant: 'outline', onClick: () => go('clientes', p.id, 'entreno') }, 'Entreno') : null, r.eats ? cbE(Btn, { size: 'sm', variant: 'outline', onClick: () => go('clientes', p.id, 'nutricion') }, 'Nutrición') : null)));
   };
   const need = rows.filter(r => r.level);
   const shown = filter === 'atencion' ? need : rows;
   return cbE("div", null, cbE("div", { style: { display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 } },
-    cbE("div", { style: { fontSize: 13, color: cbColors.zinc500 } }, "Últimos 7 días. Primero quien tiene más señales; tú decides qué ajustar."),
+    cbE("div", { style: { fontSize: 13, color: cbColors.zinc500 } }, "Últimos 7 días, y patrones de varias semanas. Primero quien tiene más señales; tú decides qué ajustar."),
     cbE("div", { style: { display: 'flex', gap: 6 } }, [['todos', 'Todos (' + rows.length + ')'], ['atencion', 'Con señales (' + need.length + ')']].map(([id, l]) => cbE(Btn, { key: id, size: 'sm', variant: filter === id ? 'secondary' : 'outline', onClick: () => setFilter(id) }, l)))),
     alertsFailed ? cbE("div", { role: 'alert', style: { fontSize: 13, color: cbColors.amber700, marginBottom: 12 } }, "No se pudieron revisar las alertas de carga. El resto sí está completo.") : null,
     cbE("div", { style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(340px, 100%), 1fr))', gap: 14, alignItems: 'start' } }, shown.map(card)));
