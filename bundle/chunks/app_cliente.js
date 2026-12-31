@@ -91,19 +91,20 @@ function FoodPhotoLogger({
     style: {
       display: 'flex',
       alignItems: 'center',
+      justifyContent: 'center',
       gap: 8,
       width: '100%',
-      padding: '12px 14px',
-      borderRadius: 12,
-      border: '1.5px dashed ' + cbColors.emerald300,
+      minHeight: 52,
+      borderRadius: 9999,
+      border: 'none',
       background: cbColors.emerald50,
       color: cbColors.emerald700,
       fontWeight: 700,
-      fontSize: 13.5,
-      cursor: 'pointer',
-      marginBottom: 12
+      fontSize: 15,
+      fontFamily: 'inherit',
+      cursor: 'pointer'
     }
-  }, "\uD83D\uDCF7 Registrar comida con foto"), open ? /*#__PURE__*/React.createElement("div", {
+  }, /*#__PURE__*/React.createElement(CbIcon, { name: 'camara' }), "Registrar comida con foto"), open ? /*#__PURE__*/React.createElement("div", {
     style: {
       position: 'fixed',
       inset: 0,
@@ -136,7 +137,7 @@ function FoodPhotoLogger({
       fontWeight: 800,
       fontSize: 17
     }
-  }, "\uD83D\uDCF7 Registrar con foto"), /*#__PURE__*/React.createElement("span", {
+  }, "Registrar con foto"), /*#__PURE__*/React.createElement("span", {
     onClick: reset,
     style: {
       cursor: 'pointer',
@@ -183,7 +184,7 @@ function FoodPhotoLogger({
       fontSize: 14.5,
       cursor: 'pointer'
     }
-  }, "\uD83D\uDCF7 Tomar / subir foto")) : null, step === 'analyzing' ? /*#__PURE__*/React.createElement("div", {
+  }, "Tomar o subir foto")) : null, step === 'analyzing' ? /*#__PURE__*/React.createElement("div", {
     style: {
       textAlign: 'center',
       padding: '20px 0'
@@ -240,7 +241,7 @@ function FoodPhotoLogger({
       borderRadius: 10,
       marginBottom: 10
     }
-  }, "\u26A0\uFE0F Confianza baja en esta estimaci\xF3n\xA0\u2014\xA0rev\xEDsala con cuidado.", result.notes ? ' ' + result.notes : '') : null, /*#__PURE__*/React.createElement("div", {
+  }, "Confianza baja en esta estimaci\xF3n\xA0\u2014\xA0rev\xEDsala con cuidado.", result.notes ? ' ' + result.notes : '') : null, /*#__PURE__*/React.createElement("div", {
     style: {
       marginBottom: 12,
       border: '1px solid ' + cbColors.zinc100,
@@ -351,7 +352,7 @@ function FoodPhotoLogger({
       letterSpacing: '0.04em',
       marginBottom: 6
     }
-  }, "\u2696\uFE0F Equivalentes (aprox.)"), [['Carbohidrato', Math.round(result.totals.carbs / 15 * 2) / 2, MACRO_COLORS.carbs], ['Prote\xEDna', Math.round(result.totals.protein / 7 * 2) / 2, MACRO_COLORS.protein], ['Grasa', Math.round(result.totals.fat / 5 * 2) / 2, MACRO_COLORS.fat]].filter(([, v]) => v > 0).map(([label, portions, color]) => /*#__PURE__*/React.createElement("div", {
+  }, "Equivalentes (aprox.)"), [['Carbohidrato', Math.round(result.totals.carbs / 15 * 2) / 2, MACRO_COLORS.carbs], ['Prote\xEDna', Math.round(result.totals.protein / 7 * 2) / 2, MACRO_COLORS.protein], ['Grasa', Math.round(result.totals.fat / 5 * 2) / 2, MACRO_COLORS.fat]].filter(([, v]) => v > 0).map(([label, portions, color]) => /*#__PURE__*/React.createElement("div", {
     key: label,
     style: {
       display: 'flex',
@@ -419,7 +420,7 @@ function FoodPhotoLogger({
       fontWeight: 700,
       cursor: 'pointer'
     }
-  }, "\u2705 Guardar comida"))) : null)) : null);
+  }, "Guardar comida"))) : null)) : null);
 }
 
 function useDB() {
@@ -484,6 +485,31 @@ function MembershipFrozenScreen({
     }
   }, "Cerrar sesi\xF3n"));
 }
+// Hoja con lo que antes eran botones sueltos arriba: modo oscuro, estilo, notificaciones y salir.
+function PatientMenu({ userId, theme, cbStyle, toggleTheme, cycleStyle, showCredits, onLogout, onClose }) {
+  const e = React.createElement;
+  const [credits, setCredits] = React.useState(false);
+  React.useEffect(() => {
+    const onKey = ev => ev.key === 'Escape' && onClose();
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, []);
+  const row = (icon, label, value, onClick) => e("button", { onClick, style: cbMenuRowStyle() }, e(CbIcon, { name: icon, color: cbColors.emerald700 }), e("span", { style: { flex: 1 } }, label), value ? e("span", { style: { fontSize: 14, fontWeight: 500, color: cbColors.zinc600 } }, value) : null);
+  return e("div", {
+    onClick: onClose,
+    style: { position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.45)', zIndex: 100, display: 'flex', alignItems: 'flex-end', justifyContent: 'center' }
+  }, e("div", {
+    role: 'dialog',
+    'aria-label': 'Mi menú',
+    onClick: ev => ev.stopPropagation(),
+    style: { background: cbColors.modalBg, color: cbColors.zinc900, borderRadius: '22px 22px 0 0', width: '100%', maxWidth: 430, maxHeight: '85vh', overflowY: 'auto', padding: '10px 20px calc(16px + env(safe-area-inset-bottom)) 20px' }
+  }, row(theme === 'dark' ? 'sol' : 'luna', theme === 'dark' ? 'Cambiar a modo claro' : 'Cambiar a modo oscuro', null, toggleTheme), row('estilo', 'Estilo visual', cbStyle === 'pulso' ? 'Pulso' : cbStyle === 'constelacion' ? 'Constelación' : 'Clásico', cycleStyle), e(PushBell, { userId, row: true }), showCredits ? row('foto', 'Créditos de las fotos', null, () => setCredits(c => !c)) : null, credits ? e("div", {
+    style: { fontSize: 13.5, lineHeight: 1.6, color: cbColors.zinc600, padding: '0 0 12px 34px' }
+  }, "Las fotos de referencia de los menús vienen de Flickr, están recortadas y tienen licencia ", e("a", { href: 'https://creativecommons.org/licenses/by/2.0/deed.es', target: '_blank', rel: 'noopener noreferrer', style: { color: cbColors.emerald700 } }, "CC BY 2.0"), ".", MENU_PHOTO_CREDITS.map(c => e("div", { key: c[0] }, c[1], ": ", e("a", { href: 'https://www.flickr.com/photos/' + c[3], target: '_blank', rel: 'noopener noreferrer', style: { color: cbColors.emerald700 } }, c[2])))) : null, row('salir', 'Cerrar sesión', null, onLogout), e("button", {
+    onClick: onClose,
+    style: { width: '100%', minHeight: 48, marginTop: 10, border: 'none', borderRadius: 9999, background: cbColors.zinc100, color: cbColors.zinc900, fontSize: 15, fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit' }
+  }, "Cerrar menú")));
+}
 function ClientApp({
   user,
   onLogout
@@ -499,6 +525,7 @@ function ClientApp({
     if (window.location.hash !== h) window.history.replaceState(null, '', h);
   };
   const [showMsgs, setShowMsgs] = React.useState(false);
+  const [showMenu, setShowMenu] = React.useState(false);
   const [unread, setUnread] = React.useState(0);
   // "Armar" (cuentas autogestionadas) usa DTNutricion/DTEntreno, que viven en el panel de
   // coach. El arranque se salta ese archivo en celulares de pacientes, así que hay que
@@ -754,47 +781,32 @@ function ClientApp({
   }
   const svc = client.services || 'ambos';
   const isSelfManaged = client.account_mode === 'self_managed';
-  const navIcon = (id, color) => {
-    const p = { fill: "none", stroke: color, strokeWidth: 1.9, strokeLinecap: "round", strokeLinejoin: "round" };
-    if (id === 'hoy') return /*#__PURE__*/React.createElement("svg", { width: 21, height: 21, viewBox: "0 0 24 24", ...p }, /*#__PURE__*/React.createElement("path", { d: "M3 11.5 12 4l9 7.5" }), /*#__PURE__*/React.createElement("path", { d: "M5.5 10v9a1 1 0 0 0 1 1H9v-6h6v6h2.5a1 1 0 0 0 1-1v-9" }));
-    if (id === 'nutricion') return /*#__PURE__*/React.createElement("svg", { width: 21, height: 21, viewBox: "0 0 24 24", ...p }, /*#__PURE__*/React.createElement("path", { d: "M12 21c-4-3-7-6.5-7-10.5A5 5 0 0 1 12 6a5 5 0 0 1 7 4.5C19 14.5 16 18 12 21z" }), /*#__PURE__*/React.createElement("path", { d: "M12 6c0-2 1-3.5 2.5-4" }));
-    if (id === 'entreno') return /*#__PURE__*/React.createElement("svg", { width: 21, height: 21, viewBox: "0 0 24 24", ...p }, /*#__PURE__*/React.createElement("path", { d: "M6.5 6.5 4 4M17.5 6.5 20 4M6.5 17.5 4 20M17.5 17.5 20 20" }), /*#__PURE__*/React.createElement("rect", { x: 6, y: 6, width: 12, height: 12, rx: 3 }));
-    if (id === 'habitos') return /*#__PURE__*/React.createElement("svg", { width: 21, height: 21, viewBox: "0 0 24 24", ...p }, /*#__PURE__*/React.createElement("path", { d: "m4 12 5 5 11-11" }));
-    if (id === 'progreso') return /*#__PURE__*/React.createElement("svg", { width: 21, height: 21, viewBox: "0 0 24 24", ...p }, /*#__PURE__*/React.createElement("path", { d: "M4 19V10M11 19V4M18 19v-7" }));
-    if (id === 'armar') return /*#__PURE__*/React.createElement("svg", { width: 21, height: 21, viewBox: "0 0 24 24", ...p }, /*#__PURE__*/React.createElement("path", { d: "M14.7 6.3a4 4 0 0 1-5.5 5.4L4.8 16" }), /*#__PURE__*/React.createElement("path", { d: "m4.8 16 3.2 3.2 4.9-4.9" }), /*#__PURE__*/React.createElement("path", { d: "M17.7 9.3 19 8l-3-3-1.3 1.3" }));
-    return null;
-  };
   const tabs = [{
     id: 'hoy',
-    label: 'Hoy',
-    icon: '🏠'
+    label: 'Hoy'
   }, isSelfManaged ? {
     id: 'armar',
-    label: 'Armar',
-    icon: '🛠️'
+    label: 'Armar'
   } : null, {
     id: 'nutricion',
-    label: 'Nutrición',
-    icon: '🥗'
+    label: 'Nutrición'
   }, {
     id: 'entreno',
-    label: 'Entreno',
-    icon: '🏋️'
+    label: 'Entreno'
   }, {
     id: 'habitos',
-    label: 'Hábitos',
-    icon: '✅'
+    label: 'Hábitos'
   }, {
     id: 'progreso',
-    label: 'Progreso',
-    icon: '📈'
+    label: 'Progreso'
   }].filter(Boolean).filter(t => !(svc === 'nutricion' && t.id === 'entreno') && !(svc === 'entreno' && t.id === 'nutricion'));
   const shellBg = theme === 'dark' ? '#0A1712' : '#FAF9F6';
   const shellHeaderBg = theme === 'dark' ? 'rgba(10,23,18,0.85)' : 'rgba(250,249,246,0.92)';
   const shellBtnBg = theme === 'dark' ? 'rgba(255,255,255,0.06)' : '#fff';
   const shellBtnBorder = theme === 'dark' ? '1px solid rgba(255,255,255,0.10)' : '1px solid ' + cbColors.zinc200;
   const shellText = theme === 'dark' ? '#F3FBF7' : cbColors.zinc900;
-  const shellTextSoft = theme === 'dark' ? '#7FA898' : cbColors.zinc500;
+  const shellTextSoft = theme === 'dark' ? '#A3BFB3' : '#4C5D54';
+  const navOn = theme === 'dark' ? '#6EE7B7' : '#047857';
   return /*#__PURE__*/React.createElement("div", {
     style: {
       maxWidth: 430,
@@ -819,103 +831,26 @@ function ClientApp({
       backdropFilter: 'blur(8px)',
       zIndex: 10
     }
-  }, /*#__PURE__*/React.createElement("div", {
-    style: {
-      display: 'flex',
-      alignItems: 'center',
-      gap: 10
-    }
-  }, /*#__PURE__*/React.createElement(Avatar, {
-    text: user.avatar,
-    size: 38
-  }), /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("div", {
-    style: {
-      fontSize: 11,
-      color: shellTextSoft
-    }
-  }, "Corbella Balance"), /*#__PURE__*/React.createElement("div", {
-    style: {
-      fontWeight: 700,
-      fontSize: 14.5,
-      color: shellText
-    }
-  }, user.name.split(' ')[0]))), /*#__PURE__*/React.createElement("div", {
-    style: {
-      display: 'flex',
-      gap: 8
-    }
   }, /*#__PURE__*/React.createElement("button", {
-    onClick: toggleTheme,
-    title: theme === 'dark' ? 'Cambiar a modo claro' : 'Cambiar a modo oscuro',
-    style: {
-      border: shellBtnBorder,
-      background: shellBtnBg,
-      borderRadius: 9999,
-      width: 38,
-      height: 38,
-      cursor: 'pointer',
-      display: 'flex',
-      alignItems: 'center',
-      justifyContent: 'center'
-    }
-  }, theme === 'dark' ? /*#__PURE__*/React.createElement("svg", { width: 18, height: 18, viewBox: "0 0 24 24", fill: "none", stroke: "#F3FBF7", strokeWidth: 1.8, strokeLinecap: "round", strokeLinejoin: "round" }, /*#__PURE__*/React.createElement("circle", { cx: 12, cy: 12, r: 4.5 }), /*#__PURE__*/React.createElement("path", { d: "M12 2.5v2M12 19.5v2M4.2 4.2l1.4 1.4M18.4 18.4l1.4 1.4M2.5 12h2M19.5 12h2M4.2 19.8l1.4-1.4M18.4 5.6l1.4-1.4" })) : /*#__PURE__*/React.createElement("svg", { width: 18, height: 18, viewBox: "0 0 24 24", fill: "none", stroke: cbColors.zinc700, strokeWidth: 1.8, strokeLinecap: "round", strokeLinejoin: "round" }, /*#__PURE__*/React.createElement("path", { d: "M20 14.5A8.5 8.5 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z" }))), /*#__PURE__*/React.createElement("button", {
-    onClick: cycleStyle,
-    title: cbStyle === 'pulso' ? 'Estilo: Pulso (toca para Constelaci\u00f3n)' : cbStyle === 'constelacion' ? 'Estilo: Constelaci\u00f3n (toca para cl\u00e1sico)' : 'Elegir estilo visual: Pulso o Constelaci\u00f3n',
-    style: {
-      border: shellBtnBorder,
-      background: shellBtnBg,
-      borderRadius: 9999,
-      width: 38,
-      height: 38,
-      cursor: 'pointer',
-      fontSize: 16,
-      display: 'flex',
-      alignItems: 'center',
-      justifyContent: 'center'
-    }
-  }, cbStyle === 'pulso' ? '\u2728' : cbStyle === 'constelacion' ? '\ud83d\udef0\ufe0f' : '\ud83c\udfa8'), /*#__PURE__*/React.createElement("button", {
+    onClick: () => setShowMenu(true),
+    'aria-haspopup': 'dialog',
+    'aria-label': 'Abrir mi menú',
+    style: { flex: 1, minWidth: 0, display: 'flex', alignItems: 'center', gap: 11, border: 'none', background: 'none', padding: 0, cursor: 'pointer', fontFamily: 'inherit', textAlign: 'left' }
+  }, /*#__PURE__*/React.createElement(Avatar, {
+    // El inicio de sesión no trae iniciales (avatar viene null): se sacan del nombre.
+    text: user.avatar || (user.name || '').trim().split(/\s+/).map(x => x[0]).slice(0, 2).join('').toUpperCase(),
+    size: 42
+  }), /*#__PURE__*/React.createElement("span", null, /*#__PURE__*/React.createElement("span", {
+    style: { display: 'block', fontSize: 13, lineHeight: 1.25, color: shellTextSoft }
+  }, "Corbella Balance"), /*#__PURE__*/React.createElement("span", {
+    style: { display: 'flex', alignItems: 'center', gap: 4, fontWeight: 700, fontSize: 15.5, color: shellText }
+  }, user.name.split(' ')[0], /*#__PURE__*/React.createElement(CbIcon, { name: 'abajo', size: 18, color: shellTextSoft })))), /*#__PURE__*/React.createElement("button", {
     onClick: () => setShowMsgs(true),
-    style: {
-      position: 'relative',
-      border: shellBtnBorder,
-      background: shellBtnBg,
-      borderRadius: 9999,
-      width: 38,
-      height: 38,
-      cursor: 'pointer',
-      fontSize: 16
-    }
-  }, "\uD83D\uDCAC", unread ? /*#__PURE__*/React.createElement("span", {
-    style: {
-      position: 'absolute',
-      top: -3,
-      right: -3,
-      background: cbColors.red,
-      color: '#fff',
-      fontSize: 10,
-      fontWeight: 700,
-      borderRadius: 9999,
-      minWidth: 17,
-      height: 17,
-      display: 'flex',
-      alignItems: 'center',
-      justifyContent: 'center'
-    }
-  }, unread) : null), /*#__PURE__*/React.createElement("button", {
-    onClick: onLogout,
-    title: "Cerrar sesi\xF3n",
-    style: {
-      border: shellBtnBorder,
-      background: shellBtnBg,
-      borderRadius: 9999,
-      width: 38,
-      height: 38,
-      cursor: 'pointer',
-      fontSize: 15
-    }
-  }, "\u23FB"), /*#__PURE__*/React.createElement(PushBell, {
-    userId: user.id
-  }))), /*#__PURE__*/React.createElement("main", {
+    'aria-label': unread ? 'Mensajes, ' + unread + (unread === 1 ? ' nuevo' : ' nuevos') : 'Mensajes',
+    style: { position: 'relative', border: shellBtnBorder, background: shellBtnBg, borderRadius: 9999, width: 44, height: 44, padding: 0, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }
+  }, /*#__PURE__*/React.createElement(CbIcon, { name: 'mensaje', size: 21, color: shellText }), unread ? /*#__PURE__*/React.createElement("span", {
+    style: { position: 'absolute', top: -3, right: -3, background: '#DC2626', color: '#fff', fontSize: 11, fontWeight: 700, borderRadius: 9999, minWidth: 19, height: 19, padding: '0 4px', boxSizing: 'border-box', display: 'flex', alignItems: 'center', justifyContent: 'center' }
+  }, unread) : null)), /*#__PURE__*/React.createElement("main", {
     style: {
       flex: 1,
       padding: '6px 16px 96px 16px'
@@ -957,7 +892,7 @@ function ClientApp({
       color: cbColors.zinc500,
       marginBottom: 14
     }
-  }, "Aqu\xED armas t\xFA mismo tu plan de nutrici\xF3n y tu rutina de entrenamiento -- las mismas herramientas que usan los coaches."), /*#__PURE__*/React.createElement(SectionTitle, null, "\uD83E\uDD57 Mi plan de nutrici\xF3n"), /*#__PURE__*/React.createElement(DTNutricion, {
+  }, "Aqu\xED armas t\xFA mismo tu plan de nutrici\xF3n y tu rutina de entrenamiento -- las mismas herramientas que usan los coaches."), /*#__PURE__*/React.createElement(SectionTitle, null, "Mi plan de nutrici\xF3n"), /*#__PURE__*/React.createElement(DTNutricion, {
     client: client,
     coachId: client.coach_id,
     refresh: refresh
@@ -965,7 +900,7 @@ function ClientApp({
     style: {
       height: 24
     }
-  }), /*#__PURE__*/React.createElement(SectionTitle, null, "\uD83C\uDFCB\uFE0F Mi entrenamiento"), /*#__PURE__*/React.createElement(DTEntreno, {
+  }), /*#__PURE__*/React.createElement(SectionTitle, null, "Mi entrenamiento"), /*#__PURE__*/React.createElement(DTEntreno, {
     client: client,
     coachId: client.coach_id,
     refresh: refresh
@@ -983,6 +918,7 @@ function ClientApp({
       left: '50%',
       transform: 'translateX(-50%)',
       width: '100%',
+      boxSizing: 'border-box',
       maxWidth: 430,
       background: shellHeaderBg,
       backdropFilter: 'blur(8px)',
@@ -995,6 +931,7 @@ function ClientApp({
   }, tabs.map(t => /*#__PURE__*/React.createElement("button", {
     key: t.id,
     onClick: () => setTab(t.id),
+    'aria-current': tab === t.id ? 'page' : undefined,
     style: {
       border: 'none',
       background: 'none',
@@ -1006,13 +943,22 @@ function ClientApp({
       padding: '4px 0',
       minHeight: 44
     }
-  }, navIcon(t.id, tab === t.id ? cbColors.emerald500 : cbColors.zinc400), /*#__PURE__*/React.createElement("span", {
+  }, /*#__PURE__*/React.createElement(CbIcon, { name: t.id, width: 1.9, color: tab === t.id ? navOn : shellTextSoft }), /*#__PURE__*/React.createElement("span", {
     style: {
-      fontSize: 10.5,
+      fontSize: tabs.length > 5 ? 12 : 13,
       fontWeight: tab === t.id ? 700 : 500,
-      color: tab === t.id ? cbColors.emerald600 : cbColors.zinc400
+      color: tab === t.id ? navOn : shellTextSoft
     }
-  }, t.label)))), showMsgs ? /*#__PURE__*/React.createElement(ChatSheet, {
+  }, t.label)))), showMenu ? /*#__PURE__*/React.createElement(PatientMenu, {
+    userId: user.id,
+    theme: theme,
+    cbStyle: cbStyle,
+    toggleTheme: toggleTheme,
+    cycleStyle: cycleStyle,
+    showCredits: (client.services || 'ambos') !== 'entreno',
+    onLogout: onLogout,
+    onClose: () => setShowMenu(false)
+  }) : null, showMsgs ? /*#__PURE__*/React.createElement(ChatSheet, {
     client: client,
     me: user.id,
     coachId: client.coach_id,
@@ -1556,13 +1502,9 @@ function CHome({
   const [w, setW] = React.useState('');
   const [habitAssigns, setHabitAssigns] = React.useState([]);
   const [habitLogs, setHabitLogs] = React.useState([]);
-  const [checkins, setCheckins] = React.useState([]);
+  const [checkins, setCheckins] = React.useState(null); // null = todavía no se sabe
   const [showCheckin, setShowCheckin] = React.useState(false);
-  // Aviso insistente (no bloqueante) de check-in vencido: "Después" solo lo
-  // oculta por esta sesión -- si cierra y vuelve a abrir la app y sigue
-  // vencido, reaparece. A propósito no bloquea nada más (nutrición, hábitos,
-  // entreno siguen abiertos siempre).
-  const [checkinBannerDismissed, setCheckinBannerDismissed] = React.useState(false);
+  // El check-in vencido se avisa en la tarjeta de avisos (con "Llenar"); no bloquea nada más.
   const [showReadiness, setShowReadiness] = React.useState(false);
   const [readinessToday, setReadinessToday] = React.useState(undefined);
   React.useEffect(() => {
@@ -1605,9 +1547,13 @@ function CHome({
     });
     window.CBS.getNutritionLogs(client.id, CB.TODAY).then(setNutritionLogs);
   }, [client.id]);
-  const lastCheckin = checkins[0];
+  const lastCheckin = checkins && checkins[0];
   const daysSinceCheckin = lastCheckin ? Math.floor((new Date(CB.TODAY) - new Date(lastCheckin.created_at.slice(0, 10))) / 864e5) : null;
-  const checkinDue = !lastCheckin || daysSinceCheckin >= 6;
+  // Sin check-ins previos (paciente nuevo o bloque recién iniciado) no se le "pasó" nada: se
+  // pide hasta que lleve 6 días con su plan. Las fechas ISO se comparan bien como texto.
+  const startRef = [client.startDate, program && program.startDate].filter(Boolean).sort().pop();
+  const daysSinceStart = startRef ? Math.floor((new Date(CB.TODAY) - new Date(startRef.slice(0, 10))) / 864e5) : 99;
+  const checkinDue = checkins === null ? false : lastCheckin ? daysSinceCheckin >= 6 : !!(plan || program) && daysSinceStart >= 6;
   let adherence = null;
   if (habitAssigns.length) {
     let ok = 0,
@@ -1628,6 +1574,10 @@ function CHome({
   const nextDay = program && program.weeks.length ? (program.weeks.find(w2 => w2.week === curWeek) || {
     days: []
   }).days.find(d => !d.done) : null;
+  // "Semana completada" solo si de verdad había sesiones esta semana y todas están registradas
+  // (antes salía también sin programa o en pacientes de solo nutrición).
+  const curWeekDays = program && program.weeks.length ? (program.weeks.find(w2 => w2.week === curWeek) || { days: [] }).days : [];
+  const weekCompleted = curWeekDays.length > 0 && curWeekDays.every(d => d.done);
   const [trainingStreak, setTrainingStreak] = React.useState(0);
   React.useEffect(() => {
     if (!program || !program.weeks.length || !curWeek) return;
@@ -1691,33 +1641,21 @@ function CHome({
     cardBorder: '1px solid rgba(255,255,255,0.08)',
     cardShadow: 'none',
     text: '#F3FBF7',
-    textSoft: '#7FA898',
+    textSoft: '#A3BFB3',
+    icon: '#6EE7B7',
+    link: '#6EE7B7',
+    warn: '#FBBF24',
     ringTrack: 'rgba(255,255,255,0.10)',
     kcalGradFrom: '#22D3EE',
     kcalGradTo: '#34D399',
     accent: '#34D399',
-    accentSoft: 'rgba(52,211,153,0.15)',
     accentSoftText: '#6EE7B7',
-    warmBg: 'rgba(255,255,255,0.045)',
-    warmBorder: '1px solid rgba(251,191,36,0.25)',
-    warmTitle: '#F3FBF7',
-    warmText: '#C9B48A',
     ctaTextMuted: 'rgba(243,251,247,0.7)',
     welcomeBg: 'rgba(52,211,153,0.10)',
     welcomeBorder: '1px solid rgba(52,211,153,0.25)',
     welcomeTitle: '#6EE7B7',
     welcomeText: '#A9D9C2',
-    streakNutriBg: 'rgba(251,191,36,0.10)',
-    streakNutriBorder: '1px solid rgba(251,191,36,0.25)',
-    streakNutriTitle: '#FBBF24',
-    streakNutriText: '#D8B879',
-    streakTrainBg: 'rgba(34,211,238,0.10)',
-    streakTrainBorder: '1px solid rgba(34,211,238,0.25)',
-    streakTrainTitle: '#67E8F9',
-    streakTrainText: '#8FC9D6',
     ctaBg: '#0F2A20',
-    ctaAccent: '#34D399',
-    ctaAccentText: '#062018',
     doneBg: 'rgba(52,211,153,0.08)',
     doneBorder: '1px solid rgba(52,211,153,0.18)',
     doneTitle: '#6EE7B7',
@@ -1730,33 +1668,21 @@ function CHome({
     cardBorder: '1px solid transparent',
     cardShadow: '0 6px 18px rgba(28,43,36,0.06)',
     text: '#132119',
-    textSoft: '#6B7D74',
+    textSoft: '#4C5D54',
+    icon: '#047857',
+    link: '#047857',
+    warn: '#B45309',
     ringTrack: '#EEF3EF',
     kcalGradFrom: '#34D399',
     kcalGradTo: '#10B981',
     accent: '#10B981',
-    accentSoft: cbColors.emerald50,
     accentSoftText: '#0C9A6C',
-    warmBg: 'linear-gradient(135deg, #FFF3EC, #FFE8D6)',
-    warmBorder: '1px solid transparent',
-    warmTitle: '#132119',
-    warmText: '#8A6A55',
-    ctaTextMuted: 'rgba(255,255,255,0.75)',
+    ctaTextMuted: '#BFE6D6',
     welcomeBg: cbColors.emerald50,
     welcomeBorder: '1px solid #A7F3D0',
     welcomeTitle: cbColors.emerald700,
     welcomeText: cbColors.emerald700,
-    streakNutriBg: '#FFF7ED',
-    streakNutriBorder: '1px solid #FED7AA',
-    streakNutriTitle: '#9A3412',
-    streakNutriText: '#C2410C',
-    streakTrainBg: '#EEF2FF',
-    streakTrainBorder: '1px solid #C7D2FE',
-    streakTrainTitle: '#3730A3',
-    streakTrainText: '#4338CA',
     ctaBg: cbColors.emerald900,
-    ctaAccent: cbColors.emerald500,
-    ctaAccentText: '#fff',
     doneBg: cbColors.emerald50,
     doneBorder: '1px solid transparent',
     doneTitle: cbColors.emerald700,
@@ -1779,8 +1705,8 @@ function CHome({
     strokeDasharray: miniC, strokeDashoffset: miniC * (1 - pct(value, target)),
     transform: "rotate(-90 15 15)"
   })), /*#__PURE__*/React.createElement("div", {
-    style: { fontSize: 12.5, color: T.text }
-  }, /*#__PURE__*/React.createElement("strong", { style: { fontWeight: 700 } }, value, "g"), " ", /*#__PURE__*/React.createElement("span", { style: { color: T.textSoft } }, label)));
+    style: { fontSize: 15, color: T.text }
+  }, /*#__PURE__*/React.createElement("strong", { style: { fontWeight: 700 } }, value, " g"), " ", /*#__PURE__*/React.createElement("span", { style: { color: T.textSoft } }, label)));
   const nutritionHero = plan ? /*#__PURE__*/React.createElement("div", {
     onClick: () => go('nutricion'),
     className: 'cb-card',
@@ -1799,7 +1725,7 @@ function CHome({
       /*#__PURE__*/React.createElement("span", { className: 'n' }, consumed.kcal),
       /*#__PURE__*/React.createElement("span", { className: 'u' }, "KCAL")
     )
-  ) : /*#__PURE__*/React.createElement("svg", { width: 100, height: 100, viewBox: "0 0 108 108", style: { flexShrink: 0 } }, /*#__PURE__*/React.createElement("defs", null, /*#__PURE__*/React.createElement("linearGradient", {
+  ) : /*#__PURE__*/React.createElement("svg", { width: 124, height: 124, viewBox: "0 0 108 108", style: { flexShrink: 0 } }, /*#__PURE__*/React.createElement("defs", null, /*#__PURE__*/React.createElement("linearGradient", {
     id: "chomeKcalGrad", x1: "0", y1: "0", x2: "1", y2: "1"
   }, /*#__PURE__*/React.createElement("stop", { offset: "0%", stopColor: T.kcalGradFrom }), /*#__PURE__*/React.createElement("stop", { offset: "100%", stopColor: T.kcalGradTo }))), /*#__PURE__*/React.createElement("circle", {
     cx: 54, cy: 54, r: kcalR, fill: "none", stroke: T.ringTrack, strokeWidth: 10
@@ -1808,339 +1734,131 @@ function CHome({
     strokeDasharray: kcalC, strokeDashoffset: kcalC * (1 - pct(consumed.kcal, plan.kcal)),
     transform: "rotate(-90 54 54)"
   }), /*#__PURE__*/React.createElement("text", {
-    x: 54, y: 50, textAnchor: "middle", fontSize: 19, fontWeight: 800, fill: T.text
+    x: 54, y: 52, textAnchor: "middle", fontSize: 23, fontWeight: 800, fill: T.text
   }, consumed.kcal), /*#__PURE__*/React.createElement("text", {
-    x: 54, y: 65, textAnchor: "middle", fontSize: 9.5, fill: T.textSoft
+    x: 54, y: 66, textAnchor: "middle", fontSize: 11.5, fill: T.textSoft
   }, "de ", plan.kcal, " kcal"))), /*#__PURE__*/React.createElement("div", {
     style: { flex: 1, display: 'flex', flexDirection: 'column', gap: 10 }
   }, macroMiniRow('proteína', consumed.protein, plan.protein, MACRO_COLORS.protein), macroMiniRow('carbs', consumed.carbs, plan.carbs, MACRO_COLORS.carbs), macroMiniRow('grasa', consumed.fat, plan.fat, MACRO_COLORS.fat))) : null;
-  return /*#__PURE__*/React.createElement("div", {
-    style: { position: 'relative' },
-    "data-screen-label": "Cliente \xB7 Hoy"
-  }, /*#__PURE__*/React.createElement("div", {
-    style: { position: 'absolute', top: -20, left: -16, width: 260, height: 200, borderRadius: '50%', pointerEvents: 'none', background: theme === 'dark' ? 'radial-gradient(circle, rgba(52,211,153,0.14), rgba(52,211,153,0) 70%)' : 'radial-gradient(circle, rgba(16,185,129,0.14), rgba(16,185,129,0) 70%)' }
-  }), /*#__PURE__*/React.createElement("div", {
-    style: { display: 'flex', flexDirection: 'column', gap: 14, position: 'relative' }
-  }, /*#__PURE__*/React.createElement("div", {
-    style: {
-      padding: '4px 4px 0 4px'
-    }
-  }, /*#__PURE__*/React.createElement("h2", {
-    style: {
-      margin: 0,
-      fontSize: 22,
-      fontWeight: 800,
-      letterSpacing: '-0.02em',
-      color: T.text
-    }
-  }, "Hola, ", user.name.split(' ')[0], " 👋"), /*#__PURE__*/React.createElement("div", {
-    style: {
-      color: T.textSoft,
-      fontSize: 13
-    }
-  }, new Date(CB.TODAY + 'T12:00:00').toLocaleDateString('es-MX', {
-    weekday: 'long',
-    day: 'numeric',
-    month: 'long'
-  }), program ? ' · Semana ' + (curWeek || '—') + ' de tu bloque' : '')), dueSoon && !billingBannerDismissed ? /*#__PURE__*/React.createElement("div", {
-    className: 'cb-card',
-    style: {
-      background: cbColors.amber100, border: '1px solid ' + cbColors.amber300,
-      borderRadius: 18, padding: '14px 16px', display: 'flex', alignItems: 'flex-start', gap: 10, justifyContent: 'space-between'
-    }
-  }, /*#__PURE__*/React.createElement("div", {
-    style: { display: 'flex', alignItems: 'flex-start', gap: 10 }
-  }, /*#__PURE__*/React.createElement("span", { style: { fontSize: 20 } }, "⏳"), /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("div", {
-    style: { fontWeight: 800, fontSize: 14, color: cbColors.amber700 }
-  }, daysToDue === 0 ? "Tu pago vence hoy" : daysToDue === 1 ? "Tu pago vence ma\xF1ana" : "Tu pago vence en " + daysToDue + " d\xEDas"), /*#__PURE__*/React.createElement("div", {
-    style: { fontSize: 12.5, color: cbColors.amber700, marginTop: 2, lineHeight: 1.4 }
-  }, "Ponte al d\xEDa con tu coach para que tu acceso no se interrumpa."))), /*#__PURE__*/React.createElement("button", {
-    onClick: () => setBillingBannerDismissed(true),
-    style: { border: 'none', background: 'none', color: cbColors.amber700, fontSize: 12.5, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit', padding: '0 8px', flexShrink: 0 }
-  }, "Entendido")) : null, checkinDue && !checkinBannerDismissed ? /*#__PURE__*/React.createElement("div", {
-    className: 'cb-card',
-    style: {
-      background: cbColors.amber100, border: '1px solid ' + cbColors.amber300,
-      borderRadius: 18, padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 10
-    }
-  }, /*#__PURE__*/React.createElement("div", {
-    style: { display: 'flex', alignItems: 'flex-start', gap: 10 }
-  }, /*#__PURE__*/React.createElement("span", { style: { fontSize: 20 } }, "\u23F0"), /*#__PURE__*/React.createElement("div", {
-    style: { flex: 1 }
-  }, /*#__PURE__*/React.createElement("div", {
-    style: { fontWeight: 800, fontSize: 14, color: cbColors.amber700 }
-  }, "Se te pas\u00f3 tu check-in de la semana pasada"), /*#__PURE__*/React.createElement("div", {
-    style: { fontSize: 12.5, color: cbColors.amber700, marginTop: 2, lineHeight: 1.4 }
-  }, "Tu coach quiere saber c\u00f3mo te fue esta semana."))), /*#__PURE__*/React.createElement("div", {
-    style: { display: 'flex', gap: 8, alignItems: 'center' }
-  }, /*#__PURE__*/React.createElement(Btn, {
-    size: "sm",
-    onClick: () => setShowCheckin(true)
-  }, "Llenarlo ahora"), /*#__PURE__*/React.createElement("button", {
-    onClick: () => setCheckinBannerDismissed(true),
-    style: { border: 'none', background: 'none', color: cbColors.amber700, fontSize: 12.5, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit', padding: '0 8px' }
-  }, "Despu\u00e9s"))) : null, pendingSession ? /*#__PURE__*/React.createElement("div", {
-    style: {
-      background: T.warmBg,
-      border: T.warmBorder,
-      borderRadius: 18,
-      padding: '14px 16px',
-      display: 'flex',
-      alignItems: 'center',
-      justifyContent: 'space-between',
-      gap: 10
-    }
-  }, /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("div", {
-    style: { fontWeight: 700, fontSize: 13.5, color: T.warmTitle }
-  }, "💪 Tienes un entrenamiento sin terminar"), pendingDayName ? /*#__PURE__*/React.createElement("div", {
-    style: { fontSize: 12, color: T.warmText, marginTop: 2 }
-  }, pendingDayName) : null), /*#__PURE__*/React.createElement("div", {
-    style: { display: 'flex', gap: 8, flexShrink: 0 }
-  }, /*#__PURE__*/React.createElement("button", {
-    onClick: () => setPendingSession(null),
-    style: { border: 'none', background: 'none', color: T.warmText, fontSize: 12, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit' }
-  }, "Descartar"), /*#__PURE__*/React.createElement(Btn, {
-    size: "sm",
-    onClick: () => go('entreno')
-  }, "Continuar"))) : null, (() => {
+  const e = React.createElement;
+  const cardStyle = { background: T.card, border: T.cardBorder, boxShadow: T.cardShadow, borderRadius: 22, padding: 18 };
+  const firstName = user.name.split(' ')[0];
+  const titleRow = (icon, text, right) => e("div", {
+    style: { display: 'flex', alignItems: 'center', gap: 12, marginBottom: 14 }
+  }, e(CbIcon, { name: icon, color: T.icon }), e("h3", {
+    style: { flex: 1, margin: 0, fontSize: 17, fontWeight: 700, color: T.text }
+  }, text), right || null);
+  // Renglón de la tarjeta de avisos: icono, texto y (si aplica) una acción a la derecha.
+  const noticeRow = ({ key, icon, title, sub, action, onAction, onRow, tone }) => e("div", {
+    key,
+    onClick: onRow,
+    style: { display: 'flex', alignItems: 'center', gap: 12, minHeight: 52, padding: '10px 0', cursor: onRow ? 'pointer' : 'default' }
+  }, e(CbIcon, { name: icon, color: tone || T.icon }), e("div", { style: { flex: 1, minWidth: 0 } }, e("div", {
+    style: { fontSize: 15, fontWeight: 700, color: T.text, lineHeight: 1.3 }
+  }, title), sub ? e("div", { style: { fontSize: 13.5, color: T.textSoft, lineHeight: 1.35, marginTop: 2 } }, sub) : null), action ? e("button", {
+    onClick: ev => { ev.stopPropagation(); onAction(); },
+    style: { border: 'none', background: 'none', color: T.link, fontSize: 15, fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit', minHeight: 44, padding: '0 0 0 8px', flexShrink: 0 }
+  }, action) : null);
+  const notices = [
+    dueSoon && !billingBannerDismissed ? noticeRow({
+      key: 'pago', icon: 'pago', tone: T.warn,
+      title: daysToDue === 0 ? 'Tu pago vence hoy' : daysToDue === 1 ? 'Tu pago vence mañana' : 'Tu pago vence en ' + daysToDue + ' días',
+      sub: 'Ponte al día con tu coach para que tu acceso no se interrumpa.',
+      action: 'Entendido', onAction: () => setBillingBannerDismissed(true)
+    }) : null,
+    noticeRow({
+      key: 'checkin', icon: 'checkin', tone: checkinDue ? T.warn : null, onRow: () => setShowCheckin(true),
+      title: 'Check-in semanal',
+      sub: checkinDue ? lastCheckin ? 'Se te pasó el de la semana pasada' : 'Te toca contarle a tu coach cómo te fue' : lastCheckin ? 'Ya enviaste el de esta semana. Toca para enviar otro.' : 'Al terminar tu primera semana, cuéntale a tu coach cómo te fue.',
+      action: checkinDue ? 'Llenar' : null, onAction: () => setShowCheckin(true)
+    }),
+    nutritionStreak > 0 ? noticeRow({
+      key: 'racha', icon: 'racha', onRow: () => go('nutricion'),
+      title: nutritionStreak === 1 ? '1 día registrando tu nutrición' : nutritionStreak + ' días seguidos registrando tu nutrición'
+    }) : null,
+    trainingStreak > 0 ? noticeRow({
+      key: 'rachaEntreno', icon: 'trofeo',
+      title: trainingStreak === 1 ? '1 semana cumpliendo tu entrenamiento' : trainingStreak + ' semanas seguidas cumpliendo tu entrenamiento'
+    }) : null
+  ].filter(Boolean);
+  const ctaCard = (label, title, sub, buttons, onClick) => e("div", {
+    onClick,
+    style: { background: T.ctaBg, color: '#fff', borderRadius: 22, padding: 20, cursor: onClick ? 'pointer' : 'default' }
+  }, e("div", { style: { fontSize: 14, color: T.ctaTextMuted } }, label), e("div", {
+    style: { fontSize: 24, fontWeight: 800, letterSpacing: '-0.02em', lineHeight: 1.2, marginTop: 2 }
+  }, title), e("div", {
+    style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 10, marginTop: 14 }
+  }, sub ? e("span", { style: { fontSize: 14, color: T.ctaTextMuted } }, sub) : null, buttons));
+  const ctaBtn = (text, onClick, quiet) => e("button", {
+    key: text,
+    onClick,
+    style: { border: 'none', background: quiet ? 'transparent' : '#fff', color: quiet ? '#fff' : '#064E3B', borderRadius: 9999, minHeight: 44, padding: quiet ? '0 10px' : '0 24px', fontSize: 15, fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit' }
+  }, text);
+  const minutes = nextDay && nextDay.estDurationMin;
+  // Lo primero de la pantalla: retomar lo que quedó a medias, la sesión de hoy o la semana cumplida.
+  const trainingCard = pendingSession ? ctaCard('Entrenamiento sin terminar', pendingDayName || 'Continúa donde te quedaste', null, e("div", {
+    style: { display: 'flex', gap: 8 }
+  }, ctaBtn('Continuar', () => go('entreno')), ctaBtn('Descartar', () => setPendingSession(null), true))) : nextDay ? ctaCard('Entrenamiento de hoy', nextDay.name, nextDay.exercises.length + (nextDay.exercises.length === 1 ? ' ejercicio' : ' ejercicios') + (minutes ? ', unos ' + minutes + ' min' : ''), ctaBtn('Empezar'), handleEmpezarClick) : weekCompleted ? e("div", {
+    style: { background: T.doneBg, border: T.doneBorder, borderRadius: 22, padding: 18, display: 'flex', gap: 12, alignItems: 'center' }
+  }, e(CbIcon, { name: 'trofeo', color: T.doneTitle }), e("div", null, e("div", { style: { fontSize: 17, fontWeight: 700, color: T.doneTitle } }, "Semana completada"), e("div", { style: { fontSize: 14, color: T.doneText, marginTop: 2 } }, "Ya registraste todas tus sesiones de esta semana."))) : null;
+  const welcomeLine = (icon, content) => e("div", { style: { display: 'flex', gap: 10, alignItems: 'flex-start' } }, e(CbIcon, { name: icon, size: 20 }), e("span", null, content));
+  const welcome = (() => {
     const svc = client.services || 'ambos';
     const show = svc === 'ambos' ? plan === null && !program : svc === 'nutricion' ? plan === null : !program;
     if (!show) return null;
     const que = svc === 'ambos' ? 'tu plan de nutrición y tu programa de entrenamiento' : svc === 'nutricion' ? 'tu plan de nutrición' : 'tu programa de entrenamiento';
-    return /*#__PURE__*/React.createElement("div", {
-      style: {
-        background: T.welcomeBg,
-        border: T.welcomeBorder,
-        borderRadius: 18,
-        padding: 18
-      }
-    }, /*#__PURE__*/React.createElement("div", {
-      style: {
-        fontSize: 15,
-        fontWeight: 800,
-        color: T.welcomeTitle,
-        marginBottom: 6
-      }
-    }, "🌱 \xA1Bienvenido a Corbella Balance!"), /*#__PURE__*/React.createElement("p", {
-      style: {
-        margin: '0 0 10px 0',
-        fontSize: 13,
-        color: T.welcomeText,
-        lineHeight: 1.5
-      }
-    }, "Tu coach est\xE1 preparando ", que, ". Te aparecer\xE1 aqu\xED en cuanto est\xE9 listo — no necesitas hacer nada m\xE1s."), /*#__PURE__*/React.createElement("div", {
-      style: {
-        display: 'flex',
-        flexDirection: 'column',
-        gap: 6,
-        fontSize: 12.5,
-        color: T.welcomeText
-      }
-    }, /*#__PURE__*/React.createElement("div", null, "⚖️ ", /*#__PURE__*/React.createElement("b", null, "Mientras tanto:"), " registra tu peso de hoy aqu\xED abajo — as\xED tu coach parte de datos reales."), /*#__PURE__*/React.createElement("div", null, "💬 \xBFDudas? Escr\xEDbele a tu coach con el bot\xF3n de mensajes de arriba."), /*#__PURE__*/React.createElement("div", null, "🧭 Explora las secciones en la barra de abajo.")));
-  })(), nutritionStreak > 0 ? /*#__PURE__*/React.createElement("div", {
-    onClick: () => go('nutricion'),
-    style: {
-      display: 'flex',
-      alignItems: 'center',
-      gap: 12,
-      background: T.streakNutriBg,
-      border: T.streakNutriBorder,
-      borderRadius: 18,
-      padding: 16,
-      cursor: 'pointer'
-    }
-  }, /*#__PURE__*/React.createElement("div", {
-    style: {
-      fontSize: 26
-    }
-  }, "🔥"), /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("div", {
-    style: {
-      fontWeight: 800,
-      fontSize: 14.5,
-      color: T.streakNutriTitle
-    }
-  }, nutritionStreak, " d\xEDa", nutritionStreak === 1 ? '' : 's', " seguidos registrando tu nutrici\xF3n"), /*#__PURE__*/React.createElement("div", {
-    style: {
-      fontSize: 11.5,
-      color: T.streakNutriText
-    }
-  }, "\xA1No rompas la racha! Registra al menos una comida hoy."))) : null, nutritionHero, plan && plan.waterMl ? /*#__PURE__*/React.createElement(WaterTracker, {
-    target: plan.waterMl
-  }) : null, trainingStreak > 0 ? /*#__PURE__*/React.createElement("div", {
-    style: {
-      display: 'flex',
-      alignItems: 'center',
-      gap: 12,
-      background: T.streakTrainBg,
-      border: T.streakTrainBorder,
-      borderRadius: 18,
-      padding: 16
-    }
-  }, /*#__PURE__*/React.createElement("div", {
-    style: {
-      fontSize: 26
-    }
-  }, "🏋️"), /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("div", {
-    style: {
-      fontWeight: 800,
-      fontSize: 14.5,
-      color: T.streakTrainTitle
-    }
-  }, trainingStreak, " semana", trainingStreak === 1 ? '' : 's', " seguidas cumpliendo tu entrenamiento"), /*#__PURE__*/React.createElement("div", {
-    style: {
-      fontSize: 11.5,
-      color: T.streakTrainText
-    }
-  }, "\xA1Sigue as\xED! No dejes ninguna sesi\xF3n pendiente esta semana."))) : null, nextDay ? /*#__PURE__*/React.createElement("div", {
-    onClick: handleEmpezarClick,
-    style: {
-      background: T.ctaBg,
-      color: '#fff',
-      borderRadius: 22,
-      padding: 20,
-      cursor: 'pointer'
-    }
-  }, /*#__PURE__*/React.createElement("div", {
-    style: {
-      display: 'flex',
-      justifyContent: 'space-between',
-      alignItems: 'center'
-    }
-  }, /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("div", {
-    style: {
-      fontSize: 11.5,
-      color: T.ctaTextMuted,
-      fontWeight: 600,
-      letterSpacing: '0.06em',
-      textTransform: 'uppercase'
-    }
-  }, "Entrenamiento de hoy"), /*#__PURE__*/React.createElement("div", {
-    style: {
-      fontSize: 19,
-      fontWeight: 800,
-      margin: '4px 0'
-    }
-  }, nextDay.name), /*#__PURE__*/React.createElement("div", {
-    style: {
-      fontSize: 12.5,
-      color: T.ctaTextMuted
-    }
-  }, nextDay.exercises.length, " ejercicios \xB7 ~60 min")), /*#__PURE__*/React.createElement("div", {
-    style: {
-      background: T.ctaAccent,
-      color: T.ctaAccentText,
-      borderRadius: 9999,
-      padding: '10px 18px',
-      fontWeight: 700,
-      fontSize: 13.5
-    }
-  }, "Empezar →"))) : /*#__PURE__*/React.createElement("div", {
-    style: {
-      background: T.doneBg,
-      border: T.doneBorder,
-      borderRadius: 18,
-      padding: 16
-    }
-  }, /*#__PURE__*/React.createElement("div", {
-    style: {
-      fontWeight: 700,
-      color: T.doneTitle
-    }
-  }, "🎉 Semana completada"), /*#__PURE__*/React.createElement("div", {
-    style: {
-      fontSize: 13,
-      color: T.doneText,
-      marginTop: 2
-    }
-  }, "Ya registraste todas tus sesiones de esta semana.")), /*#__PURE__*/React.createElement("div", {
+    return e("div", {
+      style: { background: T.welcomeBg, border: T.welcomeBorder, borderRadius: 22, padding: 18, color: T.welcomeText }
+    }, e("div", { style: { fontSize: 17, fontWeight: 800, color: T.welcomeTitle, marginBottom: 6 } }, "¡Te damos la bienvenida a Corbella Balance!"), e("p", {
+      style: { margin: '0 0 12px 0', fontSize: 14, lineHeight: 1.5 }
+    }, "Tu coach está preparando ", que, ". Te aparecerá aquí en cuanto esté listo; no necesitas hacer nada más."), e("div", {
+      style: { display: 'flex', flexDirection: 'column', gap: 8, fontSize: 14, lineHeight: 1.4 }
+    }, welcomeLine('peso', "Mientras tanto, registra tu peso de hoy aquí abajo. Así tu coach parte de datos reales."), welcomeLine('mensaje', "¿Dudas? Escríbele a tu coach con el botón de mensajes de arriba."), welcomeLine('hoy', "Explora las secciones en la barra de abajo.")));
+  })();
+  return e("div", {
+    style: { display: 'flex', flexDirection: 'column', gap: 14 },
+    "data-screen-label": "Cliente · Hoy"
+  }, e("div", { style: { padding: '4px 4px 0 4px' } }, e("h2", {
+    style: { margin: 0, fontSize: 24, fontWeight: 800, letterSpacing: '-0.02em', lineHeight: 1.15, color: T.text }
+  }, "Hola, ", firstName), e("div", {
+    style: { color: T.textSoft, fontSize: 14, marginTop: 2 }
+  }, new Date(CB.TODAY + 'T12:00:00').toLocaleDateString('es-MX', {
+    weekday: 'long',
+    day: 'numeric',
+    month: 'long'
+  }), program ? ', semana ' + (curWeek || '—') + ' de tu bloque' : '')), welcome, trainingCard, nutritionHero, e("div", {
     className: 'cb-card',
-    style: { background: T.card, border: T.cardBorder, boxShadow: T.cardShadow, borderRadius: 18, padding: 18 }
-  }, /*#__PURE__*/React.createElement(SectionTitle, {
-    style: { color: T.text },
-    right: todayW ? /*#__PURE__*/React.createElement(Badge, {
-      tone: "success"
-    }, "Registrado ✓") : null
-  }, /*#__PURE__*/React.createElement("span", { style: { color: T.text } }, "⚖️ Peso de hoy")), todayW ? /*#__PURE__*/React.createElement("div", {
-    style: {
-      display: 'flex',
-      alignItems: 'baseline',
-      gap: 8
-    }
-  }, /*#__PURE__*/React.createElement("span", {
-    style: {
-      fontSize: 28,
-      fontWeight: 800,
-      color: T.text
-    }
-  }, todayW.weightKg, " kg"), weights.length > 7 ? /*#__PURE__*/React.createElement(Delta, {
+    style: { ...cardStyle, padding: '8px 18px' }
+  }, notices.map((n, i) => e("div", { key: n.key, style: { borderTop: i ? '1px solid ' + T.divider : 'none' } }, n))), plan && plan.waterMl ? e(WaterTracker, {
+    target: plan.waterMl
+  }) : null, e("div", {
+    className: 'cb-card',
+    style: cardStyle
+  }, titleRow('peso', 'Peso de hoy', todayW ? e(Badge, { tone: "success" }, "Registrado") : null), todayW ? e("div", {
+    style: { display: 'flex', alignItems: 'baseline', gap: 8 }
+  }, e("span", { style: { fontSize: 28, fontWeight: 800, color: T.text } }, todayW.weightKg, " kg"), weights.length > 7 ? e(Delta, {
     now: todayW.weightKg,
     prev: weights[weights.length - 8].weightKg,
     invert: true,
     unit: " kg"
-  }) : null) : /*#__PURE__*/React.createElement("div", {
-    style: {
-      display: 'flex',
-      gap: 8
-    }
-  }, /*#__PURE__*/React.createElement(NumInput, {
+  }) : null) : e("div", { style: { display: 'flex', gap: 8 } }, e(NumInput, {
     placeholder: "kg (ej. 88.4)",
     value: w,
-    onChange: e => setW(e.target.value),
+    onChange: ev => setW(ev.target.value),
     step: "0.1"
-  }), /*#__PURE__*/React.createElement(Btn, {
-    onClick: saveWeight
-  }, "Guardar")), weightError ? /*#__PURE__*/React.createElement("div", {
-    style: { fontSize: 12, color: cbColors.red, marginTop: 6 }
-  }, weightError) : null), /*#__PURE__*/React.createElement("div", {
+  }), e(Btn, { onClick: saveWeight, style: { minHeight: 44, background: '#047857' } }, "Guardar")), weightError ? e("div", {
+    style: { fontSize: 13, color: cbColors.red, marginTop: 6 }
+  }, weightError) : null), e("div", {
     className: 'cb-card',
-    style: { background: T.card, border: T.cardBorder, boxShadow: T.cardShadow, borderRadius: 18, padding: 18 }
-  }, /*#__PURE__*/React.createElement(SectionTitle, {
-    right: adherence != null ? /*#__PURE__*/React.createElement(Badge, {
-      tone: adherence >= 85 ? 'success' : adherence >= 65 ? 'warning' : 'error'
-    }, adherence, "% semana") : null
-  }, /*#__PURE__*/React.createElement("span", { style: { color: T.text } }, "✅ H\xE1bitos de hoy")), /*#__PURE__*/React.createElement(CHabitToday, {
+    style: cardStyle
+  }, titleRow('habitos', 'Hábitos de hoy', adherence != null ? e(Badge, {
+    tone: adherence >= 85 ? 'success' : adherence >= 65 ? 'warning' : 'error'
+  }, adherence, "% semana") : null), e(CHabitToday, {
     client: client,
     assigns: habitAssigns,
     logs: habitLogs,
     onLogged: loadHabits
-  })), /*#__PURE__*/React.createElement("div", {
-    onClick: () => setShowCheckin(true),
-    className: 'cb-card',
-    style: {
-      background: T.card, border: T.cardBorder, boxShadow: T.cardShadow, borderRadius: 18, padding: 18,
-      cursor: 'pointer'
-    }
-  }, /*#__PURE__*/React.createElement("div", {
-    style: {
-      display: 'flex',
-      alignItems: 'center',
-      gap: 12
-    }
-  }, /*#__PURE__*/React.createElement("span", {
-    style: {
-      fontSize: 22
-    }
-  }, "📝"), /*#__PURE__*/React.createElement("div", {
-    style: {
-      flex: 1
-    }
-  }, /*#__PURE__*/React.createElement("div", {
-    style: {
-      fontWeight: 700,
-      fontSize: 14,
-      color: T.text
-    }
-  }, "Check-in semanal"), /*#__PURE__*/React.createElement("div", {
-    style: {
-      fontSize: 12,
-      color: T.textSoft
-    }
-  }, checkinDue ? 'Te toca contarle a tu coach cómo te fue' : 'Ya enviaste el de esta semana · toca para enviar otro')), checkinDue ? /*#__PURE__*/React.createElement(Badge, {
-    tone: "warning",
-    dot: true
-  }, "Pendiente") : /*#__PURE__*/React.createElement(Badge, {
-    tone: "success"
-  }, "Al d\xEDa"))), checkins && checkins.length > 0 ? /*#__PURE__*/React.createElement("div", {
+  })), checkins && checkins.length > 0 ? /*#__PURE__*/React.createElement("div", {
     className: 'cb-card',
     style: { background: T.card, border: T.cardBorder, boxShadow: T.cardShadow, borderRadius: 18, padding: 18 }
   }, /*#__PURE__*/React.createElement(SectionTitle, null, /*#__PURE__*/React.createElement("span", { style: { color: T.text } }, "Mis check-ins anteriores")), /*#__PURE__*/React.createElement("div", {
@@ -2193,11 +1911,11 @@ function CHome({
         borderRadius: 8,
         padding: '6px 10px'
       }
-    }, "💬 Coach: ", coachFb) : null);
+    }, "Tu coach: ", coachFb) : null);
   }))) : null, showCheckin ? /*#__PURE__*/React.createElement(CheckinSheet, {
     client: client,
     coachId: client.coach_id,
-    nextWeekNumber: checkins.length + 1,
+    nextWeekNumber: (checkins || []).length + 1,
     onClose: () => setShowCheckin(false),
     onSaved: () => {
       setShowCheckin(false);
@@ -2215,7 +1933,7 @@ function CHome({
       window.CBS.getTodayReadiness(client.id).then(setReadinessToday);
       go('entreno');
     }
-  }) : null));
+  }) : null);
 }
 
 /* ── Insignias / logros ── */
@@ -2268,7 +1986,7 @@ function BadgeUnlockedToast({
     style: {
       fontSize: 30
     }
-  }, b.icon), /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("div", {
+  }, /*#__PURE__*/React.createElement(CbIcon, { name: 'trofeo', size: 28, color: '#6EE7B7' })), /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("div", {
     style: {
       fontWeight: 800,
       fontSize: 14
@@ -2361,11 +2079,13 @@ function ReadinessModal({
   onClose,
   onDone
 }) {
-  const [answers, setAnswers] = React.useState({ sleep: 3, energy: 3, soreness: 3, nutrition: 3, mood: 3 });
+  const [answers, setAnswers] = React.useState({}); // vacío: un valor inicial se guardaba como respuesta real
   const [busy, setBusy] = React.useState(false);
   const [result, setResult] = React.useState(null);
   const setVal = (key, v) => setAnswers(a => ({ ...a, [key]: v }));
+  const missing = READINESS_ITEMS.filter(item => !answers[item.key]).length;
   const submit = () => {
+    if (missing || busy) return;
     setBusy(true);
     window.CBS.submitReadinessCheck(patientId, coachId, answers).then(res => {
       setBusy(false);
@@ -2399,7 +2119,8 @@ function ReadinessModal({
   }, /*#__PURE__*/React.createElement("div", {
     className: 'cb-card',
     style: {
-      background: cbColors.cardBg,
+      background: cbColors.modalBg,
+      color: cbColors.zinc900,
       borderRadius: '20px 20px 0 0',
       padding: 20,
       width: '100%',
@@ -2438,42 +2159,42 @@ function ReadinessModal({
         fontWeight: 700,
         fontSize: 13.5
       }
-    }, item.icon, " ", item.label), /*#__PURE__*/React.createElement("span", {
-      style: {
-        display: 'flex',
-        alignItems: 'center',
-        gap: 6
-      }
-    }, /*#__PURE__*/React.createElement("span", {
+    }, item.icon, " ", item.label), v ? /*#__PURE__*/React.createElement("span", {
       style: {
         fontSize: 22
       }
-    }, READINESS_FACES[v - 1]), /*#__PURE__*/React.createElement("span", {
+    }, READINESS_FACES[v - 1]) : null), /*#__PURE__*/React.createElement("div", {
+      role: 'radiogroup',
+      'aria-label': item.label,
       style: {
+        display: 'grid',
+        gridTemplateColumns: 'repeat(5, 1fr)',
+        gap: 6
+      }
+    }, [1, 2, 3, 4, 5].map(n => /*#__PURE__*/React.createElement("button", {
+      key: n,
+      type: 'button',
+      role: 'radio',
+      'aria-checked': v === n,
+      onClick: () => setVal(item.key, n),
+      style: {
+        minHeight: 44,
+        borderRadius: 12,
+        border: '2px solid ' + (v === n ? READINESS_COLORS[n - 1] : cbColors.zinc200),
+        background: v === n ? READINESS_COLORS[n - 1] : 'transparent',
+        color: v === n ? '#18181B' : cbColors.zinc700,
         fontSize: 16,
-        fontWeight: 800,
-        color: READINESS_COLORS[v - 1],
-        minWidth: 16,
-        textAlign: 'center'
+        fontWeight: 700,
+        cursor: 'pointer',
+        fontFamily: 'inherit'
       }
-    }, v))), /*#__PURE__*/React.createElement("input", {
-      type: 'range',
-      min: 1,
-      max: 5,
-      step: 1,
-      value: v,
-      onChange: e => setVal(item.key, parseInt(e.target.value, 10)),
-      style: {
-        width: '100%',
-        accentColor: READINESS_COLORS[v - 1]
-      }
-    }), /*#__PURE__*/React.createElement("div", {
+    }, n))), /*#__PURE__*/React.createElement("div", {
       style: {
         display: 'flex',
         justifyContent: 'space-between',
         fontSize: 10.5,
         color: cbColors.zinc400,
-        marginTop: 2
+        marginTop: 4
       }
     }, /*#__PURE__*/React.createElement("span", null, item.lo), /*#__PURE__*/React.createElement("span", null, item.hi)));
   }), /*#__PURE__*/React.createElement("div", {
@@ -2489,14 +2210,16 @@ function ReadinessModal({
       padding: '12px',
       borderRadius: 12,
       border: '1px solid ' + cbColors.zinc200,
-      background: cbColors.cardBg,
+      background: 'transparent',
+      color: cbColors.zinc700,
       fontWeight: 700,
       cursor: 'pointer'
     }
   }, "Cancelar"), /*#__PURE__*/React.createElement("button", {
     onClick: submit,
-    disabled: busy,
+    disabled: busy || missing > 0,
     style: {
+      opacity: missing ? 0.55 : 1,
       flex: 2,
       padding: '12px',
       borderRadius: 12,
@@ -2506,7 +2229,7 @@ function ReadinessModal({
       fontWeight: 700,
       cursor: 'pointer'
     }
-  }, busy ? 'Guardando…' : 'Ver mi recomendación'))) : /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("div", {
+  }, busy ? 'Guardando…' : missing ? missing === 1 ? 'Falta 1 respuesta' : 'Faltan ' + missing + ' respuestas' : 'Ver mi recomendación'))) : /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("div", {
     style: {
       textAlign: 'center',
       padding: '8px 0 20px'
@@ -2567,72 +2290,41 @@ function CHabitToday({
     }).then(onLogged);
   };
   if (!assigns.length) return /*#__PURE__*/React.createElement(Empty, {
-    icon: "\u2705",
+    icon: null,
     title: "Tu coach a\xFAn no te asigna h\xE1bitos"
   });
-  return /*#__PURE__*/React.createElement("div", {
-    style: {
-      display: 'flex',
-      flexDirection: 'column',
-      gap: 8
-    }
-  }, assigns.map(a => {
+  const e = React.createElement;
+  return e("div", null, assigns.map((a, i) => {
     const h = a.habit;
     const log = today(a);
     const ok = h.type === 'numeric' ? log && log.value >= h.target : log && log.done;
-    return /*#__PURE__*/React.createElement("div", {
+    return e("div", {
       key: a.id,
-      style: {
-        display: 'flex',
-        alignItems: 'center',
-        gap: 10,
-        padding: '9px 12px',
-        borderRadius: 14,
-        background: ok ? cbColors.emerald50 : cbColors.zinc50,
-        border: '1px solid ' + (ok ? cbColors.emerald100 : cbColors.zinc100)
-      }
-    }, /*#__PURE__*/React.createElement("span", {
-      style: {
-        fontSize: 18
-      }
-    }, h.icon), /*#__PURE__*/React.createElement("div", {
-      style: {
-        flex: 1
-      }
-    }, /*#__PURE__*/React.createElement("div", {
-      style: {
-        fontSize: 13.5,
-        fontWeight: 600
-      }
-    }, h.name), h.type === 'numeric' ? /*#__PURE__*/React.createElement("div", {
-      style: {
-        fontSize: 11.5,
-        color: cbColors.zinc500
-      }
-    }, "Meta: ", Number(h.target).toLocaleString(), " ", h.unit) : null), h.type === 'numeric' ? /*#__PURE__*/React.createElement(NumInput, {
+      style: { display: 'flex', alignItems: 'center', gap: 12, minHeight: 52, padding: '6px 0', borderTop: i ? '1px solid ' + cbColors.zinc100 : 'none' }
+    }, e(CbIcon, { name: habitIconName(h), color: cbColors.emerald700 }), e("div", { style: { flex: 1, minWidth: 0 } }, e("div", {
+      style: { fontSize: 15, fontWeight: 600, lineHeight: 1.3 }
+    }, h.name), h.type === 'numeric' ? e("div", {
+      style: { fontSize: 13.5, color: cbColors.zinc600 }
+    }, "Meta: ", Number(h.target).toLocaleString(), " ", h.unit) : null), h.type === 'numeric' ? e(React.Fragment, null, e(NumInput, {
       value: log && log.value != null ? log.value : '',
       placeholder: "0",
-      onChange: e => setVal(a, e.target.value),
-      style: {
-        width: 86,
-        padding: '6px 10px',
-        textAlign: 'right'
-      }
-    }) : /*#__PURE__*/React.createElement("button", {
+      'aria-label': h.name,
+      onChange: ev => setVal(a, ev.target.value),
+      style: { width: 86, minHeight: 44, padding: '6px 10px', textAlign: 'right' }
+    }), ok ? e(CbIcon, { name: 'ok', width: 2.4, color: cbColors.emerald700 }) : null) : e("button", {
       onClick: () => toggle(a, h),
-      style: {
-        width: 30,
-        height: 30,
-        borderRadius: 9999,
-        border: '2px solid ' + (ok ? cbColors.emerald500 : cbColors.zinc300),
-        background: ok ? cbColors.emerald500 : cbColors.cardBg,
-        color: '#fff',
-        cursor: 'pointer',
-        fontSize: 14,
-        fontWeight: 700
-      }
-    }, ok ? '✓' : ''));
+      role: 'checkbox',
+      'aria-checked': !!ok,
+      'aria-label': h.name,
+      style: { border: 'none', background: 'none', padding: 7, margin: '0 -7px 0 0', cursor: 'pointer' }
+    }, e(CheckDot, { on: !!ok })));
   }));
+}
+// Círculo de "hecho" que comparten hábitos y comidas.
+function CheckDot({ on }) {
+  return React.createElement("span", {
+    style: { width: 32, height: 32, boxSizing: 'border-box', borderRadius: 9999, border: '2px solid ' + (on ? '#047857' : cbColors.zinc400), background: on ? '#047857' : 'transparent', display: 'flex', alignItems: 'center', justifyContent: 'center' }
+  }, on ? React.createElement(CbIcon, { name: 'ok', size: 18, width: 2.6, color: '#fff' }) : null);
 }
 function CHabits({
   client,
@@ -2751,7 +2443,7 @@ function CHabits({
         fontSize: 13,
         fontWeight: 600
       }
-    }, h.icon, " ", h.name), streak > 0 ? /*#__PURE__*/React.createElement("div", {
+    }, /*#__PURE__*/React.createElement(CbIcon, { name: habitIconName(h), size: 18, color: cbColors.emerald700, style: { display: 'inline-block', verticalAlign: '-4px', marginRight: 6 } }), h.name), streak > 0 ? /*#__PURE__*/React.createElement("div", {
       style: {
         fontSize: 12,
         fontWeight: 700,
@@ -2773,6 +2465,7 @@ function CHabits({
 function CNutrition({
   client
 }) {
+  const [openMeals, setOpenMeals] = React.useState({}); // lo que el paciente abrió o cerró a mano
   const [plan, setPlan] = React.useState(undefined);
   const [menus, setMenus] = React.useState([]);
   const [sel, setSel] = React.useState({});
@@ -2915,7 +2608,7 @@ function CNutrition({
     }
   }, "Cargando\u2026");
   if (!plan) return /*#__PURE__*/React.createElement(Empty, {
-    icon: "\uD83E\uDD57",
+    icon: null,
     title: "Sin plan activo",
     sub: "Tu coach a\xFAn no ha asignado un plan nutricional."
   });
@@ -3140,25 +2833,12 @@ function CNutrition({
     },
     "data-screen-label": "Cliente \xB7 Nutrici\xF3n"
   }, /*#__PURE__*/React.createElement("div", {
-    style: {
-      margin: '4px 4px 0 4px',
-      display: 'flex',
-      justifyContent: 'space-between',
-      alignItems: 'center'
-    }
+    style: { margin: '4px 4px 0 4px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }
   }, /*#__PURE__*/React.createElement("h2", {
-    style: {
-      margin: 0,
-      fontSize: 20,
-      fontWeight: 800
-    }
-  }, "Plan nutricional"), /*#__PURE__*/React.createElement("div", {
-    style: {
-      display: 'flex',
-      alignItems: 'center',
-      gap: 8
-    }
-  }, /*#__PURE__*/React.createElement("button", {
+    style: { margin: 0, fontSize: 24, fontWeight: 800, letterSpacing: '-0.02em', lineHeight: 1.15 }
+  }, "Plan nutricional"), /*#__PURE__*/React.createElement("button", {
+    'aria-label': 'Lista de súper',
+    title: 'Lista de súper',
     onClick: () => {
       const init = {};
       (plan.meals || []).forEach(m => {
@@ -3169,74 +2849,11 @@ function CNutrition({
       setShopOptsSel(init);
       setShopOpen(true);
     },
-    style: {
-      border: '1.5px solid ' + cbColors.emerald300,
-      background: cbColors.emerald50,
-      color: cbColors.emerald700,
-      borderRadius: 9999,
-      padding: '6px 12px',
-      fontSize: 12,
-      fontWeight: 700,
-      cursor: 'pointer',
-      fontFamily: 'inherit',
-      display: 'flex',
-      alignItems: 'center',
-      gap: 5
-    }
-  }, "\uD83D\uDED2 Lista de s\xFAper"), /*#__PURE__*/React.createElement(Badge, {
-    tone: "success",
-    dot: true
-  }, "Activo"))), /*#__PURE__*/React.createElement(FoodPhotoLogger, {
-    client: client,
-    onLogged: () => window.CBS.getNutritionLogs(client.id, CB.TODAY).then(setLogs)
-  }), plan.notes ? /*#__PURE__*/React.createElement(Card, {
-    pad: 14,
-    style: {
-      background: cbColors.violet100,
-      border: '1px solid #DDD6FE'
-    }
+    style: { border: '1px solid ' + cbColors.zinc200, background: cbColors.cardBg, color: cbColors.zinc900, borderRadius: 9999, width: 44, height: 44, padding: 0, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }
+  }, /*#__PURE__*/React.createElement(CbIcon, { name: 'super', size: 21 }))), /*#__PURE__*/React.createElement(Card, {
+    pad: 18,
+    style: { borderRadius: 22 }
   }, /*#__PURE__*/React.createElement("div", {
-    style: {
-      fontSize: 12,
-      color: cbColors.violet600,
-      fontWeight: 700,
-      marginBottom: 4
-    }
-  }, "\uD83D\uDCCC Mensaje de tu coach"), /*#__PURE__*/React.createElement("div", {
-    style: {
-      fontSize: 13.5,
-      color: cbColors.zinc700,
-      lineHeight: 1.5
-    }
-  }, plan.notes)) : null, /*#__PURE__*/React.createElement(Card, {
-    pad: 16
-  }, /*#__PURE__*/React.createElement("div", {
-    style: {
-      display: 'flex',
-      justifyContent: 'space-between',
-      alignItems: 'baseline',
-      marginBottom: 8
-    }
-  }, /*#__PURE__*/React.createElement("div", {
-    style: {
-      fontWeight: 700,
-      fontSize: 14
-    }
-  }, "Progreso de hoy"), /*#__PURE__*/React.createElement("div", {
-    style: {
-      fontSize: 13,
-      fontWeight: 800,
-      color: pctKcal >= 100 ? cbColors.emerald600 : cbColors.zinc700
-    }
-  }, consumed.kcal, " / ", plan.kcal, " kcal", (window.CBS.pendingMealLogsCount ? window.CBS.pendingMealLogsCount() : 0) > 0 ? /*#__PURE__*/React.createElement("div", {
-    style: {
-      fontSize: 10.5,
-      color: cbColors.amber600 || cbColors.amber700,
-      fontWeight: 600,
-      marginTop: 2
-    },
-    title: "Se guardaron en tu tel\xE9fono y se enviar\xE1n solas en cuanto tengas se\xF1al otra vez"
-  }, "\u23F3 ", window.CBS.pendingMealLogsCount(), " comida(s) pendiente(s) de sincronizar") : null)), /*#__PURE__*/React.createElement("div", {
     style: { display: 'flex', alignItems: 'center', gap: 18, marginBottom: 4 }
   }, /*#__PURE__*/(cbActiveStyle === 'constelacion' ? /*#__PURE__*/React.createElement("div", { className: 'morbit-wrap' },
     /*#__PURE__*/React.createElement("div", { className: 'morbit-guide r1' }),
@@ -3249,7 +2866,7 @@ function CNutrition({
       /*#__PURE__*/React.createElement("span", { className: 'n' }, consumed.kcal),
       /*#__PURE__*/React.createElement("span", { className: 'u' }, "KCAL")
     )
-  ) : /*#__PURE__*/React.createElement("svg", { width: 92, height: 92, viewBox: "0 0 108 108", style: { flexShrink: 0 } }, /*#__PURE__*/React.createElement("defs", null, /*#__PURE__*/React.createElement("linearGradient", {
+  ) : /*#__PURE__*/React.createElement("svg", { width: 124, height: 124, viewBox: "0 0 108 108", style: { flexShrink: 0 } }, /*#__PURE__*/React.createElement("defs", null, /*#__PURE__*/React.createElement("linearGradient", {
     id: "cnutriKcalGrad", x1: "0", y1: "0", x2: "1", y2: "1"
   }, /*#__PURE__*/React.createElement("stop", { offset: "0%", stopColor: cbColors.emerald300 }), /*#__PURE__*/React.createElement("stop", { offset: "100%", stopColor: cbColors.emerald600 }))), /*#__PURE__*/React.createElement("circle", {
     cx: 54, cy: 54, r: 44, fill: "none", stroke: cbColors.zinc100, strokeWidth: 10
@@ -3258,9 +2875,9 @@ function CNutrition({
     strokeDasharray: 276.5, strokeDashoffset: 276.5 * (1 - Math.max(0, Math.min(1, pctKcal / 100))),
     transform: "rotate(-90 54 54)", style: { transition: 'stroke-dashoffset .5s ease' }
   }), /*#__PURE__*/React.createElement("text", {
-    x: 54, y: 50, textAnchor: "middle", fontSize: 18, fontWeight: 800, fill: cbColors.zinc900
+    x: 54, y: 52, textAnchor: "middle", fontSize: 23, fontWeight: 800, fill: cbColors.zinc900
   }, consumed.kcal), /*#__PURE__*/React.createElement("text", {
-    x: 54, y: 65, textAnchor: "middle", fontSize: 9, fill: cbColors.zinc500
+    x: 54, y: 66, textAnchor: "middle", fontSize: 11.5, fill: cbColors.zinc600
   }, "de ", plan.kcal, " kcal"))), /*#__PURE__*/React.createElement("div", {
     style: { flex: 1, display: 'flex', flexDirection: 'column', gap: 9 }
   }, [['Proteína', consumed.protein, plan.protein, MACRO_COLORS.protein], ['Carbs', consumed.carbs, plan.carbs, MACRO_COLORS.carbs], ['Grasa', consumed.fat, plan.fat, MACRO_COLORS.fat]].map(r => {
@@ -3274,36 +2891,34 @@ function CNutrition({
       cx: 15, cy: 15, r: 12, fill: "none", stroke: r[3], strokeWidth: 4, strokeLinecap: "round",
       strokeDasharray: 75.4, strokeDashoffset: 75.4 * (1 - rPct), transform: "rotate(-90 15 15)"
     })), /*#__PURE__*/React.createElement("div", {
-      style: { fontSize: 12.5, color: cbColors.zinc900 }
-    }, /*#__PURE__*/React.createElement("strong", { style: { fontWeight: 700 } }, r[1], "g"), " ", /*#__PURE__*/React.createElement("span", {
-      style: { color: cbColors.zinc500 }
-    }, r[0].toLowerCase(), " · de ", r[2], "g")));
+      style: { fontSize: 15, lineHeight: 1.25, color: cbColors.zinc900 }
+    }, /*#__PURE__*/React.createElement("strong", { style: { fontWeight: 700 } }, r[1], " de ", r[2], " g"), /*#__PURE__*/React.createElement("span", {
+      style: { display: 'block', fontSize: 13, color: cbColors.zinc600 }
+    }, r[0].toLowerCase())));
   }))), remaining.kcal > 0 ? /*#__PURE__*/React.createElement("div", {
-    style: {
-      marginTop: 10,
-      fontSize: 12.5,
-      color: cbColors.zinc500,
-      textAlign: 'center'
-    }
+    style: { borderTop: '1px solid ' + cbColors.zinc100, marginTop: 14, paddingTop: 12, fontSize: 14, lineHeight: 1.45, color: cbColors.zinc600 }
   }, "Te faltan ", /*#__PURE__*/React.createElement("b", {
-    style: {
-      color: cbColors.zinc800
-    }
-  }, remaining.kcal, " kcal"), " \xB7 P ", remaining.protein, "g \xB7 C ", remaining.carbs, "g \xB7 G ", remaining.fat, "g") : consumed.kcal > 0 ? /*#__PURE__*/React.createElement("div", {
-    style: {
-      marginTop: 10,
-      fontSize: 12.5,
-      color: cbColors.emerald600,
-      textAlign: 'center',
-      fontWeight: 700
-    }
-  }, "\u2705 \xA1Objetivo del d\xEDa completado!") : null, logError ? /*#__PURE__*/React.createElement("div", {
+    style: { color: cbColors.zinc900 }
+  }, remaining.kcal, " kcal"), ": ", [['proteína', remaining.protein], ['carbs', remaining.carbs], ['grasa', remaining.fat]].map(x => x[1] + ' g de ' + x[0]).join(', ')) : consumed.kcal > 0 ? /*#__PURE__*/React.createElement("div", {
+    style: { display: 'flex', alignItems: 'center', gap: 8, borderTop: '1px solid ' + cbColors.zinc100, marginTop: 14, paddingTop: 12, fontSize: 15, color: cbColors.emerald700, fontWeight: 700 }
+  }, /*#__PURE__*/React.createElement(CbIcon, { name: 'ok', size: 20, width: 2.4 }), "\xA1Objetivo del d\xEDa completado!") : null, (window.CBS.pendingMealLogsCount ? window.CBS.pendingMealLogsCount() : 0) > 0 ? /*#__PURE__*/React.createElement("div", {
+    style: { fontSize: 13.5, color: cbColors.amber700, fontWeight: 600, marginTop: 10 }
+  }, window.CBS.pendingMealLogsCount() === 1 ? '1 comida guardada en tu teléfono. Se enviará sola cuando tengas señal.' : window.CBS.pendingMealLogsCount() + ' comidas guardadas en tu teléfono. Se enviarán solas cuando tengas señal.') : null, logError ? /*#__PURE__*/React.createElement("div", {
     style: { fontSize: 12.5, color: cbColors.red, textAlign: 'center', marginTop: 8, fontWeight: 600 }
   }, logError) : null, /*#__PURE__*/React.createElement(MicroPanel, {
     micros: dayMicros,
     targets: driTargetsFor(cAge, cMale),
     title: "Micronutrientes del d\xEDa"
-  })), (plan.meals || []).map(m => {
+  })), /*#__PURE__*/React.createElement(FoodPhotoLogger, {
+    client: client,
+    onLogged: () => window.CBS.getNutritionLogs(client.id, CB.TODAY).then(setLogs)
+  }), plan.notes ? /*#__PURE__*/React.createElement("div", {
+    style: { padding: '0 6px' }
+  }, /*#__PURE__*/React.createElement("div", {
+    style: { fontSize: 14, color: cbColors.zinc600 }
+  }, "Mensaje de tu coach"), /*#__PURE__*/React.createElement("div", {
+    style: { fontSize: 16, fontWeight: 600, lineHeight: 1.45, whiteSpace: 'pre-wrap' }
+  }, plan.notes)) : null, (plan.meals || []).map(m => {
     const optIdx = sel[m.id] || 0;
     const o = (m.options || [])[optIdx];
     const menu = o ? menuById(optId(o)) : null;
@@ -3325,104 +2940,56 @@ function CNutrition({
       qty: Math.round(it.qty * scale / 5) * 5
     }));
     const logged = loggedMealById(m.id);
+    // Pendiente = abierta con foto grande; ya comida = recogida. Tocar el nombre abre o cierra.
+    const mealOpen = openMeals[m.id] !== undefined ? openMeals[m.id] : !logged;
+    const hasEq = !!(eqData[m.id] && eqData[m.id].some(eq => parseFloat(eq.portions) > 0));
     return /*#__PURE__*/React.createElement(Card, {
       key: m.id,
-      pad: 16,
-      style: {
-        border: logged ? '2px solid ' + cbColors.emerald300 : undefined
-      }
-    }, /*#__PURE__*/React.createElement("div", {
-      style: {
-        display: 'flex',
-        justifyContent: 'space-between',
-        alignItems: 'flex-start',
-        marginBottom: 8,
-        gap: 8
-      }
-    }, /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("div", {
-      style: {
-        fontWeight: 700,
-        fontSize: 14.5
-      }
-    }, m.name, " ", /*#__PURE__*/React.createElement("span", {
-      style: {
-        fontWeight: 400,
-        fontSize: 12,
-        color: cbColors.zinc400
-      }
-    }, "\xB7 ", m.time)), mm ? /*#__PURE__*/React.createElement("div", {
-      style: {
-        fontSize: 12,
-        color: cbColors.zinc500
-      }
-    }, mm.kcal, " kcal \xB7 P ", mm.protein, " \xB7 C ", mm.carbs, " \xB7 G ", mm.fat) : null), /*#__PURE__*/React.createElement("button", {
+      pad: 18,
+      style: { borderRadius: 22, overflow: 'hidden' }
+    }, menu && mealOpen ? /*#__PURE__*/React.createElement(MenuPhoto, {
+      key: 'foto-' + menu.id,
+      menu: menu,
+      height: 176,
+      style: { width: 'calc(100% + 36px)', margin: '-18px -18px 15px' }
+    }) : null, /*#__PURE__*/React.createElement("div", {
+      style: { display: 'flex', alignItems: 'center', gap: 8 }
+    }, /*#__PURE__*/React.createElement("button", {
+      onClick: () => setOpenMeals(prev => ({
+        ...prev,
+        [m.id]: !mealOpen
+      })),
+      'aria-expanded': mealOpen,
+      style: { flex: 1, minWidth: 0, display: 'flex', alignItems: 'center', gap: 12, border: 'none', background: 'none', color: 'inherit', padding: 0, cursor: 'pointer', fontFamily: 'inherit', textAlign: 'left' }
+    }, menu && !mealOpen ? /*#__PURE__*/React.createElement(MenuPhoto, {
+      key: 'mini-' + menu.id,
+      menu: menu,
+      size: 62
+    }) : null, /*#__PURE__*/React.createElement("span", { style: { flex: 1, minWidth: 0 } }, /*#__PURE__*/React.createElement("span", {
+      style: { display: 'block', fontSize: 14, color: cbColors.zinc600 }
+    }, [m.name, m.time].filter(Boolean).join(', '), logged ? ', registrada' : ''), /*#__PURE__*/React.createElement("span", {
+      style: { display: 'block', fontSize: mealOpen ? 18 : 16, fontWeight: 700, lineHeight: 1.25 }
+    }, menu ? menu.name : hasEq ? 'Arma tu comida con equivalentes' : 'Sin menú asignado', customItems ? /*#__PURE__*/React.createElement("span", {
+      style: { fontWeight: 500, fontSize: 13, color: cbColors.zinc600 }
+    }, " (personalizado)") : null))), /*#__PURE__*/React.createElement("button", {
       onClick: () => toggleLog(m),
       disabled: logging === m.id,
-      style: {
-        flexShrink: 0,
-        border: '1.5px solid ' + (logged ? cbColors.emerald500 : cbColors.zinc300),
-        background: logged ? cbColors.emerald500 : cbColors.cardBg,
-        color: logged ? '#fff' : cbColors.zinc500,
-        borderRadius: 9999,
-        padding: '6px 14px',
-        fontSize: 12.5,
-        fontWeight: 700,
-        cursor: 'pointer',
-        fontFamily: 'inherit',
-        whiteSpace: 'nowrap'
-      }
-    }, logging === m.id ? '…' : logged ? '✓ Comido' : 'Marcar')), m.options.length > 1 ? /*#__PURE__*/React.createElement("div", {
-      style: {
-        display: 'flex',
-        gap: 6,
-        marginBottom: 10,
-        flexWrap: 'wrap'
-      }
+      role: 'checkbox',
+      'aria-checked': !!logged,
+      'aria-label': 'Marcar ' + m.name + ' como comido',
+      style: { flexShrink: 0, border: 'none', background: 'none', padding: '6px 0 6px 6px', cursor: 'pointer', opacity: logging === m.id ? 0.4 : 1, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 3, fontFamily: 'inherit', fontSize: 12.5, fontWeight: 600, color: logged ? cbColors.emerald700 : cbColors.zinc600 }
+    }, /*#__PURE__*/React.createElement(CheckDot, { on: !!logged }), logged ? 'Comido' : 'Marcar')), !mealOpen ? null : /*#__PURE__*/React.createElement("div", { style: { marginTop: 12 } }, m.options.length > 1 ? /*#__PURE__*/React.createElement("div", {
+      style: { display: 'flex', gap: 8, marginBottom: 12, flexWrap: 'wrap' }
     }, m.options.map((opt, i) => /*#__PURE__*/React.createElement("button", {
       key: optId(opt),
+      'aria-pressed': i === optIdx,
       onClick: () => setSel({
         ...sel,
         [m.id]: i
       }),
-      style: {
-        border: '1px solid ' + (i === optIdx ? cbColors.emerald500 : cbColors.zinc200),
-        background: i === optIdx ? cbColors.emerald50 : cbColors.cardBg,
-        color: i === optIdx ? cbColors.emerald700 : cbColors.zinc500,
-        borderRadius: 9999,
-        padding: '5px 12px',
-        fontSize: 11.5,
-        fontWeight: 600,
-        cursor: 'pointer',
-        fontFamily: 'inherit'
-      }
+      style: { border: '1.5px solid ' + (i === optIdx ? 'transparent' : cbColors.zinc300), background: i === optIdx ? cbColors.emerald50 : 'transparent', color: i === optIdx ? cbColors.emerald700 : cbColors.zinc700, borderRadius: 9999, minHeight: 44, padding: '0 16px', fontSize: 15, fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit' }
     }, "Opci\xF3n ", i + 1))) : null, menu ? /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("div", {
-      style: {
-        display: 'flex',
-        alignItems: 'center',
-        gap: 10,
-        marginBottom: 6
-      }
-    }, /*#__PURE__*/React.createElement(MenuThumb, {
-      menu: menu,
-      size: 44
-    }), /*#__PURE__*/React.createElement("div", {
-      style: {
-        fontWeight: 600,
-        fontSize: 13.5,
-        color: cbColors.emerald700
-      }
-    }, menu.name, customItems ? /*#__PURE__*/React.createElement("span", {
-      style: {
-        fontWeight: 400,
-        fontSize: 11.5,
-        color: cbColors.zinc400
-      }
-    }, " \xB7 personalizado") : null)), /*#__PURE__*/React.createElement("div", {
-      style: {
-        display: 'flex',
-        flexDirection: 'column',
-        gap: 4
-      }
+      style: { display: 'flex', flexDirection: 'column' }
     }, rowItems.map((it, i) => {
       const fname = it.food ? it.food.name : '—';
       const funit = it.food ? it.food.base_unit : 'g';
@@ -3434,10 +3001,11 @@ function CNutrition({
           display: 'flex',
           justifyContent: 'space-between',
           alignItems: 'baseline',
-          fontSize: 13,
-          color: cbColors.zinc600,
-          padding: '3px 0',
-          borderBottom: i < rowItems.length - 1 ? '1px dashed ' + cbColors.zinc100 : 'none'
+          gap: 12,
+          fontSize: 15,
+          color: cbColors.zinc700,
+          padding: '9px 0',
+          borderTop: '1px solid ' + cbColors.zinc100
         }
       }, /*#__PURE__*/React.createElement("span", null, fname), /*#__PURE__*/React.createElement("span", {
         style: {
@@ -3456,16 +3024,15 @@ function CNutrition({
       }, qty, " ", funit), measure ? /*#__PURE__*/React.createElement("span", {
         style: {
           display: 'block',
-          fontSize: 10.5,
-          color: cbColors.zinc400
+          fontSize: 13,
+          color: cbColors.zinc600
         }
       }, qty, " ", funit) : null));
-    }))) : /*#__PURE__*/React.createElement("div", {
-      style: {
-        fontSize: 12.5,
-        color: cbColors.zinc400
-      }
-    }, "Sin men\xFA asignado"), eqData[m.id] && eqData[m.id].length > 0 ? /*#__PURE__*/React.createElement("div", {
+    })), mm ? /*#__PURE__*/React.createElement("div", {
+      style: { borderTop: '1px solid ' + cbColors.zinc100, paddingTop: 11, fontSize: 14, color: cbColors.zinc600 }
+    }, /*#__PURE__*/React.createElement("b", { style: { color: cbColors.zinc900 } }, mm.kcal, " kcal"), ", ", mm.protein, " g de proteína, ", mm.carbs, " g de carbs, ", mm.fat, " g de grasa") : null) : hasEq ? null : /*#__PURE__*/React.createElement("div", {
+      style: { fontSize: 14, color: cbColors.zinc600 }
+    }, "Tu coach a\xFAn no asigna un men\xFA para esta comida."), eqData[m.id] && eqData[m.id].length > 0 ? /*#__PURE__*/React.createElement("div", {
       style: {
         marginTop: 14,
         borderTop: '1px solid ' + cbColors.zinc100,
@@ -3480,7 +3047,7 @@ function CNutrition({
         textTransform: 'uppercase',
         letterSpacing: '0.04em'
       }
-    }, "\u2696\uFE0F Equivalentes"), /*#__PURE__*/React.createElement("div", {
+    }, "Equivalentes"), /*#__PURE__*/React.createElement("div", {
       style: {
         display: 'flex',
         flexDirection: 'column',
@@ -3522,12 +3089,12 @@ function CNutrition({
           fontWeight: 400,
           color: cbColors.zinc500
         }
-      }, portions, " porci\xF3n", portions !== 1 ? 'es' : '')), /*#__PURE__*/React.createElement("span", {
+      }, portions, portions !== 1 ? " porciones" : " porci\xF3n")), /*#__PURE__*/React.createElement("span", {
         style: {
           color: cbColors.zinc400,
           fontSize: 12
         }
-      }, expanded ? '▲' : '▼', " ", foods.length, " opciones")), expanded && foods.length > 0 ? /*#__PURE__*/React.createElement("div", {
+      }, expanded ? '▲' : '▼', " ", foods.length, foods.length === 1 ? " opci\xF3n" : " opciones")), expanded && foods.length > 0 ? /*#__PURE__*/React.createElement("div", {
         style: {
           borderTop: '1px solid ' + cbColors.zinc100,
           padding: '8px 12px',
@@ -3677,7 +3244,7 @@ function CNutrition({
           fontWeight: 800,
           color: cbColors.emerald700
         }
-      }, "\uD83E\uDDD1\u200D\uD83C\uDF73 Arma tu men\xFA con tus equivalentes"), /*#__PURE__*/React.createElement("span", {
+      }, "Arma tu men\xFA con tus equivalentes"), /*#__PURE__*/React.createElement("span", {
         style: {
           color: cbColors.emerald600,
           fontSize: 12
@@ -3901,7 +3468,7 @@ function CNutrition({
           cursor: 'pointer',
           fontFamily: 'inherit'
         }
-      }, alreadyLogged ? '✓ Registrado — actualizar' : '✓ Registrar esta comida'), /*#__PURE__*/React.createElement("button", {
+      }, alreadyLogged ? 'Registrada. Actualizar' : 'Registrar esta comida'), /*#__PURE__*/React.createElement("button", {
         onClick: clear,
         style: {
           border: 'none',
@@ -3914,10 +3481,10 @@ function CNutrition({
           textDecoration: 'underline'
         }
       }, "Limpiar selecci\xF3n"))) : null) : null);
-    })() : null);
+    })() : null));
   }), extraLogs.length > 0 ? /*#__PURE__*/React.createElement(Card, {
     pad: 14
-  }, /*#__PURE__*/React.createElement(SectionTitle, null, "\uD83D\uDCF7 Comidas extra registradas hoy"), extraLogs.map(l => /*#__PURE__*/React.createElement("div", {
+  }, /*#__PURE__*/React.createElement(SectionTitle, null, "Comidas extra registradas hoy"), extraLogs.map(l => /*#__PURE__*/React.createElement("div", {
     key: l.id,
     style: {
       display: 'flex',
@@ -3955,7 +3522,7 @@ function CNutrition({
     const totalItems = list.length;
     const boughtCount = list.filter(it => shopChecked[it.foodId]).length;
     return /*#__PURE__*/React.createElement(Modal, {
-      title: "\uD83D\uDED2 Lista de s\xFAper",
+      title: "Lista de s\xFAper",
       onClose: () => setShopOpen(false),
       footer: /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("span", {
         style: {
@@ -4379,7 +3946,7 @@ function CTraining({
         color: cbColors.zinc500,
         marginTop: 2
       }
-    }, day.exercises.length, " ejercicios \xB7 ", day.exercises.reduce((a, e) => a + (e.sets || 0), 0), " series", day.estDurationMin ? ' · ≈' + day.estDurationMin + ' min' : '')), /*#__PURE__*/React.createElement("span", {
+    }, day.exercises.length, day.exercises.length === 1 ? " ejercicio \xB7 " : " ejercicios \xB7 ", day.exercises.reduce((a, e) => a + (e.sets || 0), 0), " series", day.estDurationMin ? ' · ≈' + day.estDurationMin + ' min' : '')), /*#__PURE__*/React.createElement("span", {
       style: {
         color: cbColors.zinc400,
         fontSize: 13
@@ -4864,14 +4431,21 @@ function SessionLoggerSupa({
   const [sessionDone, setSessionDone] = React.useState(false);
   const [sessionSummary, setSessionSummary] = React.useState(null);
 
-  // Progreso: sets con al menos peso o reps registrados
+  // Progreso: solo cuentan las series que el paciente marcó como hechas. El peso y el RIR
+  // vienen sugeridos, así que tenerlos llenos NO significa que la serie se haya hecho.
   const principalExercises = day.exercises.filter(dx => dx.section !== 'calentamiento' && dx.section !== 'enfriamiento');
   const completedSets = principalExercises.reduce((total, dx) => {
-    return total + (rows[dx.id] || []).filter(r => r.weightKg !== '' || r.reps !== '').length;
+    return total + (rows[dx.id] || []).filter(r => r.done).length;
   }, 0);
+  // Series sin marcar en las que el paciente sí escribió algo: también se guardan, tal cual.
+  const typedOnly = principalExercises.reduce((total, dx) => total + (rows[dx.id] || []).filter(r => !r.done && r.typed).length, 0);
   const totalSets = principalExercises.reduce((total, dx) => total + (dx.sets || 1), 0);
   const progressPct = totalSets > 0 ? Math.round(completedSets / totalSets * 100) : 0;
+  // Series ya guardadas que hoy no tienen renglón (el coach quitó una serie o cambió el ejercicio).
+  // Al guardar se reescribe la sesión completa, así que se vuelven a mandar para no perderlas.
+  const orphanSets = React.useRef([]);
   React.useEffect(() => {
+    orphanSets.current = [];
     const init = {};
     day.exercises.filter(dx => dx.section !== 'calentamiento' && dx.section !== 'enfriamiento').forEach(dx => {
       init[dx.id] = Array.from({
@@ -4881,7 +4455,8 @@ function SessionLoggerSupa({
         weightKg: dx.weightRef ?? '',
         reps: '',
         rir: dx.rir ?? '',
-        velocityMs: ''
+        velocityMs: '',
+        done: false
       }));
     });
     window.CBS.getWorkoutLog(day.id, week, client.id).then(async log => {
@@ -4904,18 +4479,38 @@ function SessionLoggerSupa({
         setNotes(log.notes || '');
         setCardioMinState(log.cardio_min ?? '');
         setCardioRpeState(log.cardio_rpe ?? '');
+        const used = new Set();
+        const timesSeen = {}; // el mismo ejercicio puede venir dos veces en el día
         day.exercises.forEach(dx => {
-          const mine = log.sets.filter(s => s.exercise_id === dx.exerciseId).sort((a, b) => a.set_number - b.set_number);
+          if (!init[dx.id]) return;
+          const nth = timesSeen[dx.exerciseId] || 0;
+          timesSeen[dx.exerciseId] = nth + 1;
+          const mine = log.sets.filter(s => s.exercise_id === dx.exerciseId);
           // init solo trae ejercicios del bloque principal: si el mismo ejercicio también está en el
           // calentamiento, ese renglón no tiene series que llenar (antes tronaba aquí).
-          if (mine.length && init[dx.id]) init[dx.id] = init[dx.id].map((r, i) => mine[i] ? {
-            setNumber: i + 1,
-            weightKg: mine[i].weight_kg ?? '',
-            reps: mine[i].reps ?? '',
-            rir: mine[i].rir ?? '',
-            velocityMs: mine[i].velocity_ms ?? ''
-          } : r);
+          // Se empata por NÚMERO de serie (no por posición): pueden faltar series intermedias
+          // porque solo se guardan las hechas.
+          init[dx.id] = init[dx.id].map(r => {
+            const saved = mine.filter(m => m.set_number === r.setNumber)[nth];
+            if (saved) used.add(saved);
+            return saved ? {
+              setNumber: r.setNumber,
+              weightKg: saved.weight_kg ?? '',
+              reps: saved.reps ?? '',
+              rir: saved.rir ?? '',
+              velocityMs: saved.velocity_ms ?? '',
+              done: true
+            } : r;
+          });
         });
+        orphanSets.current = log.sets.filter(x => !used.has(x)).map(x => ({
+          exerciseId: x.exercise_id,
+          setNumber: x.set_number,
+          weightKg: x.weight_kg ?? '',
+          reps: x.reps ?? '',
+          rir: x.rir ?? '',
+          velocityMs: x.velocity_ms ?? ''
+        }));
         setSavedAt(Date.now());
       } else {
         // Sesión nueva: sugerir la carga usada la última vez en cada ejercicio (lee los propios
@@ -4979,7 +4574,11 @@ function SessionLoggerSupa({
         const d = JSON.parse(localStorage.getItem(DRAFT_KEY) || 'null');
         if (d && d.at && Date.now() - d.at < 3 * 60 * 60 * 1000 && d.rows) {
           Object.keys(d.rows).forEach(k => {
-            if (init[k]) init[k] = d.rows[k];
+            // Un borrador de la versión anterior no trae "done": se deduce de lo guardado o las reps.
+            if (init[k]) init[k] = d.rows[k].map((r, i) => r.done === undefined ? {
+              ...r,
+              done: !!(init[k][i] && init[k][i].done) || r.reps !== '' && r.reps != null
+            } : r);
           });
           if (d.sessionRpe !== undefined && d.sessionRpe !== '') setSessionRpe(d.sessionRpe);
           if (d.durationMin !== undefined && d.durationMin !== '') setDurationMin(d.durationMin);
@@ -5002,7 +4601,7 @@ function SessionLoggerSupa({
     }
     dirty.current = false; // lo que se teclee durante el envío lo vuelve a marcar
     const sets = [];
-    day.exercises.filter(dx => dx.section !== 'calentamiento' && dx.section !== 'enfriamiento').forEach(dx => (snap.rows[dx.id] || []).forEach(r => sets.push({
+    day.exercises.filter(dx => dx.section !== 'calentamiento' && dx.section !== 'enfriamiento').forEach(dx => (snap.rows[dx.id] || []).filter(r => r.done || r.typed).forEach(r => sets.push({
       exerciseId: dx.exerciseId,
       setNumber: r.setNumber,
       weightKg: r.weightKg,
@@ -5010,6 +4609,7 @@ function SessionLoggerSupa({
       rir: r.rir,
       velocityMs: r.velocityMs
     })));
+    sets.push(...orphanSets.current);
     const res = await window.CBS.saveWorkoutSession(client.id, program.coach_id, program.id, day.id, week, {
       date: CB.TODAY,
       sessionRpe: snap.sessionRpe,
@@ -5076,11 +4676,66 @@ function SessionLoggerSupa({
       ...rows,
       [dxId]: rows[dxId].map((r, i) => i === idx ? {
         ...r,
-        [field]: value
+        [field]: value,
+        // Escribir las reps ya dice que la serie se hizo: se marca sola.
+        ...(field === 'reps' && value !== '' ? { done: true } : null),
+        // "typed" = lo escribió el paciente (no venía sugerido): se guarda aunque no lleve palomita.
+        // Quitar la palomita a mano sí la descarta: es una decisión suya.
+        typed: field === 'done' ? false : value !== '' || !!r.typed
       } : r)
     });
     dirty.current = true;
   };
+  // Intervalos (sistemas energéticos): no tienen renglones que llenar, se marcan completos.
+  const isBlockDone = dx => (rows[dx.id] || []).length > 0 && rows[dx.id].every(r => r.done);
+  const toggleBlockDone = dx => {
+    const next = !isBlockDone(dx);
+    setRows({
+      ...rows,
+      [dx.id]: (rows[dx.id] || []).map(r => ({ ...r, done: next }))
+    });
+    dirty.current = true;
+  };
+  const doneButton = (dx, r, i, dark) => /*#__PURE__*/React.createElement("button", {
+    type: 'button',
+    role: 'checkbox',
+    'aria-checked': !!r.done,
+    'aria-label': 'Serie ' + r.setNumber + ' de ' + dx.name + ' hecha',
+    onClick: () => setCell(dx.id, i, 'done', !r.done),
+    style: {
+      width: 44,
+      height: 44,
+      padding: 0,
+      borderRadius: 12,
+      border: '2px solid ' + (r.done ? '#047857' : dark ? '#64748B' : cbColors.zinc400),
+      background: r.done ? '#047857' : 'transparent',
+      color: '#fff',
+      fontSize: 20,
+      fontWeight: 800,
+      lineHeight: 1,
+      cursor: 'pointer',
+      fontFamily: 'inherit'
+    }
+  }, r.done ? '\u2713' : '');
+  const blockDoneButton = (dx, dark) => /*#__PURE__*/React.createElement("button", {
+    type: 'button',
+    role: 'checkbox',
+    'aria-checked': isBlockDone(dx),
+    onClick: () => toggleBlockDone(dx),
+    style: {
+      width: '100%',
+      minHeight: 44,
+      marginTop: 8,
+      borderRadius: 12,
+      border: '2px solid ' + (isBlockDone(dx) ? '#047857' : dark ? '#64748B' : cbColors.zinc400),
+      background: isBlockDone(dx) ? '#047857' : 'transparent',
+      color: isBlockDone(dx) || dark ? '#fff' : cbColors.zinc700,
+      fontSize: 14,
+      fontWeight: 700,
+      cursor: 'pointer',
+      fontFamily: 'inherit'
+    }
+  }, isBlockDone(dx) ? '\u2713 Hecho' : 'Marcar como hecho');
   const velocityZoneOf = dx => velocityZones.find(z => z.id === dx.velocityZone);
   const velocityFmtRange = (min, max) => min != null && max != null ? min + '\u2013' + max : min != null ? '\u2265' + min : max != null ? '\u2264' + max : '--';
   const velocityTargetLine = dx => {
@@ -5255,6 +4910,8 @@ function SessionLoggerSupa({
       alert('Antes de terminar, completa el RPE de la sesión y la duración real — le ayudan mucho a tu coach a ajustar tu plan.');
       return;
     }
+    const missing = totalSets - completedSets;
+    if (missing > 0 && !window.confirm((completedSets === 0 ? 'No marcaste ninguna serie como hecha.' : 'Te ' + (missing === 1 ? 'falta 1 serie' : 'faltan ' + missing + ' series') + ' por marcar.') + (typedOnly > 0 ? ' En ' + typedOnly + (typedOnly === 1 ? ' escribiste datos sin marcarla' : ' escribiste datos sin marcarlas') + ': se guarda' + (typedOnly === 1 ? '' : 'n') + ' como est\u00e1' + (typedOnly === 1 ? '' : 'n') + '.' : '') + ' Las que no tocaste no se guardan. \u00bfTerminar as\u00ed?')) return;
     if (timer.current) clearTimeout(timer.current); // el guardado de aquí ya incluye lo que iba a autoguardar
     setBusy(true);
     const ok = await persist(false);
@@ -5268,7 +4925,7 @@ function SessionLoggerSupa({
     if (ok) {
       // Calcular resumen
       const totalKg = principalExercises.reduce((t, dx) => {
-        return t + (rows[dx.id] || []).reduce((s, r) => s + (parseFloat(r.weightKg) || 0) * (parseInt(r.reps) || 0), 0);
+        return t + (rows[dx.id] || []).filter(r => r.done).reduce((s, r) => s + (parseFloat(r.weightKg) || 0) * (parseInt(r.reps) || 0), 0);
       }, 0);
       setSessionSummary({
         dayName: day.name,
@@ -5522,12 +5179,12 @@ function SessionLoggerSupa({
     }, '\u{1F525} ' + techniqueSummaryCB(dx)) : null, dx.pillar !== 'sistemas_energeticos' ? /*#__PURE__*/React.createElement("div", {
       style: {
         display: 'grid',
-        gridTemplateColumns: dx.velocityZone ? '40px 1fr 1fr 1fr 1fr' : '40px 1fr 1fr 1fr',
+        gridTemplateColumns: dx.velocityZone ? '28px 1fr 1fr 1fr 1fr 44px' : '28px 1fr 1fr 1fr 44px',
         gap: 8,
         alignItems: 'center',
         marginBottom: 12
       }
-    }, (dx.velocityZone ? ['Set', 'Peso', 'Reps', 'RIR', 'm/s'] : ['Set', 'Peso', 'Reps', 'RIR']).map(h => /*#__PURE__*/React.createElement("div", {
+    }, (dx.velocityZone ? ['Set', 'Peso', 'Reps', 'RIR', 'm/s', 'Hecha'] : ['Set', 'Peso', 'Reps', 'RIR', 'Hecha']).map(h => /*#__PURE__*/React.createElement("div", {
       key: h,
       onClick: h === 'Peso' ? () => toggleUnit(dx.id) : undefined,
       title: h === 'Peso' ? 'Cambiar a ' + (getUnit(dx.id) === 'kg' ? 'libras' : 'kilos') + ' solo para este ejercicio' : undefined,
@@ -5614,7 +5271,7 @@ function SessionLoggerSupa({
         width: '100%',
         fontFamily: 'inherit'
       }
-    }) : null, velocitySetWarning(dx, i) ? /*#__PURE__*/React.createElement("div", {
+    }) : null, doneButton(dx, r, i, true), velocitySetWarning(dx, i) ? /*#__PURE__*/React.createElement("div", {
       style: {
         gridColumn: '1/-1',
         fontSize: 11.5,
@@ -5624,11 +5281,12 @@ function SessionLoggerSupa({
       }
     }, velocitySetWarning(dx, i)) : null)), dx.velocityZone ? /*#__PURE__*/React.createElement("div", {
       style: {
+        gridColumn: '1/-1',
         fontSize: 11,
         color: '#94A3B8',
         marginBottom: 10
       }
-    }, velocityTargetLine(dx)) : null) : null, /*#__PURE__*/React.createElement("button", {
+    }, velocityTargetLine(dx)) : null) : blockDoneButton(dx, true), /*#__PURE__*/React.createElement("button", {
       onClick: () => startRest(dx.restSec || 90),
       style: {
         width: '100%',
@@ -5788,7 +5446,7 @@ function SessionLoggerSupa({
       fontSize: 12,
       color: cbColors.zinc500
     }
-  }, "Semana ", week, " \xB7 registra lo que de verdad hiciste"))), savedAt ? (queuedOffline ? /*#__PURE__*/React.createElement("span", {
+  }, "Semana ", week, " \xB7 marca \u2713 cada serie que hagas"))), savedAt ? (queuedOffline ? /*#__PURE__*/React.createElement("span", {
     style: {
       fontSize: 11,
       color: cbColors.amber600 || cbColors.amber700,
@@ -5991,7 +5649,7 @@ function SessionLoggerSupa({
   }), dx.pillar !== 'sistemas_energeticos' ? /*#__PURE__*/React.createElement("div", {
     style: {
       display: 'grid',
-      gridTemplateColumns: dx.velocityZone ? '34px 1fr 1fr 1fr 1fr' : '34px 1fr 1fr 1fr',
+      gridTemplateColumns: dx.velocityZone ? '22px 1fr 1fr 1fr 1fr 44px' : '26px 1fr 1fr 1fr 44px',
       gap: 6,
       alignItems: 'center'
     }
@@ -6030,7 +5688,14 @@ function SessionLoggerSupa({
       color: cbColors.zinc400,
       textTransform: 'uppercase'
     }
-  }, "m/s") : null, (rows[dx.id] || []).map((r, i) => /*#__PURE__*/React.createElement(React.Fragment, {
+  }, "m/s") : null, /*#__PURE__*/React.createElement("span", {
+    style: {
+      fontSize: 10.5,
+      color: cbColors.zinc400,
+      textTransform: 'uppercase',
+      textAlign: 'center'
+    }
+  }, "Hecha"), (rows[dx.id] || []).map((r, i) => /*#__PURE__*/React.createElement(React.Fragment, {
     key: i
   }, /*#__PURE__*/React.createElement("span", {
     style: {
@@ -6067,7 +5732,7 @@ function SessionLoggerSupa({
       padding: '6px 7px',
       fontSize: 13
     }
-  }) : null, velocitySetWarning(dx, i) ? /*#__PURE__*/React.createElement("div", {
+  }) : null, doneButton(dx, r, i, false), velocitySetWarning(dx, i) ? /*#__PURE__*/React.createElement("div", {
     style: {
       gridColumn: '1/-1',
       fontSize: 11,
@@ -6077,11 +5742,12 @@ function SessionLoggerSupa({
     }
   }, velocitySetWarning(dx, i)) : null)), dx.velocityZone ? /*#__PURE__*/React.createElement("div", {
     style: {
+        gridColumn: '1/-1',
       fontSize: 10.5,
       color: cbColors.zinc400,
       marginTop: 6
     }
-  }, velocityTargetLine(dx)) : null) : null, /*#__PURE__*/React.createElement("div", {
+  }, velocityTargetLine(dx)) : null) : blockDoneButton(dx, false), /*#__PURE__*/React.createElement("div", {
     style: {
       display: 'flex',
       gap: 10,
@@ -6341,6 +6007,7 @@ function SessionLoggerSupa({
 function WaterTracker({
   target
 }) {
+  const e = React.createElement;
   const key = 'water_' + CB.TODAY;
   const [ml, setMl] = React.useState(() => {
     try {
@@ -6349,103 +6016,55 @@ function WaterTracker({
       return 0;
     }
   });
-  const add = amount => {
-    const next = Math.min(ml + amount, target * 1.5);
+  // Lo que había antes de cada toque, para que "Deshacer" quite solo el último y no todo el día.
+  const [past, setPast] = React.useState(() => {
+    try {
+      return JSON.parse(localStorage.getItem(key + '_antes') || '[]');
+    } catch {
+      return [];
+    }
+  });
+  const save = (next, nextPast) => {
     setMl(next);
+    setPast(nextPast);
     try {
       localStorage.setItem(key, String(next));
+      localStorage.setItem(key + '_antes', JSON.stringify(nextPast));
     } catch {}
   };
-  const reset = () => {
-    setMl(0);
-    try {
-      localStorage.removeItem(key);
-    } catch {}
+  const add = amount => {
+    const next = Math.min(ml + amount, target * 1.5);
+    if (next !== ml) save(next, [...past, ml]);
   };
+  const undo = () => save(past.length ? past[past.length - 1] : 0, past.slice(0, -1));
   const pct = Math.min(100, Math.round(ml / target * 100));
   const done = ml >= target;
-  return /*#__PURE__*/React.createElement(Card, {
-    pad: 14
-  }, /*#__PURE__*/React.createElement("div", {
-    style: {
-      display: 'flex',
-      justifyContent: 'space-between',
-      alignItems: 'center',
-      marginBottom: 10
-    }
-  }, /*#__PURE__*/React.createElement("div", {
-    style: {
-      display: 'flex',
-      alignItems: 'center',
-      gap: 8
-    }
-  }, /*#__PURE__*/React.createElement("span", {
-    style: {
-      fontSize: 22
-    }
-  }, "\uD83D\uDCA7"), /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("div", {
-    style: {
-      fontWeight: 700,
-      fontSize: 15,
-      color: done ? '#3B82F6' : cbColors.zinc800
-    }
-  }, (ml / 1000).toFixed(1), " / ", (target / 1000).toFixed(1), " L"), /*#__PURE__*/React.createElement("div", {
-    style: {
-      fontSize: 11,
-      color: cbColors.zinc400
-    }
-  }, "hidrataci\xF3n de hoy \xB7 ", pct, "%"))), done ? /*#__PURE__*/React.createElement(Badge, {
-    tone: "success"
-  }, "\u2705 Meta cumplida") : null), /*#__PURE__*/React.createElement("div", {
-    style: {
-      height: 8,
-      background: cbColors.zinc100,
-      borderRadius: 9999,
-      marginBottom: 12,
-      overflow: 'hidden'
-    }
-  }, /*#__PURE__*/React.createElement("div", {
-    style: {
-      height: '100%',
-      width: pct + '%',
-      background: '#3B82F6',
-      borderRadius: 9999,
-      transition: 'width 0.3s'
-    }
-  })), /*#__PURE__*/React.createElement("div", {
-    style: {
-      display: 'flex',
-      gap: 8,
-      flexWrap: 'wrap'
-    }
-  }, [250, 500, 750].map(amt => /*#__PURE__*/React.createElement("button", {
+  const liters = v => (v / 1000).toFixed(2).replace(/0$/, '');
+  return e(Card, {
+    pad: 18,
+    style: { borderRadius: 22 }
+  }, e("div", {
+    style: { display: 'flex', alignItems: 'center', gap: 12, minHeight: 32 }
+  }, e(CbIcon, { name: 'gota', size: 24, color: cbColors.emerald700 }), e("div", { style: { flex: 1 } }, e("div", {
+    style: { fontSize: 17, fontWeight: 700, color: cbColors.zinc900 }
+  }, liters(ml), " de ", liters(target), " L"), e("div", {
+    style: { fontSize: 13.5, color: cbColors.zinc600 }
+  }, done ? 'Meta de agua cumplida' : 'Agua de hoy, ' + pct + '%')), ml > 0 ? e("button", {
+    onClick: undo,
+    'aria-label': 'Quitar lo último que registré',
+    title: 'Deshacer',
+    style: { width: 44, height: 44, padding: 0, margin: '-6px -10px -6px 0', border: 'none', background: 'none', color: cbColors.zinc600, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }
+  }, e(CbIcon, { name: 'deshacer', size: 20 })) : null), e("div", {
+    style: { height: 8, background: cbColors.zinc100, borderRadius: 9999, margin: '14px 0', overflow: 'hidden' }
+  }, e("div", {
+    style: { height: '100%', width: pct + '%', background: '#10B981', borderRadius: 9999, transition: 'width 0.3s' }
+  })), e("div", {
+    style: { display: 'flex', gap: 8 }
+  }, [250, 500, 750].map(amt => e("button", {
     key: amt,
     onClick: () => add(amt),
-    style: {
-      flex: 1,
-      border: '1.5px solid #BFDBFE',
-      background: cbColors.blue100,
-      color: cbColors.blue700,
-      borderRadius: 10,
-      padding: '8px 4px',
-      fontSize: 13,
-      fontWeight: 700,
-      cursor: 'pointer',
-      fontFamily: 'inherit'
-    }
-  }, "+", amt, " ml")), /*#__PURE__*/React.createElement("button", {
-    onClick: reset,
-    style: {
-      border: '1px solid ' + cbColors.zinc200,
-      background: cbColors.cardBg,
-      color: cbColors.zinc400,
-      borderRadius: 10,
-      padding: '8px 10px',
-      fontSize: 12,
-      cursor: 'pointer',
-      fontFamily: 'inherit'
-    }
-  }, "\u21BA")));
+    style: { flex: 1, minHeight: 44, padding: 0, border: 'none', borderRadius: 9999, background: cbColors.emerald50, color: cbColors.emerald700, fontSize: 15, fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit' }
+  }, "+", amt, " ml"))));
 }
 function CProgress({
   client,

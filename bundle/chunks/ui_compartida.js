@@ -38,7 +38,8 @@ const CB_LIGHT_COLORS = {
   cardBg: '#fff',
   cardBorder: '1px solid transparent',
   cardShadow: '0 2px 8px rgba(0,0,0,0.06)',
-  inputBg: '#fff'
+  inputBg: '#fff',
+  modalBg: '#fff' // siempre sólido: cardBg es translúcido en Pulso/Constelación
 };
 const CB_DARK_COLORS = {
   emerald50: '#173C2D',
@@ -77,7 +78,8 @@ const CB_DARK_COLORS = {
   cardBg: '#132720',
   cardBorder: '1px solid rgba(255,255,255,0.08)',
   cardShadow: 'none',
-  inputBg: '#132720'
+  inputBg: '#132720',
+  modalBg: '#132720'
 };
 // Identidades visuales opcionales (independientes del tema claro/oscuro) — el
 // paciente las elige en el switch junto al botón de tema. Ambas son de fondo
@@ -95,7 +97,8 @@ const CB_STYLE_PULSO = {
   red: '#FF6B6B', red100: '#3D1616', red300: '#8A3535', red700: '#FFADAD',
   orange: '#FFB454',
   cardBg: 'rgba(18,38,31,.72)', cardBorder: '1px solid rgba(180,255,220,.16)',
-  cardShadow: 'none', inputBg: 'rgba(18,38,31,.6)'
+  cardShadow: 'none', inputBg: 'rgba(18,38,31,.6)',
+  modalBg: '#0E1D18'
 };
 const CB_STYLE_CONSTELACION = {
   emerald50: '#0E2229', emerald100: '#123540', emerald300: '#6FE8DC',
@@ -108,7 +111,8 @@ const CB_STYLE_CONSTELACION = {
   red: '#FF6B6B', red100: '#3D1616', red300: '#8A3535', red700: '#FFADAD',
   orange: '#FFB454',
   cardBg: 'rgba(13,22,32,.72)', cardBorder: '1px solid rgba(76,224,212,.22)',
-  cardShadow: 'none', inputBg: 'rgba(13,22,32,.6)'
+  cardShadow: 'none', inputBg: 'rgba(13,22,32,.6)',
+  modalBg: '#0D1620'
 };
 const CB_STYLES = { pulso: CB_STYLE_PULSO, constelacion: CB_STYLE_CONSTELACION };
 // Objeto mutable: Card/Btn/inputs y todo lo demás leen cbColors.X en cada render,
@@ -1176,8 +1180,13 @@ function FillExpedienteGate({
 }
 
 
+// Renglón de menú (hoja del paciente). Es función porque cbColors cambia con el tema.
+function cbMenuRowStyle() {
+  return { display: 'flex', alignItems: 'center', gap: 12, width: '100%', minHeight: 54, padding: 0, border: 'none', borderBottom: '1px solid ' + cbColors.zinc100, background: 'none', color: cbColors.zinc900, fontSize: 16, fontWeight: 600, fontFamily: 'inherit', textAlign: 'left', cursor: 'pointer' };
+}
 function PushBell({
-  userId
+  userId,
+  row
 }) {
   const [status, setStatus] = React.useState('checking');
   const [busy, setBusy] = React.useState(false);
@@ -1203,6 +1212,15 @@ function PushBell({
     if (error) alert('No se pudieron activar las notificaciones: ' + error);
   };
   const label = status === 'granted' ? 'Notificaciones activadas' : status === 'denied' ? 'Notificaciones bloqueadas — actívalas desde los ajustes del navegador' : 'Activar notificaciones';
+  if (row) return /*#__PURE__*/React.createElement("button", {
+    onClick: activar,
+    disabled: status === 'denied' || busy,
+    style: { ...cbMenuRowStyle(), cursor: status === 'denied' ? 'default' : 'pointer' }
+  }, /*#__PURE__*/React.createElement(CbIcon, { name: 'campana', color: cbColors.emerald700 }), /*#__PURE__*/React.createElement("span", { style: { flex: 1 } }, "Notificaciones", status === 'denied' ? /*#__PURE__*/React.createElement("span", {
+    style: { display: 'block', fontSize: 13, fontWeight: 500, color: cbColors.zinc600 }
+  }, "Bloqueadas. Actívalas en los ajustes de tu navegador.") : null), status === 'denied' ? null : /*#__PURE__*/React.createElement("span", {
+    style: { fontSize: 14, fontWeight: 500, color: cbColors.zinc600 }
+  }, busy ? 'Activando…' : status === 'granted' ? 'Activadas' : 'Activar'));
   return /*#__PURE__*/React.createElement("button", {
     onClick: activar,
     title: label,
@@ -1512,7 +1530,8 @@ function Modal({
   }, /*#__PURE__*/React.createElement("div", {
     onClick: e => e.stopPropagation(),
     style: {
-      background: '#fff',
+      background: cbColors.modalBg,
+      color: cbColors.zinc900,
       borderRadius: 20,
       width: '100%',
       maxWidth: width,
@@ -1583,6 +1602,7 @@ function Tabs({
       borderRadius: 9999,
       padding: 4,
       overflowX: 'auto',
+      maxWidth: '100%',
       ...style
     }
   }, tabs.map(t => /*#__PURE__*/React.createElement("button", {
@@ -1615,12 +1635,12 @@ function Empty({
       padding: '36px 20px',
       color: cbColors.zinc500
     }
-  }, /*#__PURE__*/React.createElement("div", {
+  }, icon ? /*#__PURE__*/React.createElement("div", {
     style: {
       fontSize: 34,
       marginBottom: 8
     }
-  }, icon), /*#__PURE__*/React.createElement("div", {
+  }, icon) : null, /*#__PURE__*/React.createElement("div", {
     style: {
       fontWeight: 700,
       color: cbColors.zinc700,
@@ -2672,8 +2692,148 @@ function MenuThumb({
     size: size
   });
 }
+/* ── Iconos de línea (reemplazan a los emojis en las pantallas del paciente) ── */
+const CB_ICONS = {
+  hoy: '<path d="M3 11.5 12 4l9 7.5"/><path d="M5.5 10v9a1 1 0 0 0 1 1H9v-6h6v6h2.5a1 1 0 0 0 1-1v-9"/>',
+  nutricion: '<path d="M12 21c-4-3-7-6.500-7-10.500A5 5 0 0 1 12 6a5 5 0 0 1 7 4.500C19 14.500 16 18 12 21z"/><path d="M12 6c0-2 1-3.500 2.500-4"/>',
+  entreno: '<path d="M3 9.500v5M6 7v10M18 7v10M21 9.500v5M6 12h12"/>',
+  habitos: '<path d="m4 12 5 5 11-11"/>',
+  progreso: '<path d="M4 19V10M11 19V4M18 19v-7"/>',
+  armar: '<path d="M14.700 6.300a4 4 0 0 1-5.500 5.400L4.800 16"/><path d="m4.800 16 3.200 3.200 4.900-4.900"/><path d="M17.700 9.300 19 8l-3-3-1.300 1.300"/>',
+  ok: '<path d="m5 12.500 4.500 4.500L19.500 7"/>',
+  mensaje: '<path d="M4 5.500h16v11h-9l-4 3.500v-3.500H4z"/>',
+  racha: '<path d="M12 21c-3.900 0-6.500-2.600-6.500-6.200 0-4.300 4.500-6 4.500-11.300 3.700 1.700 5.200 4.700 4.900 7.300 1-.4 1.600-1.200 1.900-2.200 1.200 1.700 1.700 3.700 1.700 6.200 0 3.600-2.600 6.200-6.500 6.200z"/>',
+  gota: '<path d="M12 3.500c4 4.700 6 7.900 6 10.800a6 6 0 0 1-12 0c0-2.900 2-6.100 6-10.800z"/>',
+  peso: '<rect x="4" y="4" width="16" height="16" rx="4"/><path d="M8 10.500a5.500 5.500 0 0 1 8 0M12 12.500l1.500-3"/>',
+  luna: '<path d="M20 14.500A8.500 8.500 0 1 1 9.500 4a6.500 6.500 0 0 0 10.500 10.500z"/>',
+  sol: '<circle cx="12" cy="12" r="4.500"/><path d="M12 2.500v2M12 19.500v2M4.200 4.200l1.400 1.400M18.400 18.400l1.400 1.400M2.500 12h2M19.500 12h2M4.200 19.800l1.400-1.400M18.400 5.600l1.400-1.400"/>',
+  pasos: '<circle cx="13" cy="4.500" r="1.800"/><path d="M12.500 8.500 11 14l3.500 3 1 4M11 14l-2 7M12.500 8.500 9 10.500 8 13.500M12.500 8.500l2.500 3 3 .8"/>',
+  hoja: '<path d="M5 19c0-9 5-14 15-14 0 10-5 14.500-12 13M5 19c2-4.500 5-7 9-8.500"/>',
+  celular: '<rect x="7" y="3" width="10" height="18" rx="2.500"/><path d="M4 4l16 16"/>',
+  checkin: '<rect x="5" y="4" width="14" height="17" rx="2.500"/><path d="M9 3v3M15 3v3M9 11h6M9 15h4"/>',
+  pago: '<rect x="3" y="5.500" width="18" height="13" rx="2.500"/><path d="M3 10h18"/>',
+  ir: '<path d="m9.500 6 6 6-6 6"/>',
+  abajo: '<path d="m6 9.500 6 6 6-6"/>',
+  arriba: '<path d="m6 14.500 6-6 6 6"/>',
+  camara: '<path d="M3.500 7.500h4L9 5h6l1.500 2.500h4v11.500h-17z"/><circle cx="12" cy="13" r="3.500"/>',
+  super: '<path d="M3 4.500h2.500l2.300 10.500h9.700l2-7.500H6.200"/><circle cx="9.500" cy="19" r="1.300"/><circle cx="16" cy="19" r="1.300"/>',
+  huevo: '<path d="M12 3.500c3.500 0 6.500 5.500 6.500 9.800a6.500 6.500 0 0 1-13 0c0-4.300 3-9.800 6.500-9.800z"/><circle cx="12" cy="13.500" r="2.600"/>',
+  deshacer: '<path d="M5 5v5h5M5.500 10a7.500 7.500 0 1 1-1 5"/>',
+  trofeo: '<path d="M8 4h8v6a4 4 0 0 1-8 0zM8 5.500H4.500c0 3 1.200 4.500 3.700 4.800M16 5.500h3.500c0 3-1.200 4.500-3.700 4.800M12 14v3.500M8.500 20h7M9.500 20c0-1.500 1-2.500 2.500-2.500s2.500 1 2.500 2.500"/>',
+  meta: '<circle cx="12" cy="12" r="8.500"/><circle cx="12" cy="12" r="3.500"/>',
+  campana: '<path d="M6 16.500V11a6 6 0 0 1 12 0v5.500l1.500 1.500h-15zM10 20.500h4"/>',
+  estilo: '<path d="M12 3.500a8.500 8.500 0 1 0 0 17c1.500 0 2-1 1.600-2.200-.5-1.500.3-2.800 1.900-2.800h2.300a2.700 2.700 0 0 0 2.700-2.700C20.500 7.300 16.700 3.500 12 3.500z"/><path d="M8 11h.01M11 7.500h.01M15.500 8.500h.01"/>',
+  salir: '<path d="M10 4.500H5.500v15H10M14 8l4 4-4 4M18 12H9.500"/>',
+  foto: '<rect x="3.500" y="5" width="17" height="14" rx="2.500"/><path d="m4 17 5-5 4 4 2.500-2.500 4.500 4"/><circle cx="15.500" cy="9.500" r="1.200"/>',
+  reloj: '<circle cx="12" cy="12" r="8.500"/><path d="M12 7.500V12l3 2"/>'
+};
+function CbIcon({ name, size = 22, width = 1.8, color = 'currentColor', style }) {
+  return React.createElement("svg", {
+    'aria-hidden': true, width: size, height: size, viewBox: "0 0 24 24", fill: "none", stroke: color,
+    strokeWidth: width, strokeLinecap: "round", strokeLinejoin: "round",
+    style: { display: 'block', flexShrink: 0, ...style },
+    dangerouslySetInnerHTML: { __html: CB_ICONS[name] || CB_ICONS.meta }
+  });
+}
+// El emoji que el coach eligió para cada hábito se conserva en la base; aquí solo se
+// traduce a un icono de línea según el nombre (o el emoji, si el nombre no dice nada).
+function habitIconName(habit) {
+  const n = ((habit && habit.name || '') + ' ' + (habit && habit.icon || '')).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  const rules = [
+    [/pantalla|celular|telefono|redes|📱|📵/, 'celular'],
+    [/dorm|sueno|descans|acost|😴|🛌|🌙|💤/, 'luna'],
+    [/agua|hidrat|💧|🥤|🚰/, 'gota'],
+    [/pasos|camin|correr|cardio|🚶|🏃|👟/, 'pasos'],
+    [/entren|pesas|gimnasio|gym|fuerza|estir|movilidad|🏋|💪|🧘/, 'entreno'],
+    [/verdura|ensalada|fibra|vegetal|🥦|🥗|🥬/, 'hoja'],
+    [/fruta|🍎|🍏/, 'nutricion'],
+    [/protein|huevo|🥚|🍳|🍗/, 'huevo'],
+    [/\bsol\b|☀|🌞/, 'sol'],
+    [/pesar|bascula|⚖/, 'peso'],
+    [/hora|⏰|🕐/, 'reloj']
+  ];
+  const hit = rules.find(r => r[0].test(n));
+  return hit ? hit[1] : 'meta';
+}
+
+/* ── Fotos de los menús ── */
+// Fotos generales por tipo de platillo (Flickr, CC BY 2.0: se pueden usar en una app comercial
+// dando crédito visible; el crédito está en el menú del paciente, "Créditos de las fotos").
+const MENU_PHOTO_CREDITS = [
+  ['huevos', 'Huevos', 'with wind', 'withwind/14779959371'],
+  ['ensalada', 'Ensalada', 'Jo', 'jshontz/7494193586'],
+  ['pollo', 'Pollo', 'mosespreciado', 'mosespreciado/6870393191'],
+  ['carne', 'Carne', 'elizaraxi', '65186679@N07/8964022389'],
+  ['pescado', 'Pescado', 'Los viajes del Cangrejo', 'viajescangrejo/5803156942'],
+  ['cereal', 'Arroz', 'Crosa', 'facing-my-life/6406627091'],
+  ['pasta', 'Pasta', 'kae71463', '75231152@N00/7363568644'],
+  ['fruta', 'Fruta', 'Janine', 'geishabot/3450345363'],
+  ['batido', 'Licuado', 'Naotake Murayama', 'naotakem/16377511966'],
+  ['sopa', 'Sopa', 'vmiramontes', 'vmiramontes/4749614836'],
+  ['sandwich', 'Sándwich', 'Jessica Spengler', 'wordridden/242059846'],
+  ['avena', 'Avena', 'John Patrick Robichaud', 'troismarteaux/2389634441'],
+  ['tacos', 'Tacos', 'Steve Dunham', 'dunham/5098845132']
+];
+// Qué foto general le toca a un menú: primero el tipo que eligió el coach; si no hay, el
+// platillo que se nombra PRIMERO ("Ensalada de atún" es ensalada, "Pollo con ensalada" es pollo).
+function menuPhotoKey(menu) {
+  if (!menu) return 'ensalada';
+  if (menu.dish_type && MENU_PHOTO_CREDITS.some(c => c[0] === menu.dish_type)) return menu.dish_type;
+  const n = (menu.name || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  const rules = [
+    ['tacos', /\b(taco|tostada|quesadilla|burrito|enchilada|fajita|sope|chilaquil|flauta|enfrijolada|tlacoyo|gordita)/],
+    ['batido', /\b(licuado|batido|smoothie|shake|malteada)/],
+    ['sopa', /\b(sopa|caldo|pozole|menudo|crema de (?!cacahuate|almendra|mani|avellana))/],
+    ['ensalada', /\bensalada/],
+    ['sandwich', /\b(sandwich|wrap|torta|pan\b|baguette|hamburguesa|molletes?|bagel)/],
+    ['huevos', /\b(huevo|omelet|claras?\b)/],
+    ['pasta', /\b(pasta|espagueti|spaghetti|fideo|lasana|macarron)/],
+    ['avena', /\b(avena|granola|yogur|cereal)/],
+    ['cereal', /\b(arroz|quinoa)/],
+    ['pollo', /\b(pollo|pavo|pechuga)/],
+    ['pescado', /\b(pescado|salmon|atun|camaron|tilapia|ceviche|sardina|mojarra)/],
+    ['carne', /\b(res\b|carne|arrachera|bistec|cerdo|lomo|birria|carnitas|milanesa|picadillo)/],
+    ['fruta', /\b(fruta|manzana|platano|papaya|mango|pina\b|sandia|melon|fresa|pera\b)/]
+  ];
+  // La foto de pescado es una tostada: sirve también para tacos y tostadas del mar.
+  if (/\b(taco|tostada|ceviche)/.test(n) && /\b(atun|pescado|camaron|salmon|tilapia|ceviche)/.test(n)) return 'pescado';
+  let best = null;
+  rules.forEach(([key, re]) => {
+    const m = re.exec(n);
+    if (m && (!best || m.index < best.at)) best = { key, at: m.index };
+  });
+  if (best) return best.key;
+  return menu.slot === 'Desayuno' ? 'huevos' : menu.slot === 'Colación' ? 'fruta' : 'ensalada';
+}
+// Foto grande (height) o miniatura (size) de un menú: la que subió el coach o, si no hay o no
+// carga, la general de su tipo, que se avisa como "Foto de referencia".
+function MenuPhoto({ menu, height, size, style }) {
+  const own = menu && menu.image_url;
+  const [failed, setFailed] = React.useState(0);
+  const step = own ? failed : failed + 1;
+  if (step > 1) return null;
+  return React.createElement("div", {
+    style: { position: 'relative', flexShrink: 0, overflow: 'hidden', background: cbColors.zinc100, width: size || '100%', height: size || height, borderRadius: size ? 16 : 0, ...style }
+  }, React.createElement("img", {
+    key: step,
+    src: step === 0 ? own : 'bundle/fotos/' + menuPhotoKey(menu) + '.webp',
+    alt: size ? '' : step === 0 ? 'Foto de ' + menu.name : 'Foto de referencia',
+    loading: 'lazy',
+    decoding: 'async',
+    onError: () => setFailed(f => f + 1),
+    style: { display: 'block', width: '100%', height: '100%', objectFit: 'cover' }
+  }), !size && step === 1 ? React.createElement("span", {
+    style: { position: 'absolute', right: 10, bottom: 10, background: 'rgba(12,24,18,.72)', color: '#fff', fontSize: 12, fontWeight: 600, borderRadius: 9999, padding: '4px 10px' }
+  }, "Foto de referencia") : null);
+}
 Object.assign(window, {
   cbColors,
+  CbIcon,
+  habitIconName,
+  MenuPhoto,
+  menuPhotoKey,
+  MENU_PHOTO_CREDITS,
+  cbMenuRowStyle,
   Btn,
   Badge,
   Card,
