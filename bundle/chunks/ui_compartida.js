@@ -1227,15 +1227,20 @@ function PushBell({
     disabled: status === 'denied' || busy,
     style: {
       border: '1px solid ' + cbColors.zinc200,
-      background: status === 'granted' ? cbColors.emerald50 : '#fff',
+      background: status === 'granted' ? cbColors.emerald50 : 'transparent',
+      color: status === 'granted' ? cbColors.emerald700 : cbColors.zinc600,
       borderRadius: 9999,
-      width: 38,
-      height: 38,
+      width: 36,
+      height: 36,
+      padding: 0,
+      display: 'inline-flex',
+      alignItems: 'center',
+      justifyContent: 'center',
       cursor: status === 'denied' ? 'default' : 'pointer',
       fontSize: 15,
       opacity: status === 'denied' ? 0.5 : 1
     }
-  }, status === 'granted' ? "\uD83D\uDD14" : "\uD83D\uDD15");
+  }, /*#__PURE__*/React.createElement(CbIcon, { name: status === 'granted' ? 'campana' : 'campanaOff', size: 17 }));
 }
 function PBar({
   value,
@@ -1336,33 +1341,35 @@ function Stat({
   delta
 }) {
   return /*#__PURE__*/React.createElement(Card, {
-    pad: 16,
+    pad: 14,
     style: {
       display: 'flex',
-      gap: 12,
+      gap: 10,
       alignItems: 'center',
       minWidth: 0
     }
   }, /*#__PURE__*/React.createElement("div", {
     style: {
-      width: 40,
-      height: 40,
+      width: 36,
+      height: 36,
       borderRadius: 12,
       background: tone || cbColors.emerald50,
       display: 'flex',
       alignItems: 'center',
       justifyContent: 'center',
       fontSize: 19,
+      color: cbColors.emerald700,
       flexShrink: 0
     }
-  }, icon), /*#__PURE__*/React.createElement("div", {
+  }, cbIconOrText(icon, 20)), /*#__PURE__*/React.createElement("div", {
     style: {
       minWidth: 0
     }
   }, /*#__PURE__*/React.createElement("div", {
     style: {
-      fontSize: 19,
+      fontSize: 18,
       fontWeight: 800,
+      flexWrap: 'wrap',
       color: cbColors.zinc900,
       lineHeight: 1.15,
       display: 'flex',
@@ -1379,9 +1386,7 @@ function Stat({
     style: {
       fontSize: 12,
       color: cbColors.zinc500,
-      whiteSpace: 'nowrap',
-      overflow: 'hidden',
-      textOverflow: 'ellipsis'
+      lineHeight: 1.3
     }
   }, label)));
 }
@@ -1638,9 +1643,11 @@ function Empty({
   }, icon ? /*#__PURE__*/React.createElement("div", {
     style: {
       fontSize: 34,
-      marginBottom: 8
+      marginBottom: 8,
+      display: 'flex',
+      justifyContent: 'center'
     }
-  }, icon) : null, /*#__PURE__*/React.createElement("div", {
+  }, cbIconOrText(icon, 32)) : null, /*#__PURE__*/React.createElement("div", {
     style: {
       fontWeight: 700,
       color: cbColors.zinc700,
@@ -2726,8 +2733,28 @@ const CB_ICONS = {
   salir: '<path d="M10 4.500H5.500v15H10M14 8l4 4-4 4M18 12H9.500"/>',
   foto: '<rect x="3.500" y="5" width="17" height="14" rx="2.500"/><path d="m4 17 5-5 4 4 2.500-2.500 4.500 4"/><circle cx="15.500" cy="9.500" r="1.200"/>',
   play: '<path d="M8.500 6v12l9.500-6z" fill="currentColor"/>',
-  reloj: '<circle cx="12" cy="12" r="8.500"/><path d="M12 7.500V12l3 2"/>'
+  reloj: '<circle cx="12" cy="12" r="8.500"/><path d="M12 7.500V12l3 2"/>',
+  // Panel del coach
+  clientes: '<circle cx="9" cy="8" r="3.200"/><path d="M3.500 20c0-3.600 2.500-6 5.500-6s5.500 2.400 5.500 6"/><path d="M16 5.200a3 3 0 0 1 0 5.800M20.500 20c0-3-1.700-5.200-4-5.800"/>',
+  persona: '<circle cx="12" cy="8" r="3.700"/><path d="M5 20.500c0-4 3-6.500 7-6.500s7 2.500 7 6.500"/>',
+  ajustes: '<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>',
+  mas: '<path d="M4 7h16M4 12h16M4 17h16"/>',
+  alerta: '<path d="M12 4 2.800 19.500h18.400z"/><path d="M12 10v4.500M12 17h.01"/>',
+  calendario: '<rect x="3.500" y="5" width="17" height="15.500" rx="2.500"/><path d="M3.500 10h17M8 3v4M16 3v4"/>',
+  expediente: '<path d="M6 3.500h8l4.500 4.500v12.500H6z"/><path d="M14 3.500V8h4.500M9 12.500h6M9 16h6"/>',
+  rayo: '<path d="M13 3 5.500 13.500H12L11 21l7.500-10.500H12z"/>',
+  cambiar: '<path d="M4 9h14l-3.500-3.500M20 15H6l3.500 3.500"/>',
+  editar: '<path d="M4.500 19.500l1-4L16 5l3 3L8.500 18.500zM14 7l3 3"/>',
+  borrar: '<path d="M4.500 7h15M9.500 7V4.500h5V7M6.500 7l1 13h9l1-13M10 11v5.500M14 11v5.500"/>',
+  copiar: '<rect x="8.500" y="8.500" width="11.500" height="11.500" rx="2.500"/><path d="M15.500 5.500v-1h-11v11h1"/>',
+  volver: '<path d="M19 12H5.500M11 6l-6 6 6 6"/>',
+  cerrar: '<path d="M6 6l12 12M18 6 6 18"/>',
+  campanaOff: '<path d="M6 16.500V11a6 6 0 0 1 12 0v5.500l1.500 1.500h-15zM10 20.500h4M4 4l16 16"/>'
 };
+// Stat y Empty reciben el nombre de un icono de línea; cualquier otro texto se pinta tal cual.
+function cbIconOrText(icon, size) {
+  return typeof icon === 'string' && CB_ICONS[icon] ? /*#__PURE__*/React.createElement(CbIcon, { name: icon, size: size }) : icon;
+}
 function CbIcon({ name, size = 22, width = 1.8, color = 'currentColor', style }) {
   return React.createElement("svg", {
     'aria-hidden': true, width: size, height: size, viewBox: "0 0 24 24", fill: "none", stroke: color,
