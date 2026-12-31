@@ -2861,12 +2861,181 @@ function AdmProgresoGlobal({
 }
 
 /* ── Seguimiento (bandeja) ── */
+/* ── Objetivo privado y tendencia de peso (solo coach) ──
+   Compara el peso real contra el rango del objetivo y revisa el registro de comidas ANTES de
+   sugerir calorías. Nunca cambia un plan: el coach decide y aplica desde el check-in.
+   `base`: 'estudio' = rango publicado; 'propuesta' = falta que Azael lo valide. */
+const CB_OBJETIVOS = [
+  { id: 'perder_peso', label: 'Perder peso', min: -1, max: -0.5, base: 'estudio', nota: 'Ritmo más alto. 0.5 a 1% por semana, recomendado en fisicoculturistas (Helms 2014).' },
+  { id: 'perder_grasa', label: 'Perder grasa y cuidar músculo', min: -0.7, max: -0.4, base: 'propuesta', nota: 'Cerca de 0.7% cuidó mejor la masa magra que ir más rápido (Garthe 2011). El límite de 0.4% es propuesta.' },
+  { id: 'recomposicion', label: 'Recomposición', min: -0.25, max: 0.25, base: 'propuesta', nota: 'La báscula casi no se mueve: guíate también por cintura y fuerza. El rango es propuesta.' },
+  { id: 'ganar_musculo', label: 'Ganar músculo', min: 0.25, max: 0.5, base: 'estudio', nota: '0.25 a 0.5% por semana; menos en avanzados (Iraki 2019).' },
+  { id: 'mantener', label: 'Mantener peso', min: -0.25, max: 0.25, base: 'propuesta', nota: 'El rango es propuesta.' }
+];
+// Pendientes de validar por Azael. Se pueden cambiar en cada paciente.
+const CB_AJUSTE = { semanas: 2, ajuste_min: 100, ajuste_max: 200, piso: { Masculino: 1500, Femenino: 1200 }, registro: 5 / 7, coincide: 0.1, pesajes: 4 };
+function cbTargetFull(t, sex) {
+  const o = CB_OBJETIVOS.find(x => x.id === t.objetivo);
+  if (!o) return null;
+  const n = (v, d) => v == null || v === '' || isNaN(Number(v)) ? d : Number(v);
+  return { ...t, o, min: n(t.ritmo_min, o.min), max: n(t.ritmo_max, o.max), semanas: n(t.semanas, CB_AJUSTE.semanas), aMin: n(t.ajuste_min, CB_AJUSTE.ajuste_min), aMax: n(t.ajuste_max, CB_AJUSTE.ajuste_max), piso: n(t.piso_kcal, CB_AJUSTE.piso[sex] || 1500) };
+}
+// Junta lo pesado en la app y lo escrito en el check-in: { fecha: kg }.
+function cbPesosPorFecha(checkins, weights, today) {
+  const byDate = {};
+  checkins.forEach(c => { if (parseFloat(c.weight) > 0) byDate[c.week_date] = parseFloat(c.weight); });
+  weights.forEach(w => { if (parseFloat(w.value) > 0) byDate[w.date] = parseFloat(w.value); });
+  Object.keys(byDate).forEach(k => { if (k > today) delete byDate[k]; });
+  return byDate;
+}
+const cbDias = (a, b) => Math.round((new Date(b + 'T12:00:00') - new Date(a + 'T12:00:00')) / 864e5);
+const cbPct = n => (n > 0 ? '+' : '') + (Math.round(n * 100) / 100 || 0) + '%';
+/* `d` = datos de getCoachWeek. Regresa { full, pesos, ritmo, comida, meta, estado } donde
+   estado = { tone: 'info'|'ok'|'warn', titulo, texto, delta }. delta solo existe si hay sugerencia. */
+function cbAnalizaObjetivo(p, target, d, today) {
+  const full = target && cbTargetFull(target, p.sex);
+  if (!full) return null;
+  const mine = k => d[k].filter(r => r.patient_id === p.id);
+  const plan = (p.services || 'ambos') !== 'entreno' ? mine('plans')[0] || null : null;
+  const desde = [CB.addDays(today, -27), full.ultimo_ajuste, plan && plan.start_date].filter(x => x && x <= today).sort().pop();
+  const byDate = cbPesosPorFecha(mine('checkins'), mine('weights'), today);
+  const pesos = Object.keys(byDate).filter(x => x >= desde).sort().map(date => ({ date, kg: byDate[date] }));
+  const out = { full, desde, pesos, ritmo: null, comida: null, meta: null, estado: null };
+  const fin = (tone, titulo, texto, delta) => { out.estado = { tone, titulo, texto, delta: delta || 0 }; return out; };
+
+  // Comidas: de `desde` a ayer (hoy no ha terminado). Un día sin registro no son cero calorías.
+  if (plan) {
+    const comidas = d.planMeals.filter(m => m.nutrition_plan_id === plan.id), logs = mine('meals');
+    let dias = 0, completos = 0, kcalPlan = 0, extras = 0, conKcal = 0;
+    for (let f = desde; f < today; f = CB.addDays(f, 1)) {
+      dias++;
+      const day = logs.filter(l => l.date === f);
+      const delPlan = comidas.map(m => day.find(l => l.plan_meal_id ? l.plan_meal_id === m.id : l.meal_name === m.name));
+      extras += day.filter(l => !delPlan.includes(l)).reduce((a, l) => a + (l.kcal || 0), 0);
+      if (!comidas.length || !delPlan.every(Boolean)) continue;
+      completos++;
+      if (delPlan.every(l => l.kcal > 0)) { conKcal++; kcalPlan += delPlan.reduce((a, l) => a + l.kcal, 0); }
+    }
+    out.comida = { dias, completos, extras: Math.round(extras), kcal: conKcal ? Math.round(kcalPlan / conKcal) : null, meta: plan.kcal || null };
+  }
+
+  // Ritmo: pendiente de todos los pesajes, no la resta del primero y el último.
+  const span = pesos.length ? cbDias(pesos[0].date, pesos[pesos.length - 1].date) : 0;
+  const enough = pesos.length >= CB_AJUSTE.pesajes && span >= full.semanas * 7 - 3;
+  const ultimo = pesos.length ? pesos[pesos.length - 1].kg : null;
+  if (enough) {
+    const xs = pesos.map(w => cbDias(pesos[0].date, w.date)), mx = xs.reduce((a, b) => a + b, 0) / xs.length, my = pesos.reduce((a, w) => a + w.kg, 0) / pesos.length;
+    const kgSem = xs.reduce((a, x, i) => a + (x - mx) * (pesos[i].kg - my), 0) / xs.reduce((a, x) => a + (x - mx) ** 2, 0) * 7;
+    out.ritmo = { kg: kgSem, pct: kgSem / my * 100, media: my };
+  }
+  if (full.meta_kg && full.meta_fecha && full.meta_fecha > today && ultimo) {
+    const sem = cbDias(today, full.meta_fecha) / 7, kg = (full.meta_kg - ultimo) / sem, pct = kg / ultimo * 100;
+    out.meta = { falta: full.meta_kg - ultimo, sem, kg, pct, kcal: kg * 7700 / 7, exige: full.o.max <= 0 && pct < full.min || full.o.min > 0 && pct > full.max };
+  }
+
+  const edad = CB.ageFrom(p.birth_date), imc = p.height_cm && ultimo ? ultimo / (p.height_cm / 100) ** 2 : null;
+  if (full.sin_sugerencias) return fin('info', 'Sugerencias apagadas', 'Tú las apagaste para este paciente. La tendencia se sigue mostrando.');
+  if (edad != null && edad < 18) return fin('info', 'Menor de edad: revisar a mano', 'No se sugieren calorías a menores de 18.');
+  if (imc && imc < 18.5 && full.min < 0) return fin('warn', 'Bajo peso: revisar a mano', 'Su IMC es ' + imc.toFixed(1) + '. No se sugiere bajar calorías.');
+  if (!enough) return fin('info', 'Faltan pesajes para ver la tendencia', 'Lleva ' + pesos.length + (pesos.length === 1 ? ' pesaje' : ' pesajes') + ' desde el ' + CB.fmtDate(desde) + '. Hacen falta ' + CB_AJUSTE.pesajes + ' en unas ' + full.semanas + ' semanas.');
+
+  const r = out.ritmo.pct;
+  if (r >= full.min && r <= full.max) return fin('ok', 'Va en su rango', 'No hace falta mover calorías.');
+  const bajo = r < full.min; // pesa menos de lo buscado: baja de más o no sube
+  const que = full.max <= 0 ? (bajo ? 'Baja más rápido de lo buscado' : r > 0 ? 'Está subiendo y buscas que baje' : 'Baja más lento de lo buscado') : full.min > 0 ? (bajo ? (r < 0 ? 'Está bajando y buscas que suba' : 'Sube más lento de lo buscado') : 'Sube más rápido de lo buscado') : bajo ? 'Está bajando' : 'Está subiendo';
+  if (!plan || !out.comida.meta) return fin('warn', que, 'No tiene un plan de nutrición activo con calorías, así que solo se muestra la tendencia.');
+  const c = out.comida;
+  if (!c.dias || c.completos / c.dias < CB_AJUSTE.registro) return fin('warn', que + ', pero falta registro', 'Tiene ' + c.completos + ' de ' + c.dias + ' días con todas sus comidas. Pregúntale primero si está siguiendo el plan; todavía no conviene mover calorías.');
+  if (c.kcal && Math.abs(c.kcal - c.meta) / c.meta > CB_AJUSTE.coincide) return fin('warn', que + ', y lo registrado no coincide con la meta', 'Sus días completos suman unas ' + c.kcal + ' kcal y la meta es ' + c.meta + '. Revisa las porciones de los menús antes de mover la meta.');
+  const objetivoPct = bajo ? full.min : full.max;
+  const bruto = Math.abs(objetivoPct - r) / 100 * out.ritmo.media * 7700 / 7;
+  const delta = (bajo ? 1 : -1) * Math.round(Math.min(full.aMax, Math.max(full.aMin, bruto)) / 10) * 10;
+  if (delta < 0 && c.meta + delta < full.piso) return fin('warn', que, 'Bajar calorías lo dejaría por debajo de tu mínimo de ' + full.piso + ' kcal. Considera pasos, entrenamiento o más tiempo.');
+  return fin('warn', que, 'Registra bien y coincide con la meta. Antes de decidir, pregunta por porciones, extras y pasos.', delta);
+}
+const cbKcalTxt = n => (n > 0 ? '+' : '') + n + ' kcal';
+function CoachTarget({ client, coachId, checkins, onUse }) {
+  const [t, setT] = React.useState(undefined); // undefined = cargando, null = sin objetivo
+  const [data, setData] = React.useState(null);
+  const [err, setErr] = React.useState(null);
+  const [f, setF] = React.useState(null); // formulario abierto
+  const [busy, setBusy] = React.useState(false);
+  const load = async () => {
+    setErr(null);
+    const [a, b] = await Promise.all([window.CBS.getCoachTargets([client.id]), window.CBS.getCoachWeek([client.id], CB.addDays(CB.TODAY, -27))]);
+    if (a.missing) return setErr('missing');
+    if (a.error || b.error) return setErr(a.error || b.error);
+    setData(b.data); setT(a.rows[0] || null);
+  };
+  React.useEffect(() => {
+    load();
+    window.addEventListener('cb-kcal-aplicadas', load);
+    return () => window.removeEventListener('cb-kcal-aplicadas', load);
+  }, [client.id]);
+  const head = cbE("div", { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10, marginBottom: 10 } }, cbE("div", null, cbE("div", { style: { fontWeight: 700, fontSize: 15 } }, "Objetivo y tendencia de peso"), cbE("div", { style: { fontSize: 12, color: cbColors.zinc500, marginTop: 2 } }, "Solo lo ves tú. No llega al celular del paciente.")), t && !f ? cbE(Btn, { size: 'sm', variant: 'outline', onClick: () => setF({ ...t }) }, "Editar") : null);
+  const wrap = (...kids) => cbE("div", { 'data-objetivo': client.id }, cbE(Card, { pad: 16 }, head, ...kids));
+  const small = { fontSize: 12.5, color: cbColors.zinc500, lineHeight: 1.45 };
+  if (err === 'missing') return wrap(cbE("div", { role: 'alert', style: small }, "Falta crear la tabla del objetivo en Supabase. Lo demás funciona igual."));
+  if (err) return wrap(cbE("div", { role: 'alert', style: { ...small, marginBottom: 10 } }, "No se pudo leer el objetivo o los registros. No significa que falten. " + err), cbE(Btn, { size: 'sm', onClick: load }, "Reintentar"));
+  if (t === undefined) return wrap(cbE("div", { style: small }, "Cargando…"));
+
+  if (!t || f) {
+    const v = f || {}, o = CB_OBJETIVOS.find(x => x.id === v.objetivo);
+    const set = (k, x) => setF({ ...v, [k]: x });
+    const num = (k, label, ph, step) => cbE(Field, { label }, cbE(NumInput, { value: v[k] ?? '', placeholder: String(ph), step: step || 1, onChange: e => set(k, e.target.value) }));
+    const save = async () => {
+      const full = cbTargetFull(v, client.sex);
+      if (full.min >= full.max) return alert('En el rango por semana, el primer número debe ser menor que el segundo. Por ejemplo: -1 y -0.5.');
+      if (full.aMin <= 0 || full.aMin > full.aMax) return alert('Revisa el tamaño del ajuste: el menor debe ser mayor que cero y no pasar del mayor.');
+      if (full.semanas < 1 || full.semanas > 8) return alert('Las semanas de espera van de 1 a 8.');
+      if (!!v.meta_kg !== !!v.meta_fecha) return alert('Para la meta, escribe el peso y la fecha, o deja los dos vacíos.');
+      setBusy(true);
+      const res = await window.CBS.saveCoachTarget(client.id, v);
+      setBusy(false);
+      if (res.error) return alert('No se guardó: ' + res.error);
+      setF(null); load();
+    };
+    const grid = { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))', gap: 10, marginTop: 12 };
+    return wrap(
+      cbE(Field, { label: "¿Qué busca este paciente?" }, cbE(Select, { value: v.objetivo || '', onChange: e => setF({ ...v, objetivo: e.target.value, ritmo_min: null, ritmo_max: null }), options: (v.objetivo ? [] : [['', 'Elegir…']]).concat(CB_OBJETIVOS.map(x => [x.id, x.label])) })),
+      o ? cbE(React.Fragment, null,
+        cbE("div", { style: { ...small, marginTop: 6 } }, o.nota, " ", cbE("b", null, o.base === 'estudio' ? 'Rango de estudios.' : 'Pendiente de validar.')),
+        cbE("div", { style: grid }, num('meta_kg', "Peso meta (kg, opcional)", 'Ej. 60', 0.1), cbE(Field, { label: "Fecha meta (opcional)" }, cbE(TextInput, { type: 'date', value: v.meta_fecha || '', onChange: e => set('meta_fecha', e.target.value) }))),
+        cbE("details", { style: { marginTop: 12 } }, cbE("summary", { style: { fontSize: 13, fontWeight: 600, cursor: 'pointer', padding: '6px 0' } }, "Ajustar números para este paciente"),
+          cbE("div", { style: small }, "Cambio de peso por semana, en % de su peso. Negativo es bajar. Vacío usa el número en gris."),
+          cbE("div", { style: grid }, num('ritmo_min', "Desde (%)", o.min, 0.05), num('ritmo_max', "Hasta (%)", o.max, 0.05)),
+          cbE("div", { style: { ...small, marginTop: 12 } }, "Estos cuatro están pendientes de que los valides:"),
+          cbE("div", { style: grid }, num('semanas', "Semanas de espera", CB_AJUSTE.semanas), num('ajuste_min', "Ajuste menor (kcal)", CB_AJUSTE.ajuste_min, 10), num('ajuste_max', "Ajuste mayor (kcal)", CB_AJUSTE.ajuste_max, 10), num('piso_kcal', "Mínimo (kcal)", CB_AJUSTE.piso[client.sex] || 1500, 50))),
+        cbE("label", { style: { display: 'flex', gap: 8, alignItems: 'flex-start', fontSize: 13, lineHeight: 1.45, marginTop: 12 } }, cbE("input", { type: 'checkbox', checked: !!v.sin_sugerencias, onChange: e => set('sin_sugerencias', e.target.checked), style: { marginTop: 3 } }), cbE("span", null, "No sugerir calorías a este paciente (embarazo, lactancia, trastorno alimentario, enfermedad renal, insulina u otra razón)")),
+        cbE("div", { style: { display: 'flex', gap: 8, marginTop: 14 } }, cbE(Btn, { size: 'sm', disabled: busy, onClick: save }, busy ? 'Guardando…' : 'Guardar'), t ? cbE(Btn, { size: 'sm', variant: 'outline', onClick: () => setF(null) }, "Cancelar") : null)) : null);
+  }
+
+  const a = cbAnalizaObjetivo(client, t, data, CB.TODAY);
+  if (!a) return wrap(cbE("div", { style: small }, "El objetivo guardado no se reconoce. Toca Editar y elige uno."));
+  const row = (label, value, sub) => cbE("div", { key: label, style: { display: 'flex', justifyContent: 'space-between', gap: 12, padding: '7px 0', borderTop: '1px solid ' + cbColors.zinc100, fontSize: 13.5 } }, cbE("span", { style: { color: cbColors.zinc500 } }, label), cbE("span", { style: { textAlign: 'right' } }, cbE("b", null, value), sub ? cbE("div", { style: { fontSize: 12, color: cbColors.zinc500 } }, sub) : null));
+  const st = a.estado, c = a.comida, m = a.meta;
+  const tone = { ok: [cbColors.emerald50, cbColors.emerald700], warn: [cbColors.amber100, cbColors.amber700], info: [cbColors.zinc50, cbColors.zinc600] }[st.tone];
+  const notas = [];
+  if (st.tone === 'warn' && client.sex === 'Femenino') notas.push('El ciclo menstrual puede mover cerca de 0.5 kg de agua. Compara con la misma fase si puedes.');
+  if (st.tone === 'warn' && a.ritmo && a.ritmo.pct < a.full.min && a.full.max <= 0) notas.push('Al empezar un plan, parte de la bajada es agua.');
+  const ck = (checkins || [])[0];
+  if (st.delta < 0 && ck && ck.week_date >= CB.addDays(CB.TODAY, -10) && (ck.scores.hambre >= 4 || ck.scores.fatiga >= 4)) notas.push('En su último check-in reportó ' + [ck.scores.hambre >= 4 ? 'hambre' : '', ck.scores.fatiga >= 4 ? 'fatiga' : ''].filter(Boolean).join(' y ') + ' alta. Piénsalo antes de bajar.');
+  return wrap(
+    row('Objetivo', a.full.o.label, 'Busca de ' + cbPct(a.full.min) + ' a ' + cbPct(a.full.max) + ' por semana'),
+    row('Tendencia real', a.ritmo ? cbPct(a.ritmo.pct) + ' por semana' : 'Sin datos suficientes', a.ritmo ? (a.ritmo.kg > 0 ? '+' : '') + a.ritmo.kg.toFixed(2) + ' kg por semana, ' + a.pesos.length + ' pesajes desde el ' + CB.fmtDate(a.pesos[0].date) : null),
+    c ? row('Días con todas sus comidas', c.completos + ' de ' + c.dias, c.extras ? 'Más ' + c.extras + ' kcal de extras registrados' : null) : null,
+    c && c.meta ? row('Calorías', c.meta + ' indicadas', c.kcal ? c.kcal + ' en días completos, según los menús marcados' : null) : null,
+    m ? row('Meta', Number(a.full.meta_kg) + ' kg el ' + CB.fmtDate(a.full.meta_fecha), 'Pide ' + cbPct(m.pct) + ' por semana, unas ' + Math.abs(Math.round(m.kcal / 10) * 10) + ' kcal ' + (m.kcal < 0 ? 'menos' : 'más') + ' al día de las que gasta (aproximado)' + (m.exige ? '. Es más rápido que su rango.' : '')) : null,
+    cbE("div", { role: 'status', style: { background: tone[0], color: tone[1], borderRadius: 12, padding: '10px 12px', marginTop: 10, fontSize: 13.5, lineHeight: 1.45 } }, cbE("b", null, st.titulo), cbE("div", null, st.texto), st.delta ? cbE("div", { style: { marginTop: 6 } }, "Posible ajuste: ", cbE("b", null, cbKcalTxt(st.delta)), " al día (" + c.meta + " → " + (c.meta + st.delta) + "). Es un cálculo aproximado; tú decides.") : null),
+    notas.map((n, i) => cbE("div", { key: i, style: { ...small, marginTop: 8 } }, n)),
+    st.delta ? (ck ? cbE("div", { style: { marginTop: 12 } }, cbE(Btn, { size: 'sm', variant: 'outline', onClick: () => onUse(ck.id, cbKcalTxt(st.delta)) }, "Pasar al check-in"), cbE("div", { style: { ...small, marginTop: 6 } }, "Solo llena el campo de ajuste. El plan cambia cuando tú lo aplicas.")) : cbE("div", { style: { ...small, marginTop: 8 } }, "Cuando envíe un check-in podrás pasarlo ahí para aplicarlo.")) : null);
+}
 /* ── Semana de cada paciente ──
    Junta lo que el paciente ya registra (check-in, wellness, entreno, comidas, peso, hábitos) y
    pone arriba a quien tiene más señales. Solo ordena y muestra: no cambia ningún plan.
    No inventa límites nuevos: usa los que la app ya tenía (avisos del check-in, zonas del
    cuestionario de preparación, 60% de adherencia y las alertas de carga). */
-function cbWeekOf(p, d, today) {
+function cbWeekOf(p, d, today, target) {
   const from = CB.addDays(today, -6), prevFrom = CB.addDays(today, -13);
   const mine = k => d[k].filter(r => r.patient_id === p.id);
   const inWeek = r => r.date >= from && r.date <= today;
@@ -2942,10 +3111,8 @@ function cbWeekOf(p, d, today) {
   }
 
   // Peso: junta lo pesado en la app y lo escrito en el check-in.
-  const byDate = {};
-  mine('checkins').forEach(c => { if (parseFloat(c.weight) > 0) byDate[c.week_date] = parseFloat(c.weight); });
-  mine('weights').forEach(w => { if (parseFloat(w.value) > 0) byDate[w.date] = parseFloat(w.value); });
-  const wd = Object.keys(byDate).filter(x => x <= today).sort();
+  const byDate = cbPesosPorFecha(mine('checkins'), mine('weights'), today);
+  const wd = Object.keys(byDate).sort();
   const last = wd[wd.length - 1];
   const before = last ? wd.filter(x => x <= CB.addDays(last, -5)).pop() : null;
   const weight = last ? { value: byDate[last], date: last, diff: before ? Math.round((byDate[last] - byDate[before]) * 10) / 10 : null, before } : null;
@@ -2958,29 +3125,34 @@ function cbWeekOf(p, d, today) {
     const ok = logs.filter(l => { const a = assigns.find(x => x.id === l.habit_assignment_id); return a && (a.habits.type === 'numeric' ? l.value != null && l.value >= a.habits.target : l.done); }).length;
     habits = { ok, total: assigns.length * 7, pct: Math.round(ok / (assigns.length * 7) * 100) };
   }
-  return { patient: p, isNew, reasons, checkin, recent, training, wellness, food, weight, habits, eats, trains };
+  const objetivo = cbAnalizaObjetivo(p, target, d, today);
+  if (objetivo && objetivo.estado.tone === 'warn') add(1, 'Peso: ' + objetivo.estado.titulo.charAt(0).toLowerCase() + objetivo.estado.titulo.slice(1));
+  return { objetivo, patient: p, isNew, reasons, checkin, recent, training, wellness, food, weight, habits, eats, trains };
 }
 function CoachWeek({ patients, alerts, alertsFailed, go }) {
   const [state, setState] = React.useState(null);
   const [filter, setFilter] = React.useState('todos');
   const active = patients.filter(p => p.status === 'active');
   const key = active.map(p => p.id).join(',');
+  const [targets, setTargets] = React.useState({ rows: [] });
+  const fetchAll = () => Promise.all([window.CBS.getCoachWeek(active.map(p => p.id), CB.addDays(CB.TODAY, -27)), window.CBS.getCoachTargets(active.map(p => p.id))]);
+  const show = ([w, t]) => { setTargets(t); setState(w); };
   const load = () => {
     setState(null);
-    window.CBS.getCoachWeek(active.map(p => p.id), CB.addDays(CB.TODAY, -27)).then(setState);
+    fetchAll().then(show);
   };
   React.useEffect(() => {
     let cancelled = false;
     if (!active.length) return;
     setState(null);
-    window.CBS.getCoachWeek(active.map(p => p.id), CB.addDays(CB.TODAY, -27)).then(r => { if (!cancelled) setState(r); });
+    fetchAll().then(r => { if (!cancelled) show(r); });
     return () => { cancelled = true; };
   }, [key]);
   if (!active.length) return cbE(Card, null, cbE(Empty, { icon: 'clientes', title: 'Sin clientes activos', sub: 'Aquí verás la semana de cada cliente activo.' }));
   if (!state) return cbE(Card, null, cbE("div", { style: { padding: 28, textAlign: 'center', color: cbColors.zinc500 } }, "Juntando la semana de tus clientes…"));
   if (state.error) return cbE(Card, null, cbE("div", { role: 'alert', style: { fontSize: 14, marginBottom: 12 } }, "No se pudo leer la semana. No significa que tus clientes no hayan registrado nada."), cbE("div", { style: { fontSize: 12, color: cbColors.zinc500, marginBottom: 12, overflowWrap: 'anywhere' } }, state.error), cbE(Btn, { size: 'sm', onClick: load }, "Reintentar"));
   const rows = active.map(p => {
-    const w = cbWeekOf(p, state.data, CB.TODAY);
+    const w = cbWeekOf(p, state.data, CB.TODAY, targets.rows.find(t => t.patient_id === p.id));
     const a = alerts.find(x => x.patientId === p.id);
     const reasons = (a ? a.alerts.map(x => ({ level: x.severity === 'high' ? 2 : 1, text: x.text })) : []).concat(w.reasons).sort((x, y) => y.level - x.level);
     return { ...w, reasons, level: reasons.length ? reasons[0].level : 0 };
@@ -3005,6 +3177,7 @@ function CoachWeek({ patients, alerts, alertsFailed, go }) {
     }
     if (r.eats) m.push(metric('Comidas', r.food ? r.food.pct + '%' : '—', r.food ? r.food.ok + ' de ' + r.food.total : 'sin plan activo'));
     m.push(metric('Peso', r.weight ? r.weight.value + ' kg' : '—', r.weight ? (r.weight.diff != null ? signed(r.weight.diff, ' kg') + ' desde el ' + CB.fmtDate(r.weight.before) : 'del ' + CB.fmtDate(r.weight.date)) : 'sin registro en 28 días'));
+    if (r.objetivo) m.push(metric('Objetivo (solo tú)', r.objetivo.full.o.label, r.objetivo.ritmo ? cbPct(r.objetivo.ritmo.pct) + ' por semana' : 'faltan pesajes'));
     if (r.habits) m.push(metric('Hábitos', r.habits.pct + '%', r.habits.ok + ' de ' + r.habits.total));
     const quotes = [];
     if (r.recent && (r.checkin.patient_difficult || '').trim()) quotes.push(quote('d', 'Lo más difícil', r.checkin.patient_difficult));
@@ -3022,6 +3195,7 @@ function CoachWeek({ patients, alerts, alertsFailed, go }) {
   return cbE("div", null, cbE("div", { style: { display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 } },
     cbE("div", { style: { fontSize: 13, color: cbColors.zinc500 } }, "Últimos 7 días. Primero quien tiene más señales; tú decides qué ajustar."),
     cbE("div", { style: { display: 'flex', gap: 6 } }, [['todos', 'Todos (' + rows.length + ')'], ['atencion', 'Con señales (' + need.length + ')']].map(([id, l]) => cbE(Btn, { key: id, size: 'sm', variant: filter === id ? 'secondary' : 'outline', onClick: () => setFilter(id) }, l)))),
+    targets.error && !targets.missing ? cbE("div", { role: 'alert', style: { fontSize: 13, color: cbColors.amber700, marginBottom: 12 } }, "No se pudieron leer los objetivos de peso. El resto sí está completo.") : null,
     alertsFailed ? cbE("div", { role: 'alert', style: { fontSize: 13, color: cbColors.amber700, marginBottom: 12 } }, "No se pudieron revisar las alertas de carga. El resto sí está completo.") : null,
     cbE("div", { style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(340px, 100%), 1fr))', gap: 14, alignItems: 'start' } }, shown.map(card)));
 }

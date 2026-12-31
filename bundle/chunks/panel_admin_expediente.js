@@ -11631,7 +11631,16 @@ function DTSeguimiento({
       flexDirection: 'column',
       gap: 14
     }
-  }, checkins && checkins.length >= 2 ? /*#__PURE__*/React.createElement(Card, null, /*#__PURE__*/React.createElement(SectionTitle, null, "Tendencias \xB7 \xFAltimas ", Math.min(checkins.length, 12), " semanas"), /*#__PURE__*/React.createElement("div", {
+  }, cbE(CoachTarget, {
+    client,
+    coachId,
+    checkins,
+    onUse: (id, cal) => {
+      setAdj(prev => ({ ...prev, [id]: { ...(prev[id] || {}), cal } }));
+      setOpenCk(prev => ({ ...prev, [id]: true }));
+      setTimeout(() => { const el = document.getElementById('checkin-card-' + id); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, 60);
+    }
+  }), checkins && checkins.length >= 2 ? /*#__PURE__*/React.createElement(Card, null, /*#__PURE__*/React.createElement(SectionTitle, null, "Tendencias \xB7 \xFAltimas ", Math.min(checkins.length, 12), " semanas"), /*#__PURE__*/React.createElement("div", {
     style: {
       overflowX: 'auto'
     }
@@ -12039,6 +12048,10 @@ function DTSeguimiento({
         if (res.error) {
           alert('Error: ' + res.error);
           return;
+        }
+        if (kcalDelta) {
+          await window.CBS.markKcalAdjusted(client.id); // desde aquí se vuelve a medir la tendencia de peso
+          window.dispatchEvent(new Event('cb-kcal-aplicadas'));
         }
         alert(`Plan actualizado: ${res.oldKcal} → ${res.newKcal} kcal${newSteps ? ' · ' + newSteps + ' pasos' : ''}`);
       }

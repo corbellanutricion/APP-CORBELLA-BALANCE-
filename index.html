@@ -196,6 +196,26 @@
           nutritionIds: new Set((n.data || []).map(r => r.patient_id)),
         };
       },
+      // Objetivo privado del coach (tabla coach_targets: RLS no deja que el paciente la lea).
+      // `missing` = todavía no se corre su SQL; el resto del panel debe seguir igual.
+      async getCoachTargets(patientIds) {
+        const { data, error } = await window.CB_SUPA.from('coach_targets').select('*').in('patient_id', patientIds);
+        if (error) return { rows: [], error: error.message, missing: ['PGRST205', '42P01'].includes(error.code) };
+        return { rows: data || [], error: null, missing: false };
+      },
+      async saveCoachTarget(patientId, t) {
+        const n = v => v == null || v === '' || isNaN(Number(v)) ? null : Number(v);
+        const row = { patient_id: patientId, objetivo: t.objetivo, meta_kg: n(t.meta_kg), meta_fecha: t.meta_fecha || null,
+          ritmo_min: n(t.ritmo_min), ritmo_max: n(t.ritmo_max), semanas: n(t.semanas), ajuste_min: n(t.ajuste_min), ajuste_max: n(t.ajuste_max),
+          piso_kcal: n(t.piso_kcal), sin_sugerencias: !!t.sin_sugerencias, updated_at: new Date().toISOString() };
+        const { error } = await window.CB_SUPA.from('coach_targets').upsert(row, { onConflict: 'patient_id' });
+        return { error: error ? error.message : null };
+      },
+      // Sin objetivo guardado no hay fila que marcar y no pasa nada.
+      async markKcalAdjusted(patientId) {
+        const { error } = await window.CB_SUPA.from('coach_targets').update({ ultimo_ajuste: window.CB.TODAY }).eq('patient_id', patientId);
+        if (error) console.warn('No se guardó la fecha del ajuste', error.message);
+      },
       // Semana del paciente: lo de TODOS los pacientes en una consulta por tabla (no una por
       // paciente). Si alguna falla se regresa { error }: "no se pudo leer" nunca debe verse
       // como "el paciente no registró nada".
@@ -222,8 +242,8 @@
           const [programs, workouts, plans, meals, weights, habits, habitLogs, readiness, checkins] = await Promise.all([
             all('programs', 'id, patient_id, days_per_week, weeks_total, start_date', ['id'], active),
             all('workout_logs', 'id, patient_id, program_id, program_day_id, date, session_rpe, duration_min, notes, program_days(name), set_logs(weight_kg, reps)', ['id'], since('date')),
-            all('nutrition_plans', 'id, patient_id, start_date', ['id'], active),
-            all('nutrition_logs', 'id, patient_id, date, meal_name, plan_meal_id', ['id'], since('date')),
+            all('nutrition_plans', 'id, patient_id, start_date, kcal', ['id'], active),
+            all('nutrition_logs', 'id, patient_id, date, meal_name, plan_meal_id, kcal', ['id'], since('date')),
             all('body_metrics', 'id, patient_id, date, value', ['id'], q => q.eq('type', 'weight').gte('date', from)),
             all('habit_assignments', 'id, patient_id, habits(name, type, target)', ['id'], q => q.eq('active', true)),
             all('habit_logs', 'habit_assignment_id, patient_id, date, value, done', ['habit_assignment_id', 'date'], since('date')),
