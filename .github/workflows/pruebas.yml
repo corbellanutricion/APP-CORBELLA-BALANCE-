@@ -25,6 +25,8 @@ jobs:
         run: |
           npm install --no-save --no-package-lock playwright@1.63.0
           npx playwright install --with-deps chromium
+      - name: La sesión no se cierra sola
+        run: node pruebas/sesion.js
       - name: Abrir la app y probarla
         run: |
           APP="index.html sw.js supabase.js manifest.json bundle"

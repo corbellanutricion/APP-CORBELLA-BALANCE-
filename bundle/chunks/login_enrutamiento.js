@@ -505,6 +505,9 @@ function App() {
     // "la consulta falló".
     const fetchProfile = () => window.CB_SUPA.from('profiles').select('full_name, role').eq('id', sess.user.id).maybeSingle();
     let { data, error } = await fetchProfile();
+    // true = Supabase confirmó que la sesión ya no existe. Que una consulta sea rechazada no basta:
+    // si no se pudo renovar por mala señal, o ya se renovó bien, la sesión sigue siendo válida.
+    let sessionGone = false;
     if (error && !cbIsAuthError(error)) {
       // Probable falla de red: un par de reintentos con espera antes de rendirse.
       for (let i = 0; i < 2 && error && !cbIsAuthError(error); i++) {
@@ -514,21 +517,23 @@ function App() {
     }
     if (error && cbIsAuthError(error)) {
       // La sesión de verdad venció: intentamos refrescarla una vez y reintentar.
-      const { data: refreshed } = await window.CB_SUPA.auth.refreshSession();
+      const { data: refreshed, error: refreshErr } = await window.CB_SUPA.auth.refreshSession();
       if (refreshed && refreshed.session) {
         const retry = await fetchProfile();
         data = retry.data;
         error = retry.error;
+      } else {
+        sessionGone = !!refreshErr && cbIsAuthError(refreshErr);
       }
     }
     if (error) {
       setProfileLoading(false);
       setProfile(null);
-      if (cbIsAuthError(error)) {
-        // Sesión inválida de verdad: ahora sí, de vuelta al login.
-        await window.CB_SUPA.auth.signOut();
+      if (sessionGone) {
+        // Sesión inválida de verdad: ahora sí, de vuelta al login (solo en este celular).
+        await window.CB_SUPA.auth.signOut({ scope: 'local' });
       } else {
-        // Mala señal: NO se cierra la sesión. Se muestra pantalla con "Reintentar".
+        // Mala señal o falla pasajera: NO se cierra la sesión. Se muestra pantalla con "Reintentar".
         setProfileNetErr(true);
       }
       return;
@@ -596,7 +601,8 @@ function App() {
   }, [profile, adminReady, adminFailed]);
   const logout = () => {
     if (!window.confirm('\u00bfCerrar sesi\u00f3n? Para volver a usar la app tendr\u00e1s que entrar otra vez con tu correo.')) return;
-    window.CB_SUPA.auth.signOut();
+    // 'local' = solo este celular. Sin eso, Supabase cierra la sesión en TODOS los dispositivos.
+    window.CB_SUPA.auth.signOut({ scope: 'local' });
   };
   if (session === undefined) return /*#__PURE__*/React.createElement(LoadingScreen, null);
   if (!session && !sessionNetErr) return /*#__PURE__*/React.createElement(LoginScreen, {
