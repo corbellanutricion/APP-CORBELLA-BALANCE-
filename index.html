@@ -1615,6 +1615,11 @@
           return { ...l, dayName: l.program_days ? l.program_days.name : '', rxByExercise, sets: (l.set_logs || []).sort((a, b) => a.set_number - b.set_number) };
         });
       },
+      // Cierra una sesión que quedó sin RPE. Solo toca esos dos datos, y solo si siguen vacíos.
+      async completarSesion(logId, rpe, minutos) {
+        const { error } = await window.CB_SUPA.from('workout_logs').update({ session_rpe: parseFloat(rpe), duration_min: parseInt(minutos) }).eq('id', logId).is('session_rpe', null);
+        return { error: error ? error.message : null };
+      },
       // Sesiones de OTROS programas desde 4 semanas antes de este: para que la carga no empiece de cero.
       async listPreviousLoad(program) {
         if (!program || !program.startDate) return [];

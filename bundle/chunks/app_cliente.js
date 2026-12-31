@@ -1052,10 +1052,26 @@ function CheckinSheet({
       });
     });
   }, [client.id]);
+  // Sueño, energía y ánimo salen de los cuestionarios de preparación de la semana (si contestó 3 o más).
+  const [calculadas, setCalculadas] = React.useState(null);
+  React.useEffect(() => {
+    window.CBS.listReadinessChecks(client.id).then(rs => {
+      const sem = rs.filter(x => x.date > CB.addDays(CB.TODAY, -7) && x.date <= CB.TODAY);
+      if (sem.length < 3) return;
+      const prom = k => Math.round(sem.reduce((a, x) => a + Number(x[k]), 0) / sem.length);
+      const c = { sueno: prom('sleep'), energia: prom('energy'), animo: prom('mood') };
+      setCalculadas(c);
+      setScores(x => ({ ...c, ...x }));
+    });
+  }, [client.id]);
+  const [verTodas, setVerTodas] = React.useState(false);
+  const preguntas = CHECKIN_QUESTIONS.filter(q => verTodas || !calculadas || !(q.key in calculadas));
   const answered = CHECKIN_QUESTIONS.filter(q => scores[q.key]).length;
+  // Lo calculado solo no basta para enviar: tiene que contestar algo.
+  const propias = verTodas ? answered : preguntas.filter(q => scores[q.key]).length;
   const flags = checkinFlags(scores);
   const submit = () => {
-    if (!answered || busy) return;
+    if (!propias || busy) return;
     setBusy(true);
     window.CBS.submitCheckin(client.id, coachId, nextWeekNumber, {
       weight: parseFloat(weight) || null,
@@ -1193,7 +1209,14 @@ function CheckinSheet({
       borderRadius: 12,
       padding: '10px 14px'
     }
-  }, "Se\xF1ales: ", flags.join(' · '), "."), CHECKIN_QUESTIONS.map(q => /*#__PURE__*/React.createElement("div", {
+  }, "Se\xF1ales: ", flags.join(' · '), "."), calculadas && !verTodas ? /*#__PURE__*/React.createElement("div", {
+    className: 'cb-card',
+    style: { background: cbColors.cardBg, borderRadius: 14, padding: '12px 14px', fontSize: 14, lineHeight: 1.45 }
+  }, /*#__PURE__*/React.createElement("b", null, "Ya lo sabemos por tus cuestionarios: "), "sueño ", scores.sueno, ", energía ", scores.energia, " y ánimo ", scores.animo, " de 5.", /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("button", {
+    type: 'button',
+    onClick: () => setVerTodas(true),
+    style: { border: 'none', background: 'none', padding: 0, minHeight: 44, color: cbColors.emerald700, fontWeight: 700, fontSize: 14, cursor: 'pointer', fontFamily: 'inherit' }
+  }, "No fue así, cambiar"))) : null, preguntas.map(q => /*#__PURE__*/React.createElement("div", {
     key: q.key,
     className: 'cb-card',
     style: {
@@ -1266,7 +1289,7 @@ function CheckinSheet({
     }
   }, /*#__PURE__*/React.createElement(Btn, {
     onClick: submit,
-    disabled: !answered || busy,
+    disabled: !propias || busy,
     style: {
       width: '100%'
     }
@@ -1575,9 +1598,14 @@ function CHome({
   const curWeekDays = program && program.weeks.length ? (program.weeks.find(w2 => w2.week === curWeek) || { days: [] }).days : [];
   const weekCompleted = curWeekDays.length > 0 && curWeekDays.every(d => d.done);
   const [trainingStreak, setTrainingStreak] = React.useState(0);
+  const [olvidada, setOlvidada] = React.useState(null);
   React.useEffect(() => {
     if (!program || !program.weeks.length || !curWeek) return;
     window.CBS.listWorkoutLogs(program.id).then(logs => {
+      setOlvidada(logs.find(l => {
+        if (l.session_rpe != null || l.date >= CB.TODAY || l.date < CB.addDays(CB.TODAY, -2) || !l.sets.some(x => x.reps != null)) return false;
+        try { return !localStorage.getItem('cb_olvido_' + l.id); } catch (e) { return true; }
+      }) || null);
       const sessionsByWeek = {};
       logs.forEach(l => {
         if (l.week_number != null) sessionsByWeek[l.week_number] = (sessionsByWeek[l.week_number] || 0) + 1;
@@ -1822,7 +1850,7 @@ function CHome({
     weekday: 'long',
     day: 'numeric',
     month: 'long'
-  }), program ? ', semana ' + (curWeek || '—') + ' de tu bloque' : '')), welcome, trainingCard, nutritionHero, e("div", {
+  }), program ? ', semana ' + (curWeek || '—') + ' de tu bloque' : '')), welcome, trainingCard, olvidada ? e(SesionOlvidada, { key: olvidada.id, log: olvidada, clientId: client.id, onListo: () => setOlvidada(null) }) : null, nutritionHero, e("div", {
     className: 'cb-card',
     style: { ...cardStyle, padding: '8px 18px' }
   }, notices.map((n, i) => e("div", { key: n.key, style: { borderTop: i ? '1px solid ' + T.divider : 'none' } }, n))), plan && plan.waterMl ? e(WaterTracker, {
@@ -2020,6 +2048,91 @@ function BadgesGallery({
   })));
 }
 
+/* ── Duración de la sesión, medida con HORAS guardadas y no con un contador: aguanta pantalla
+   bloqueada, app cerrada y falta de señal. q = terminó el cuestionario, a = primera serie marcada,
+   b = última, partido = la siguió horas después. Los minutos de aquí son propuesta, por validar. ── */
+const RELOJ = { calentar: 15, olvido: 30, juntas: 10 };
+const relojKey = (clientId, dayId, week) => 'cb_reloj_' + clientId + '_' + dayId + '_' + week;
+function leerReloj(key) {
+  try { return JSON.parse(localStorage.getItem(key) || 'null') || {}; } catch (e) { return {}; }
+}
+function relojInicio(rj, ahora) {
+  if (rj.q && ((rj.a || ahora) - rj.q) / 6e4 <= RELOJ.calentar) return rj.q;
+  return rj.a || null;
+}
+function medirSesion(rj, fin) {
+  if (!rj.a) return { m: null, t: '¿Cuánto duró, más o menos?' };
+  if (rj.partido) return { m: null, t: 'La hiciste en dos partes, así que no se pudo medir. ¿Cuánto duró en total?' };
+  if ((rj.b - rj.a) / 6e4 < RELOJ.juntas) return { m: null, t: 'Anotaste las series casi juntas, así que no se pudo medir. ¿Cuánto duró?' };
+  const ini = relojInicio(rj, fin), tarde = (fin - rj.b) / 6e4 > RELOJ.olvido;
+  return {
+    m: Math.max(1, Math.round(((tarde ? rj.b : fin) - ini) / 6e4)),
+    t: tarde ? 'Parece que se te olvidó terminar. Contamos hasta tu última serie. ¿Está bien?' : ini === rj.q ? 'Contada desde tu cuestionario. Corrígela si hace falta.' : 'Contada desde tu primera serie. Corrígela si hace falta.'
+  };
+}
+function RelojSesion({ desde }) {
+  const [, tic] = React.useState(0);
+  React.useEffect(() => {
+    const id = setInterval(() => tic(n => n + 1), 1000);
+    return () => clearInterval(id);
+  }, []);
+  const x = Math.max(0, Math.floor((Date.now() - desde) / 1000)), z = n => String(n).padStart(2, '0');
+  return React.createElement("span", {
+    role: 'timer', 'aria-label': 'Tiempo de la sesión',
+    style: { marginLeft: 'auto', flexShrink: 0, fontSize: 14, fontWeight: 600, color: cbColors.zinc600, fontVariantNumeric: 'tabular-nums', border: '1px solid ' + cbColors.zinc200, borderRadius: 9999, padding: '3px 11px' }
+  }, (x >= 3600 ? Math.floor(x / 3600) + ':' : '') + z(Math.floor(x / 60) % 60) + ':' + z(x % 60));
+}
+const RPE_PALABRA = ['', 'muy, muy suave', 'suave', 'moderada', 'algo dura', 'dura', 'dura', 'muy dura', 'muy dura', 'casi al máximo', 'al máximo'];
+const cbOpcion = on => ({ minHeight: 44, padding: '0 12px', borderRadius: 12, border: '2px solid ' + (on ? '#047857' : cbColors.zinc200), background: on ? '#047857' : 'transparent', color: on ? '#fff' : cbColors.zinc700, fontSize: 16, fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit' });
+function RpeBotones({ value, onChange }) {
+  const v = parseFloat(value) || 0, e = React.createElement;
+  return e("div", null, e("div", { style: { display: 'flex', justifyContent: 'space-between', gap: 8, marginBottom: 6 } },
+    e("span", { style: { fontSize: 14, fontWeight: 700 } }, "¿Qué tan dura fue la sesión?"),
+    e("span", { style: { fontSize: 13, color: cbColors.zinc600 } }, v ? String(v).replace('.5', ' y medio') + ', ' + RPE_PALABRA[Math.min(10, Math.floor(v))] : 'RPE 1 a 10')),
+  e("div", { role: 'radiogroup', 'aria-label': 'RPE de la sesión', style: { display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: 6 } }, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(n => e("button", {
+    key: n, type: 'button', role: 'radio', 'aria-checked': Math.floor(v) === n, 'aria-label': 'RPE ' + n + ', ' + RPE_PALABRA[n], onClick: () => onChange(n), style: { ...cbOpcion(Math.floor(v) === n), padding: 0 }
+  }, n))),
+  v >= 1 && v < 10 ? e("button", { type: 'button', 'aria-pressed': v % 1 !== 0, onClick: () => onChange(v % 1 ? Math.floor(v) : v + 0.5), style: { ...cbOpcion(v % 1 !== 0), marginTop: 6, fontSize: 14 } }, "y medio") : null);
+}
+function DuracionBotones({ value, texto, preguntar, onChange }) {
+  const e = React.createElement, n = parseFloat(value) || 0;
+  return e("div", null, e("div", { style: { fontSize: 14, fontWeight: 700 } }, "Duración"), e("div", { style: { fontSize: 13, color: cbColors.zinc600, margin: '2px 0 8px' } }, texto),
+    preguntar ? e("div", { style: { display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 8 } }, [30, 45, 60, 75, 90].map(x => e("button", { key: x, type: 'button', 'aria-pressed': n === x, onClick: () => onChange(x), style: { ...cbOpcion(n === x), fontSize: 14 } }, x + ' min'))) : null,
+    e("div", { style: { display: 'grid', gridTemplateColumns: '56px 1fr 56px', gap: 8, alignItems: 'center' } },
+      e("button", { type: 'button', 'aria-label': '5 minutos menos', disabled: n <= 5, onClick: () => onChange(Math.max(1, n - 5)), style: { ...cbOpcion(false), padding: 0 } }, "−5"),
+      e(NumInput, { value, 'aria-label': 'Duración en minutos', placeholder: 'min', onChange: ev => onChange(ev.target.value) }),
+      e("button", { type: 'button', 'aria-label': '5 minutos más', onClick: () => onChange(n + 5), style: { ...cbOpcion(false), padding: 0 } }, "+5")));
+}
+/* Ayer entrenó y no puso el RPE: se le pregunta una vez. Si no se acuerda, queda como hueco. */
+function SesionOlvidada({ log, clientId, onListo }) {
+  const e = React.createElement;
+  const rj = leerReloj(relojKey(clientId, log.program_day_id, log.week_number));
+  const med = medirSesion(rj, rj.b || 0);
+  const [rpe, setRpe] = React.useState('');
+  const [min, setMin] = React.useState(med.m || '');
+  const [err, setErr] = React.useState('');
+  const [busy, setBusy] = React.useState(false);
+  const cerrar = () => {
+    try { localStorage.setItem('cb_olvido_' + log.id, '1'); } catch (x) {}
+    onListo();
+  };
+  const guardar = () => {
+    setBusy(true);
+    window.CBS.completarSesion(log.id, rpe, min).then(res => {
+      setBusy(false);
+      if (res.error) setErr('No se pudo guardar. Revisa tu señal e intenta de nuevo.');else cerrar();
+    });
+  };
+  const falta = !rpe || !(parseFloat(min) > 0);
+  return e(Card, { pad: 16 }, e("div", { style: { fontSize: 17, fontWeight: 700, marginBottom: 4 } }, "Te faltó cerrar tu sesión"),
+    e("div", { style: { fontSize: 14, color: cbColors.zinc600, marginBottom: 14 } }, log.dayName || 'Entrenamiento', ", ", CB.fmtDate(log.date), ". Tus series están guardadas."),
+    e(RpeBotones, { value: rpe, onChange: setRpe }), e("div", { style: { height: 14 } }),
+    e(DuracionBotones, { value: min, texto: med.m ? 'Contada hasta tu última serie. Corrígela si hace falta.' : '¿Cuánto duró, más o menos?', preguntar: !med.m, onChange: setMin }),
+    err ? e("div", { style: { fontSize: 13.5, color: cbColors.red, marginTop: 10 } }, err) : null,
+    e(Btn, { onClick: guardar, disabled: falta || busy, style: { width: '100%', justifyContent: 'center', minHeight: 50, marginTop: 14, background: '#047857', opacity: falta ? 0.55 : 1 } }, busy ? 'Guardando…' : 'Completar'),
+    e(Btn, { variant: 'outline', onClick: cerrar, style: { width: '100%', justifyContent: 'center', minHeight: 46, marginTop: 8 } }, "No me acuerdo"));
+}
+
 /* ── Cuestionario de preparación (pre-sesión) ── */
 const READINESS_ITEMS = [
   { key: 'sleep', label: 'Calidad de sueño', lo: 'Dormí muy mal', hi: 'Dormí excelente' },
@@ -2033,7 +2146,7 @@ const READINESS_RESULTS = {
   optimo: {
     label: 'Día óptimo',
     color: '#10B981',
-    text: 'Estás en muy buen momento. Puedes acercarte más al fallo en tus ejercicios prioritarios, o sumar 1 serie extra si tu coach lo permite.'
+    text: 'Buen día para entrenar. Haz tu sesión como está programada.'
   },
   normal: {
     label: 'Normal',
@@ -2043,7 +2156,7 @@ const READINESS_RESULTS = {
   reducido: {
     label: 'Reducido',
     color: '#F97316',
-    text: 'Hoy conviene bajar un poco la intensidad: reduce el volumen ~15-20% en ejercicios secundarios y sube el RIR +1 en general.'
+    text: 'Vienes con poca energía. Ve con calma y no llegues al límite.'
   },
   muy_bajo: {
     label: 'Muy bajo',
@@ -2078,6 +2191,9 @@ function ReadinessModal({
         if (/en este teléfono/.test(res.error)) onDone(); // sin señal y sin espacio: que al menos pueda entrenar
         return;
       }
+      try { localStorage.setItem('cb_readiness_at_' + patientId, String(Date.now())); } catch (e) {}
+      // Solo el nivel muy bajo se detiene a avisar; los demás se leen dentro de la sesión.
+      if (res.level !== 'muy_bajo') { onDone(); return; }
       setEnTelefono(!!res.queuedOffline);
       setResult(res.level);
     });
@@ -2201,7 +2317,7 @@ function ReadinessModal({
       fontWeight: 700,
       cursor: 'pointer'
     }
-  }, busy ? 'Guardando…' : missing ? missing === 1 ? 'Falta 1 respuesta' : 'Faltan ' + missing + ' respuestas' : 'Ver mi recomendación'))) : /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("div", {
+  }, busy ? 'Guardando…' : missing ? missing === 1 ? 'Falta 1 respuesta' : 'Faltan ' + missing + ' respuestas' : 'Continuar'))) : /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("div", {
     style: {
       textAlign: 'center',
       padding: '8px 0 20px'
@@ -2211,14 +2327,14 @@ function ReadinessModal({
       fontSize: 40,
       marginBottom: 8
     }
-  }, READINESS_RESULTS[result].label.split(' ')[0]), /*#__PURE__*/React.createElement("div", {
+  }, /*#__PURE__*/React.createElement(CbIcon, { name: 'alerta', size: 40, color: READINESS_RESULTS[result].color, style: { margin: '0 auto' } })), /*#__PURE__*/React.createElement("div", {
     style: {
       fontWeight: 800,
       fontSize: 18,
       color: READINESS_RESULTS[result].color,
       marginBottom: 10
     }
-  }, READINESS_RESULTS[result].label.split(' ').slice(1).join(' ')), /*#__PURE__*/React.createElement("div", {
+  }, READINESS_RESULTS[result].label), /*#__PURE__*/React.createElement("div", {
     style: {
       fontSize: 14,
       color: cbColors.zinc600,
@@ -3833,6 +3949,7 @@ function CTraining({
     program: program,
     week: w,
     day: logging,
+    readiness: readinessToday,
     onBack: stopLogging
   });
   const firstPending = wk.days.find(d => !d.done);
@@ -4339,11 +4456,43 @@ function SessionLoggerSupa({
   program,
   week,
   day,
+  readiness,
   onBack
 }) {
   const [loading, setLoading] = React.useState(true);
   const [sessionRpe, setSessionRpe] = React.useState('');
-  const [durationMin, setDurationMin] = React.useState(day.estDurationMin || '');
+  // Duración: medida con el reloj hasta que el paciente la corrige (durTocada). El estimado del
+  // coach ya no se pone solo: se guardaba como si fuera real.
+  const [durationMin, setDurationMin] = React.useState('');
+  const [durTocada, setDurTocada] = React.useState(false);
+  const durGuardada = React.useRef('');
+  const fechaLog = React.useRef(null); // completar una sesión otro día no le cambia la fecha
+  const [cerrada, setCerrada] = React.useState(false); // ya tenía RPE: se está corrigiendo, no midiendo
+  const RELOJ_KEY = relojKey(client.id, day.id, week);
+  const [reloj, setReloj] = React.useState(() => {
+    const g = leerReloj(RELOJ_KEY);
+    if (g.a) return g;
+    let q = 0;
+    try { q = parseInt(localStorage.getItem('cb_readiness_at_' + client.id)) || 0; } catch (e) {}
+    q = Math.max(q, g.q || 0);
+    return Date.now() - q < 12 * 36e5 ? { q } : {};
+  });
+  const [ahora, setAhora] = React.useState(Date.now());
+  React.useEffect(() => {
+    const id = setInterval(() => setAhora(Date.now()), 20000);
+    return () => clearInterval(id);
+  }, []);
+  React.useEffect(() => {
+    if (!reloj.q && !reloj.a) return;
+    try { localStorage.setItem(RELOJ_KEY, JSON.stringify(reloj)); } catch (e) {}
+  }, [reloj]);
+  const marcarHora = () => {
+    const t = Date.now();
+    setAhora(t);
+    setReloj(x => ({ ...x, a: x.a || t, b: t, partido: x.partido || !!(x.b && t - x.b > 3 * 36e5) }));
+  };
+  const medida = medirSesion(reloj, Math.max(ahora, reloj.b || 0));
+  const durFinal = durTocada ? durationMin : medida.m || '';
   const [notes, setNotes] = React.useState('');
   const [cardioMin, setCardioMinState] = React.useState('');
   const [cardioRpe, setCardioRpeState] = React.useState('');
@@ -4367,7 +4516,8 @@ function SessionLoggerSupa({
   latest.current = {
     rows,
     sessionRpe,
-    durationMin,
+    durationMin: durTocada ? durationMin : durGuardada.current,
+    durFinal,
     notes,
     cardioMin,
     cardioRpe
@@ -4384,7 +4534,7 @@ function SessionLoggerSupa({
         localStorage.setItem(DRAFT_KEY, JSON.stringify({
           rows,
           sessionRpe,
-          durationMin,
+          durationMin: durTocada ? durationMin : '',
           notes,
           cardioMin,
           cardioRpe,
@@ -4393,7 +4543,7 @@ function SessionLoggerSupa({
       } catch (e) {}
     }, 400);
     return () => draftTimer.current && clearTimeout(draftTimer.current);
-  }, [rows, sessionRpe, durationMin, notes, cardioMin, cardioRpe, loading]);
+  }, [rows, sessionRpe, durationMin, durTocada, notes, cardioMin, cardioRpe, loading]);
   const [sessionDone, setSessionDone] = React.useState(false);
   const [sessionSummary, setSessionSummary] = React.useState(null);
 
@@ -4441,7 +4591,14 @@ function SessionLoggerSupa({
       }
       if (log) {
         setSessionRpe(log.session_rpe ?? '');
-        setDurationMin(log.duration_min ?? day.estDurationMin ?? '');
+        if (log.sets.length) fechaLog.current = log.date;
+        setCerrada(log.session_rpe != null);
+        durGuardada.current = log.duration_min ?? '';
+        // Sin RPE y con los minutos del estimado: nadie los confirmó, se mide.
+        if (log.duration_min != null && (log.session_rpe != null || Number(log.duration_min) !== Number(day.estDurationMin))) {
+          setDurationMin(log.duration_min);
+          setDurTocada(true);
+        }
         setNotes(log.notes || '');
         setCardioMinState(log.cardio_min ?? '');
         setCardioRpeState(log.cardio_rpe ?? '');
@@ -4547,7 +4704,10 @@ function SessionLoggerSupa({
             } : r);
           });
           if (d.sessionRpe !== undefined && d.sessionRpe !== '') setSessionRpe(d.sessionRpe);
-          if (d.durationMin !== undefined && d.durationMin !== '') setDurationMin(d.durationMin);
+          if (d.durationMin !== undefined && d.durationMin !== '' && Number(d.durationMin) !== Number(day.estDurationMin)) {
+            setDurationMin(d.durationMin);
+            setDurTocada(true);
+          }
           if (d.notes) setNotes(d.notes);
           if (d.cardioMin !== undefined && d.cardioMin !== '') setCardioMinState(d.cardioMin);
           if (d.cardioRpe !== undefined && d.cardioRpe !== '') setCardioRpeState(d.cardioRpe);
@@ -4577,9 +4737,9 @@ function SessionLoggerSupa({
     })));
     sets.push(...orphanSets.current);
     const res = await window.CBS.saveWorkoutSession(client.id, program.coach_id, program.id, day.id, week, {
-      date: CB.TODAY,
+      date: fechaLog.current || CB.TODAY,
       sessionRpe: snap.sessionRpe,
-      durationMin: snap.durationMin,
+      durationMin: silent ? snap.durationMin : snap.durFinal,
       notes: snap.notes,
       cardioMin: snap.cardioMin,
       cardioRpe: snap.cardioRpe,
@@ -4638,6 +4798,7 @@ function SessionLoggerSupa({
     };
   }, [rows, sessionRpe, durationMin, notes, cardioMin, cardioRpe]);
   const setCell = (dxId, idx, field, value) => {
+    if (value && (field === 'reps' || field === 'done')) marcarHora();
     setRows({
       ...rows,
       [dxId]: rows[dxId].map((r, i) => i === idx ? {
@@ -4659,6 +4820,7 @@ function SessionLoggerSupa({
   const isBlockDone = dx => (rows[dx.id] || []).length > 0 && rows[dx.id].every(r => r.done);
   const toggleBlockDone = dx => {
     const next = !isBlockDone(dx);
+    if (next) marcarHora();
     setRows({
       ...rows,
       [dx.id]: (rows[dx.id] || []).map(r => ({ ...r, done: next }))
@@ -4748,6 +4910,7 @@ function SessionLoggerSupa({
     dirty.current = true;
   };
   const setDur = v => {
+    setDurTocada(true);
     setDurationMin(v);
     dirty.current = true;
   };
@@ -4756,6 +4919,7 @@ function SessionLoggerSupa({
     dirty.current = true;
   };
   const setCardioMin = v => {
+    if (v) marcarHora();
     setCardioMinState(v);
     dirty.current = true;
   };
@@ -4875,8 +5039,8 @@ function SessionLoggerSupa({
     return () => restRef.current && clearInterval(restRef.current);
   }, []);
   const finish = async () => {
-    if (!sessionRpe || !durationMin) {
-      alert('Antes de terminar, completa el RPE de la sesión y la duración real — le ayudan mucho a tu coach a ajustar tu plan.');
+    if (!sessionRpe || !durFinal) {
+      alert('Antes de terminar, completa el RPE de la sesión y la duración — le ayudan mucho a tu coach a ajustar tu plan.');
       return;
     }
     const missing = totalSets - completedSets;
@@ -4889,6 +5053,7 @@ function SessionLoggerSupa({
       if (draftTimer.current) clearTimeout(draftTimer.current);
       try {
         localStorage.removeItem(DRAFT_KEY);
+        localStorage.removeItem(RELOJ_KEY);
       } catch (e) {}
     }
     if (ok) {
@@ -4903,7 +5068,7 @@ function SessionLoggerSupa({
         sets: completedSets,
         tonnage: Math.round(totalKg),
         rpe: sessionRpe,
-        duration: durationMin,
+        duration: durFinal,
         queuedOffline: queuedOfflineRef.current
       });
       setSessionDone(true);
@@ -5420,7 +5585,11 @@ function SessionLoggerSupa({
       fontSize: 13.5,
       color: cbColors.zinc600
     }
-  }, "Semana ", week, ". Anota peso y repeticiones, y la serie se marca sola."))), savedAt ? (queuedOffline ? /*#__PURE__*/React.createElement("span", {
+  }, "Semana ", week, ". Anota peso y repeticiones, y la serie se marca sola.")), !cerrada && relojInicio(reloj, Date.now()) ? /*#__PURE__*/React.createElement(RelojSesion, {
+    desde: relojInicio(reloj, Date.now())
+  }) : null), !cerrada && readiness && READINESS_RESULTS[readiness.level] ? /*#__PURE__*/React.createElement("div", {
+    style: { flex: '1 1 100%', fontSize: 14, lineHeight: 1.45, background: cbColors.emerald50, color: cbColors.zinc800, borderRadius: 12, padding: '10px 13px' }
+  }, /*#__PURE__*/React.createElement("b", null, READINESS_RESULTS[readiness.level].label, ", ", readiness.total, " de 25. "), READINESS_RESULTS[readiness.level].text, window.CBS.pendingReadinessCount() ? ' Tu cuestionario está guardado en tu teléfono y se enviará solo cuando tengas señal.' : '') : null, savedAt ? (queuedOffline ? /*#__PURE__*/React.createElement("span", {
     style: {
       fontSize: 13,
       color: cbColors.amber700,
@@ -5941,19 +6110,18 @@ function SessionLoggerSupa({
       gridTemplateColumns: '1fr 1fr',
       gap: 12
     }
-  }, /*#__PURE__*/React.createElement(Field, {
-    label: "RPE de la sesi\xF3n (1-10)"
-  }, /*#__PURE__*/React.createElement(NumInput, {
+  }, /*#__PURE__*/React.createElement("div", {
+    style: { gridColumn: '1/-1' }
+  }, /*#__PURE__*/React.createElement(RpeBotones, {
     value: sessionRpe,
-    onChange: e => setRpe(e.target.value),
-    step: "0.5",
-    min: "1",
-    max: "10"
-  })), /*#__PURE__*/React.createElement(Field, {
-    label: "Duraci\xF3n real (min)"
-  }, /*#__PURE__*/React.createElement(NumInput, {
-    value: durationMin,
-    onChange: e => setDur(e.target.value)
+    onChange: setRpe
+  })), /*#__PURE__*/React.createElement("div", {
+    style: { gridColumn: '1/-1' }
+  }, /*#__PURE__*/React.createElement(DuracionBotones, {
+    value: durFinal,
+    texto: durTocada ? 'Minutos de toda la sesión.' : medida.t,
+    preguntar: !durTocada && !medida.m || durTocada && !medida.m && !cerrada,
+    onChange: setDur
   })), /*#__PURE__*/React.createElement(Field, {
     label: "Notas (opcional)",
     style: {

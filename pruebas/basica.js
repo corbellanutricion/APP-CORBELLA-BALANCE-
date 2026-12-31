@@ -73,15 +73,13 @@ const pruebas = {
     const cuatros = p.locator('button').filter({ hasText: /^4$/ });
     await cuatros.nth(4).waitFor();
     for (let i = 0; i < 5; i++) await cuatros.nth(i).click();
-    await p.getByRole('button', { name: 'Ver mi recomendación' }).click();
-    await p.getByRole('button', { name: /Continuar|Empezar|Comenzar/ }).click();
+    await p.getByRole('button', { name: 'Continuar', exact: true }).click();
     const campos = p.locator('input:visible');
     await p.getByLabel('Serie 1 de Sentadilla hecha').waitFor(); // las series aparecen después que el resto
     await campos.nth(0).fill('62.5');
     await campos.nth(1).fill('9');
-    const total = await campos.count(); // los dos últimos son RPE y duración de la sesión
-    await campos.nth(total - 2).fill('7');
-    await campos.nth(total - 1).fill('55');
+    await p.getByRole('radio', { name: /^RPE 7/ }).click();
+    await p.getByLabel('Duración en minutos').fill('55');
     igual(await p.getByLabel('Serie 1 de Sentadilla hecha').getAttribute('aria-checked'), 'true', 'la serie se marca sola');
     await p.getByRole('button', { name: /^Terminar/ }).click();
     await p.getByText('¡Sesión completada!').waitFor();
