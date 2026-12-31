@@ -1398,6 +1398,17 @@
         const { error } = await window.CB_SUPA.from('day_plan').upsert(rows, { onConflict: 'program_id,week_number,day_index,muscle_group' });
         return { error: error ? error.message : null };
       },
+      async upsertDayPlan(rows) {
+        for (let i = 0; i < rows.length; i += 500) { const { error } = await window.CB_SUPA.from('day_plan').upsert(rows.slice(i, i + 500), { onConflict: 'program_id,week_number,day_index,muscle_group' }); if (error) return { error: error.message }; }
+        return { error: null };
+      },
+      async bulkPatchExercises(changes) { // [{id, patch}] -- solo los campos de patch
+        for (let i = 0; i < changes.length; i += 20) {
+          const res = await Promise.all(changes.slice(i, i + 20).map(c => window.CB_SUPA.from('program_exercises').update(c.patch).eq('id', c.id)));
+          const bad = res.find(r => r.error); if (bad) return { error: bad.error.message };
+        }
+        return { error: null };
+      },
       async propagateProgramExercises(targetDayIds, rows) {
         // Copia el programa de ejercicios de una semana hacia otras: reemplaza (borra + inserta) en las semanas destino.
         if (targetDayIds.length) { const { error: delErr } = await window.CB_SUPA.from('program_exercises').delete().in('program_day_id', targetDayIds); if (delErr) return { error: delErr.message }; }

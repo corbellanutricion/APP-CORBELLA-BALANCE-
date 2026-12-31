@@ -1794,7 +1794,7 @@ function CHome({
   // Lo primero de la pantalla: retomar lo que quedó a medias, la sesión de hoy o la semana cumplida.
   const trainingCard = pendingSession ? ctaCard('Entrenamiento sin terminar', pendingDayName || 'Continúa donde te quedaste', null, e("div", {
     style: { display: 'flex', gap: 8 }
-  }, ctaBtn('Continuar', () => go('entreno')), ctaBtn('Descartar', () => setPendingSession(null), true))) : nextDay ? ctaCard('Entrenamiento de hoy', nextDay.name, nextDay.exercises.length + (nextDay.exercises.length === 1 ? ' ejercicio' : ' ejercicios') + (minutes ? ', unos ' + minutes + ' min' : ''), ctaBtn('Empezar'), handleEmpezarClick) : weekCompleted ? e("div", {
+  }, ctaBtn('Continuar', () => go('entreno')), ctaBtn('Descartar', () => setPendingSession(null), true))) : nextDay ? ctaCard('Entrenamiento de hoy', nextDay.name, isSportDayCB(nextDay) ? sportLabelCB(nextDay) + (minutes ? ', unos ' + minutes + ' min' : '') : nextDay.exercises.length + (nextDay.exercises.length === 1 ? ' ejercicio' : ' ejercicios') + (minutes ? ', unos ' + minutes + ' min' : ''), ctaBtn('Empezar'), handleEmpezarClick) : weekCompleted ? e("div", {
     style: { background: T.doneBg, border: T.doneBorder, borderRadius: 22, padding: 18, display: 'flex', gap: 12, alignItems: 'center' }
   }, e(CbIcon, { name: 'trofeo', color: T.doneTitle }), e("div", null, e("div", { style: { fontSize: 17, fontWeight: 700, color: T.doneTitle } }, "Semana completada"), e("div", { style: { fontSize: 14, color: T.doneText, marginTop: 2 } }, "Ya registraste todas tus sesiones de esta semana."))) : null;
   const welcomeLine = (icon, content) => e("div", { style: { display: 'flex', gap: 10, alignItems: 'flex-start' } }, e(CbIcon, { name: icon, size: 20 }), e("span", null, content));
@@ -3692,6 +3692,19 @@ const techniqueSummaryCB = dx => {
   return parts.join(' · ');
 };
 
+/* Sesión de deporte (sparring, técnica, competencia) que el coach puso en Calendario sin
+   ejercicios: el paciente no llena series, registra duración y esfuerzo. Si el coach sí le puso
+   ejercicios a ese día, se usa el registro normal para no esconder ninguno. */
+const SPORT_LABEL_CB = {
+  sparring: 'Sparring',
+  tecnica_tactica: 'Técnica y táctica',
+  competencia: 'Competencia',
+  otro: 'Sesión de tu deporte'
+};
+const isSportDayCB = day => !!day && day.sessionType === 'deporte' && !(day.exercises || []).length;
+const sportLabelCB = day => SPORT_LABEL_CB[day.sportSubtype] || 'Sesión de tu deporte';
+const RPE_WORDS_CB = ['', 'Muy, muy suave', 'Suave', 'Moderada', 'Algo dura', 'Dura', 'Dura', 'Muy dura', 'Muy dura', 'Casi al máximo', 'Al máximo'];
+
 /* ── Entrenamiento ── */
 function CTraining({
   client,
@@ -3795,7 +3808,8 @@ function CTraining({
     window.scrollTo(0, 0);
   };
   const startLogging = day => {
-    if (readinessToday) {
+    // El deporte se registra al terminar: el cuestionario es de ANTES de entrenar y aquí saldría falso.
+    if (readinessToday || isSportDayCB(day)) {
       doStartLogging(day);
       return;
     }
@@ -3927,7 +3941,7 @@ function CTraining({
         color: cbColors.zinc600,
         marginTop: 2
       }
-    }, day.exercises.length, day.exercises.length === 1 ? " ejercicio, " : " ejercicios, ", day.exercises.reduce((a, e) => a + (e.sets || 0), 0), " series", day.estDurationMin ? ', unos ' + day.estDurationMin + ' min' : '')), /*#__PURE__*/React.createElement("span", {
+    }, isSportDayCB(day) ? sportLabelCB(day) : day.exercises.length, isSportDayCB(day) ? '' : day.exercises.length === 1 ? " ejercicio, " : " ejercicios, ", isSportDayCB(day) ? '' : day.exercises.reduce((a, e) => a + (e.sets || 0), 0), isSportDayCB(day) ? '' : " series", day.estDurationMin ? ', unos ' + day.estDurationMin + ' min' : '')), /*#__PURE__*/React.createElement("span", {
       style: {
         color: cbColors.zinc600,
         fontSize: 15
@@ -3944,7 +3958,7 @@ function CTraining({
         fontSize: 13.5,
         color: cbColors.zinc600
       }
-    }, "Tu coach a\xFAn no agreg\xF3 ejercicios a esta sesi\xF3n.") : null, day.exercises.map(dx => /*#__PURE__*/React.createElement("div", {
+    }, isSportDayCB(day) ? "Al terminar, registra cu\xE1nto dur\xF3 y qu\xE9 tan pesada fue. As\xED tu coach ve la carga completa de tu semana." : "Tu coach a\xFAn no agreg\xF3 ejercicios a esta sesi\xF3n.") : null, day.exercises.map(dx => /*#__PURE__*/React.createElement("div", {
       key: dx.id,
       style: {
         borderTop: '1px solid ' + cbColors.zinc100,
@@ -4006,7 +4020,7 @@ function CTraining({
         marginTop: 2,
         fontWeight: 600
       }
-    }, techniqueSummaryCB(dx)) : null)), day.exercises.length ? /*#__PURE__*/React.createElement(Btn, {
+    }, techniqueSummaryCB(dx)) : null)), day.exercises.length || isSportDayCB(day) ? /*#__PURE__*/React.createElement(Btn, {
       onClick: () => startLogging(day),
       style: { marginTop: 8, minHeight: 52, justifyContent: 'center', fontSize: 16, fontWeight: 700, background: '#047857' }
     }, day.done ? 'Editar registro' : 'Registrar sesión') : null) : null);
@@ -4972,7 +4986,7 @@ function SessionLoggerSupa({
         width: '100%',
         maxWidth: 340
       }
-    }, [['entreno', sessionSummary.exercises, 'ejercicios'], ['progreso', sessionSummary.sets, 'series totales'], ['peso', sessionSummary.tonnage > 0 ? (sessionSummary.tonnage / 1000).toFixed(1) + ' t' : '—', 'tonelaje'], ['racha', sessionSummary.rpe || '—', 'RPE de sesión']].map(([icon, val, label]) => /*#__PURE__*/React.createElement(Card, {
+    }, (isSportDayCB(day) ? [['racha', sessionSummary.rpe, 'esfuerzo de 10'], ['entreno', sessionSummary.duration + ' min', 'duración']] : [['entreno', sessionSummary.exercises, 'ejercicios'], ['progreso', sessionSummary.sets, 'series totales'], ['peso', sessionSummary.tonnage > 0 ? (sessionSummary.tonnage / 1000).toFixed(1) + ' t' : '—', 'tonelaje'], ['racha', sessionSummary.rpe || '—', 'RPE de sesión']]).map(([icon, val, label]) => /*#__PURE__*/React.createElement(Card, {
       key: label,
       pad: 16,
       style: {
@@ -5005,6 +5019,64 @@ function SessionLoggerSupa({
       },
       onClick: onBack
     }, "Volver al inicio"));
+  }
+  if (isSportDayCB(day) && !loading) {
+    const rpeNum = Math.round(parseFloat(sessionRpe)) || 0;
+    const h = React.createElement;
+    return h("div", {
+      style: { display: 'flex', flexDirection: 'column', gap: 14 },
+      "data-screen-label": "Cliente \xB7 Sesi\xF3n de deporte"
+    }, h("div", {
+      style: { display: 'flex', alignItems: 'center', gap: 10 }
+    }, h(Btn, { variant: "outline", size: "sm", onClick: onBack }, "Volver"), h("div", { style: { flex: 1 } }, h("div", {
+      style: { fontWeight: 800, fontSize: 16 }
+    }, day.name), h("div", {
+      style: { fontSize: 13.5, color: cbColors.zinc600 }
+    }, sportLabelCB(day), ", semana ", week)), savedAt ? h("span", {
+      style: { fontSize: 13, color: queuedOffline ? cbColors.amber700 : cbColors.emerald600 }
+    }, queuedOffline ? "Guardado en tu tel\xE9fono" : "Guardado") : null), h(Card, { pad: 18 }, h("div", {
+      style: { fontWeight: 700, fontSize: 17 }
+    }, "\xBFQu\xE9 tan pesada fue la sesi\xF3n completa?"), h("div", {
+      style: { fontSize: 14, color: cbColors.zinc600, margin: '4px 0 12px' }
+    }, "Del 1 al 10. Si puedes, contesta unos 30 minutos despu\xE9s de terminar."), h("div", {
+      role: "group",
+      "aria-label": "Esfuerzo del 1 al 10",
+      style: { display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: 8 }
+    }, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(n => h("button", {
+      key: n,
+      "aria-pressed": rpeNum === n,
+      onClick: () => setRpe(n),
+      style: {
+        minHeight: 50,
+        borderRadius: 14,
+        border: '1px solid ' + (rpeNum === n ? '#047857' : cbColors.zinc200),
+        background: rpeNum === n ? '#047857' : cbColors.cardBg,
+        color: rpeNum === n ? '#fff' : cbColors.zinc700,
+        fontSize: 17,
+        fontWeight: 700,
+        cursor: 'pointer',
+        fontFamily: 'inherit'
+      }
+    }, n))), h("div", {
+      style: { fontSize: 14, fontWeight: 700, color: cbColors.emerald700, minHeight: 20, marginTop: 10 }
+    }, RPE_WORDS_CB[rpeNum] || '')), h(Card, { pad: 18 }, h(Field, {
+      label: "\xBFCu\xE1ntos minutos dur\xF3?"
+    }, h(NumInput, { value: durationMin, min: "1", onChange: e => setDur(e.target.value) })), h(Field, {
+      label: "Notas (opcional)",
+      style: { marginTop: 12 }
+    }, h(TextArea, {
+      rows: 3,
+      value: notes,
+      onChange: e => setNts(e.target.value),
+      placeholder: "Rounds, golpes fuertes, alg\xFAn dolor o algo que tu coach deba saber"
+    }))), err ? h("div", {
+      style: { background: cbColors.red100, color: cbColors.red700, fontSize: 15, padding: '9px 13px', borderRadius: 12 }
+    }, err) : null, h(Btn, {
+      size: "lg",
+      style: { minHeight: 54, justifyContent: 'center', fontSize: 16, fontWeight: 700, background: '#047857' },
+      onClick: finish,
+      disabled: busy
+    }, busy ? 'Guardando\u2026' : 'Terminar y guardar sesi\xF3n'));
   }
   if (kiosk) {
     return /*#__PURE__*/React.createElement("div", {

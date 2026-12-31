@@ -3562,7 +3562,7 @@ const SESSION_GUIDE = {
   recuperacion: 'Intensidad y volumen bajos: activación del SNC con levantamientos de bajo volumen/intensidad moderada-baja, o recuperación activa. Ventana sugerida según el último estímulo: ≥48-72h tras combate/sparring pesado, ≥24-48h tras volumen/intensidad alta, ≥12-24h tras esfuerzos moderados.'
 };
 const sessionTypeOptsFor = goal => {
-  if (goal === 'hibrido') return [SESSION_TYPE_OPTS_ALL.hipertrofia, SESSION_TYPE_OPTS_ALL.preparacion_fisica, SESSION_TYPE_OPTS_ALL.recuperacion];
+  if (goal === 'hibrido') return [SESSION_TYPE_OPTS_ALL.hipertrofia, SESSION_TYPE_OPTS_ALL.preparacion_fisica, SESSION_TYPE_OPTS_ALL.deporte, SESSION_TYPE_OPTS_ALL.recuperacion];
   if (goal === 'rendimiento') return [SESSION_TYPE_OPTS_ALL.preparacion_fisica, SESSION_TYPE_OPTS_ALL.deporte, SESSION_TYPE_OPTS_ALL.recuperacion];
   return [SESSION_TYPE_OPTS_ALL.hipertrofia, SESSION_TYPE_OPTS_ALL.recuperacion];
 };
@@ -4438,6 +4438,7 @@ function DTAnaliticaSupa({
     title: "A\xFAn no hay sesiones registradas",
     sub: "En cuanto tu paciente registre entrenamientos, aqu\xED ver\xE1s tendencias reales de tonelaje, series y RIR por semana."
   }));
+  const sportDays = new Set(program.weeks.flatMap(w => w.days).filter(d => d.sessionType === 'deporte').map(d => d.id));
   const byWeek = {};
   logs.forEach(l => {
     const w = l.week_number;
@@ -4450,7 +4451,8 @@ function DTAnaliticaSupa({
       sessions: 0,
       rpeSum: 0,
       rpeCount: 0,
-      load: 0
+      load: 0,
+      sportLoad: 0
     };
     byWeek[w].sessions += 1;
     if (l.session_rpe != null) {
@@ -4459,6 +4461,7 @@ function DTAnaliticaSupa({
     }
     if (l.session_rpe != null && l.duration_min != null) {
       byWeek[w].load += l.session_rpe * l.duration_min;
+      if (sportDays.has(l.program_day_id)) byWeek[w].sportLoad += l.session_rpe * l.duration_min;
     }
     (l.sets || []).forEach(s => {
       if (s.weight_kg != null && s.reps != null) byWeek[w].tonnage += s.weight_kg * s.reps;
@@ -5227,7 +5230,21 @@ function DTAnaliticaSupa({
       color: cbColors.zinc500,
       marginTop: 6
     }
-  }, "Percepci\xF3n de esfuerzo promedio al terminar cada sesi\xF3n (1-10). Si sube de forma sostenida sin que cambie el volumen o tonelaje, puede ser se\xF1al de fatiga acumulada \u2014 vale la pena revisarlo antes de la siguiente semana.")) : null, acwrZone ? /*#__PURE__*/React.createElement(Card, {
+  }, "Percepci\xF3n de esfuerzo promedio al terminar cada sesi\xF3n (1-10). Si sube de forma sostenida sin que cambie el volumen o tonelaje, puede ser se\xF1al de fatiga acumulada \u2014 vale la pena revisarlo antes de la siguiente semana.")) : null, weeks.some(w => byWeek[w].sportLoad > 0) ? /*#__PURE__*/React.createElement(Card, {
+    pad: 16
+  }, /*#__PURE__*/React.createElement(SectionTitle, null, "Carga por semana: gimnasio y deporte"), (() => {
+    const top = Math.max(...weeks.map(w => byWeek[w].load));
+    return weeks.map(w => {
+      const sport = Math.round(byWeek[w].sportLoad);
+      const gym = Math.round(byWeek[w].load - byWeek[w].sportLoad);
+      return /*#__PURE__*/React.createElement("div", { key: w, style: { display: 'flex', alignItems: 'center', gap: 10, padding: '5px 0', fontSize: 13 } },
+        /*#__PURE__*/React.createElement("span", { style: { width: 30, fontWeight: 700 } }, "S", w),
+        /*#__PURE__*/React.createElement("div", { style: { flex: 1, display: 'flex', gap: 2, height: 14 } },
+          /*#__PURE__*/React.createElement("div", { style: { width: gym / top * 100 + '%', background: cbColors.emerald500, borderRadius: 4 } }),
+          /*#__PURE__*/React.createElement("div", { style: { width: sport / top * 100 + '%', background: cbColors.amber, borderRadius: 4 } })),
+        /*#__PURE__*/React.createElement("span", { style: { width: 170, color: cbColors.zinc600, textAlign: 'right' } }, "Gimnasio ", gym, ", deporte ", sport));
+    });
+  })(), /*#__PURE__*/React.createElement("div", { style: { fontSize: 12, color: cbColors.zinc500, marginTop: 6 } }, "Carga = esfuerzo de la sesi\xF3n (1-10) \xD7 minutos. Verde es gimnasio, \xE1mbar es sparring, t\xE9cnica o competencia.")) : null, acwrZone ? /*#__PURE__*/React.createElement(Card, {
     pad: 16
   }, /*#__PURE__*/React.createElement(SectionTitle, null, "Carga aguda:cr\xF3nica (ACWR)"), /*#__PURE__*/React.createElement("div", {
     style: {
@@ -5880,6 +5897,8 @@ function DTDosificacionSupa({
   const [busy, setBusy] = React.useState(false);
   const [editCell, setEditCell] = React.useState(null); // {g, w} -- celda grupo×semana en edición (vista semanal)
   const [confirmClone, setConfirmClone] = React.useState(false); // modal propio en vez de window.confirm -- Chrome puede suprimir confirms nativos repetidos sin avisar
+  const [fasesOpen, setFasesOpen] = React.useState(false); // propuesta de volumen por fases
+  const [passOpen, setPassOpen] = React.useState(false); // pasar las series del plan a los ejercicios
   React.useEffect(() => {
     window.CBS.getDosificacionData(program.id).then(setData);
   }, [program.id]);
@@ -6039,9 +6058,9 @@ function DTDosificacionSupa({
   const periodize = () => {
     const n = weeks.length;
     const patches = [];
+    const fases = fasesSugeridas(n, showsPerfTools(program));
     weeks.forEach((w, i) => {
-      let ph;
-      if (i === 0) ph = 'introduccion';else if (i >= n - 1) ph = 'descarga';else if (i >= n - 3) ph = 'mantenimiento';else ph = 'acumulacion';
+      const ph = fases[i];
       const wkObj = program.weeks.find(x => x.week === w);
       if (wkObj) {
         wkObj.phase = ph;
@@ -6165,9 +6184,12 @@ function DTDosificacionSupa({
       if (excludedIds.includes(x.id)) return;
       (byGroupCatalog[x.muscle_group] = byGroupCatalog[x.muscle_group] || []).push(x);
     });
-    const rotationIdx = {};
+    const fasesGen = program.weeks.map(w => w.phase || '');
     const rows = [];
-    program.weeks.forEach(w => {
+    program.weeks.forEach((w, wi) => {
+      // La rotación empieza igual cada semana: los ejercicios se repiten y se puede ver el progreso.
+      const rotationIdx = {};
+      const rirFase = rirDeSemana(fasesGen, wi, program.level || 'I');
       w.days.forEach(day => {
         const plan = data.dayPlan[w.week + '-' + day.dayIndex];
         if (!plan) return;
@@ -6181,9 +6203,11 @@ function DTDosificacionSupa({
           const perExerciseSets = 3;
           const nEx = Math.min(4, Math.max(1, Math.ceil(targetSets / perExerciseSets)));
           let remaining = targetSets;
+          // 4 lugares fijos por sesión, aunque una semana use menos ejercicios que otra
+          const base = rotationIdx[g] || 0;
+          rotationIdx[g] = base + 4;
           for (let i = 0; i < nEx; i++) {
-            const idx = (rotationIdx[g] || 0) % pool.length;
-            rotationIdx[g] = idx + 1;
+            const idx = (base + i) % pool.length;
             const ex = pool[idx];
             const setsForThis = i === nEx - 1 ? remaining : Math.min(perExerciseSets, remaining);
             remaining -= setsForThis;
@@ -6195,7 +6219,7 @@ function DTDosificacionSupa({
               exercise_id: ex.id,
               sets: setsForThis,
               reps: LOAD_PRESET[ld].reps,
-              rir: LOAD_PRESET[ld].rir,
+              rir: rirFase != null ? rirFase : LOAD_PRESET[ld].rir,
               load: ld,
               rest_sec: 60,
               section: 'principal',
@@ -6490,6 +6514,7 @@ function DTDosificacionSupa({
     style: {
       display: 'flex',
       alignItems: 'center',
+      flexWrap: 'wrap',
       gap: 8
     }
   }, /*#__PURE__*/React.createElement("span", {
@@ -6518,7 +6543,11 @@ function DTDosificacionSupa({
   }, lv)), /*#__PURE__*/React.createElement(Btn, {
     size: "sm",
     onClick: periodize
-  }, "Periodizar"))), err ? /*#__PURE__*/React.createElement("div", {
+  }, "Periodizar"), program.goal === 'rendimiento' ? null : /*#__PURE__*/React.createElement(Btn, {
+    size: "sm",
+    variant: "outline",
+    onClick: () => setFasesOpen(true)
+  }, "Volumen por fases"))), err ? /*#__PURE__*/React.createElement("div", {
     style: {
       marginBottom: 10,
       background: cbColors.red100,
@@ -6598,7 +6627,9 @@ function DTDosificacionSupa({
     }
   }, "Clic en una semana para cambiar su fase \xB7 ", /*#__PURE__*/React.createElement("b", null, "Periodizar"), " propone la estructura (", showsPerfTools(program) ? "introducci\u00f3n \u2192 acumulaci\u00f3n \u2192 impacto \u2192 descarga" : "introducci\u00f3n \u2192 acumulaci\u00f3n \u2192 mantenimiento \u2192 descarga", "). El ", /*#__PURE__*/React.createElement("b", null, "RIR objetivo"), " es el sugerido por fase y nivel del atleta.")), PHASE_GUIDELINE[phaseOf(week)] ? /*#__PURE__*/React.createElement("div", {
     style: { fontSize: 11.5, color: cbColors.red700, background: cbColors.red100, borderRadius: 10, padding: '8px 12px', marginBottom: 10, lineHeight: 1.6 }
-  }, PHASE_GUIDELINE[phaseOf(week)]) : null, /*#__PURE__*/React.createElement(MacroFaseCard, {
+  }, PHASE_GUIDELINE[phaseOf(week)]) : !showsPerfTools(program) && PHASE_GUIDELINE_HIP[phaseOf(week)] ? /*#__PURE__*/React.createElement("div", {
+    style: { fontSize: 13, color: cbColors.zinc600, background: cbColors.zinc50, borderRadius: 10, padding: '10px 12px', lineHeight: 1.5 }
+  }, "Semana ", week, ". ", PHASE_GUIDELINE_HIP[phaseOf(week)]) : null, /*#__PURE__*/React.createElement(MacroFaseCard, {
     program: program,
     weeks: weeks,
     selectedWeek: week,
@@ -6645,7 +6676,12 @@ function DTDosificacionSupa({
     variant: "outline",
     onClick: generarPrograma,
     disabled: busy
-  }, busy ? 'Generando…' : 'Generar programa')), err ? /*#__PURE__*/React.createElement("div", {
+  }, busy ? 'Generando…' : 'Generar programa'), program.goal === 'rendimiento' ? null : /*#__PURE__*/React.createElement(Btn, {
+    size: "sm",
+    variant: "outline",
+    onClick: () => setPassOpen(true),
+    disabled: busy
+  }, 'Pasar series a los ejercicios')), err ? /*#__PURE__*/React.createElement("div", {
     style: {
       background: cbColors.red100,
       color: cbColors.red700,
@@ -7131,7 +7167,153 @@ function DTDosificacionSupa({
       margin: 0
     }
   }, "Vas a clonar el reparto de series de la Semana ", week, " (tal cual, incluyendo los grupos en 0) hacia todas las semanas siguientes. Esto reemplaza lo que ya tengan esas semanas. El incremento de volumen semana a semana lo haces despu\xE9s a mano, desde la vista “Por semana”.")) : null;
-  return /*#__PURE__*/React.createElement(React.Fragment, null, mainContent, editCellModal, cloneConfirmModal);
+  return /*#__PURE__*/React.createElement(React.Fragment, null, mainContent, editCellModal, cloneConfirmModal, fasesOpen ? /*#__PURE__*/React.createElement(VolumenFasesModal, {
+    program, coachId, groups, curWeek, targetOf, dayVal: dayPlanValAtWeek,
+    onClose: () => setFasesOpen(false),
+    onApplied: () => {
+      setFasesOpen(false);
+      window.CBS.getDosificacionData(program.id).then(setData);
+      onChanged();
+    }
+  }) : null, passOpen ? /*#__PURE__*/React.createElement(PasarSeriesModal, {
+    program, groups, curWeek, dayPlan: data.dayPlan,
+    onClose: () => setPassOpen(false),
+    onApplied: () => {
+      setPassOpen(false);
+      onChanged();
+    }
+  }) : null);
+}
+
+/* ── Propuesta de volumen por fases: calcula y enseña; solo escribe al tocar "Aplicar" y nunca toca
+   ejercicios, registros ni semanas que ya pasaron. ── */
+function VolumenFasesModal({ program, coachId, groups, curWeek, targetOf, dayVal, onClose, onApplied }) {
+  const h = React.createElement;
+  const names = program.weeks[0].days.map(d => d.name);
+  const sport = program.weeks[0].days.map(d => d.sessionType === 'deporte');
+  const [fases, setFases] = React.useState(() => {
+    const sug = fasesSugeridas(program.weeks.length, showsPerfTools(program));
+    return program.weeks.every(w => w.phase) ? program.weeks.map(w => w.phase) : sug;
+  });
+  const [deload, setDeload] = React.useState(DELOAD_PCT_DEFAULT);
+  const [busy, setBusy] = React.useState(false);
+  const [err, setErr] = React.useState('');
+  const rowFor = (g, priority) => ({ priority, ...VOL_FASES_DEFAULT[priority], max: VOL_PRIORITY[priority].max });
+  const [rows, setRows] = React.useState(() => {
+    const out = {};
+    groups.forEach(g => {
+      const used = names.map((_, di) => di).filter(di => program.weeks.some(w => w.days[di] && dayVal(w.week, di, w.days[di], g) > 0));
+      out[g] = { ...rowFor(g, targetOf(g).priority), days: used.length ? used : diasSugeridos(g, names).filter(di => !sport[di]) };
+    });
+    return out;
+  });
+  const set = (g, patch) => setRows({ ...rows, [g]: { ...rows[g], ...patch } });
+  const plan = {};
+  groups.forEach(g => { plan[g] = seriesPorFase(fases, rows[g], deload); });
+  const active = groups.filter(g => rows[g].start > 0);
+  const noDays = active.filter(g => !rows[g].days.length);
+  const heavy = active.filter(g => rows[g].days.length && Math.ceil(Math.max(...plan[g]) / rows[g].days.length) > 8);
+  const future = program.weeks.map((w, i) => i).filter(i => program.weeks[i].week >= curWeek);
+  const apply = async () => {
+    setBusy(true);
+    setErr('');
+    const cells = [];
+    future.forEach(i => active.forEach(g => {
+      const w = program.weeks[i];
+      const parts = repartirSeries(plan[g][i], rows[g].days.length);
+      w.days.forEach((_, di) => {
+        const k = rows[g].days.indexOf(di);
+        cells.push({ program_id: program.id, patient_id: program.patient_id, coach_id: coachId, week_number: w.week, day_index: di, muscle_group: g, sets: k < 0 ? 0 : parts[k] });
+      });
+    }));
+    let res = await window.CBS.upsertDayPlan(cells);
+    if (!res.error) res = await window.CBS.bulkUpdateWeeks(future.map(i => {
+      const w = program.weeks[i];
+      const rest = groups.filter(g => !active.includes(g)).reduce((a, g) => a + w.days.reduce((b, day, di) => b + dayVal(w.week, di, day, g), 0), 0);
+      return { id: w.id, phase: fases[i], target_sets: rest + active.reduce((a, g) => a + plan[g][i], 0) };
+    }));
+    for (const g of active) {
+      if (res.error) break;
+      const pr = rows[g].priority;
+      if (pr !== targetOf(g).priority) res = await window.CBS.setVolumeTarget(program.id, program.patient_id, coachId, g, { priority: pr, min_sets: VOL_PRIORITY[pr].min, max_sets: VOL_PRIORITY[pr].max, target_sets: VOL_PRIORITY[pr].min });
+    }
+    setBusy(false);
+    if (res.error) setErr('No se guardó completo: ' + res.error + '. Puedes volver a tocar Aplicar.');else onApplied();
+  };
+  const td = { padding: '6px 5px', borderBottom: '1px solid ' + cbColors.zinc100, textAlign: 'center', fontSize: 13 };
+  const num = (g, k, label) => h(NumInput, {
+    value: rows[g][k], min: '0', 'aria-label': label + ' ' + g,
+    onChange: e => set(g, { [k]: Math.max(0, parseInt(e.target.value) || 0) }),
+    style: { width: 50, padding: '6px 4px', textAlign: 'center' }
+  });
+  const note = (text, bad) => h("div", { style: { fontSize: 13, lineHeight: 1.5, borderRadius: 10, padding: '9px 12px', marginTop: 10, background: bad ? cbColors.amber100 : cbColors.zinc50, color: bad ? cbColors.amber700 : cbColors.zinc600 } }, text);
+  return h(Modal, {
+    title: 'Volumen por fases',
+    width: 1080,
+    onClose,
+    footer: h(React.Fragment, null, h(Btn, { variant: 'outline', onClick: onClose }, 'Cancelar'), h(Btn, {
+      onClick: apply, disabled: busy || !active.length || !!noDays.length || !future.length
+    }, busy ? 'Guardando…' : 'Aplicar al plan'))
+  }, h("div", { style: { fontSize: 13.5, color: cbColors.zinc600, marginBottom: 12, lineHeight: 1.5 } }, "Elige la prioridad de cada músculo y revisa las series por semana. Todo se puede cambiar antes de aplicar."), h("label", { style: { fontSize: 13, fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: 8, marginBottom: 10 } }, "En descarga, bajar las series", h(Select, {
+    value: deload, onChange: e => setDeload(parseInt(e.target.value)), options: [30, 40, 50, 60, 70].map(v => [v, v + '%']), style: { width: 90, padding: '6px 8px' }
+  })), h("div", { style: { overflowX: 'auto' } }, h("table", { style: { borderCollapse: 'collapse', width: '100%', minWidth: 760 + 62 * fases.length } }, h("thead", null, h("tr", null, ['Músculo', 'Prioridad', 'Inicio', 'Sube/sem', 'Tope', 'Días'].map(t => h("th", { key: t, style: { ...td, fontSize: 12, color: cbColors.zinc500, textAlign: t === 'Músculo' ? 'left' : 'center' } }, t)), fases.map((f, i) => h("th", { key: i, style: { ...td, fontSize: 12, opacity: future.includes(i) ? 1 : 0.45 } }, h("div", null, "S", program.weeks[i].week), h("select", {
+    value: f, 'aria-label': 'Fase de la semana ' + program.weeks[i].week, disabled: !future.includes(i),
+    onChange: e => setFases(fases.map((x, k) => k === i ? e.target.value : x)),
+    style: { width: 64, fontSize: 11, fontWeight: 700, color: PHASE_COLOR[f], border: '1px solid ' + PHASE_COLOR[f], borderRadius: 8, background: cbColors.cardBg, padding: '4px 1px', fontFamily: 'inherit' }
+  }, PHASES.map(x => h("option", { key: x, value: x }, { introduccion: 'Intro', acumulacion: 'Acum', base: 'Base', mantenimiento: 'Mant', competitivo: 'Comp', descarga: 'Desc' }[x]))))))), h("tbody", null, groups.map(g => h("tr", { key: g, style: { opacity: rows[g].start > 0 ? 1 : 0.6 } }, h("td", { style: { ...td, textAlign: 'left', fontWeight: 700, whiteSpace: 'nowrap', position: 'sticky', left: 0, zIndex: 1, background: cbColors.cardBg } }, g), h("td", { style: td }, h(Select, {
+    value: rows[g].priority, 'aria-label': 'Prioridad ' + g, options: Object.keys(VOL_PRIORITY).map(k => [k, k === '—' ? 'Sin definir' : k]),
+    onChange: e => set(g, rowFor(g, e.target.value)), style: { width: 128, padding: '6px 8px', fontSize: 13 }
+  })), h("td", { style: td }, num(g, 'start', 'Series al inicio')), h("td", { style: td }, num(g, 'step', 'Series que sube')), h("td", { style: td }, num(g, 'max', 'Tope')), h("td", { style: { ...td, whiteSpace: 'nowrap' } }, names.map((n, di) => h("button", {
+    key: di, title: n, 'aria-label': g + ', ' + n, 'aria-pressed': rows[g].days.includes(di),
+    onClick: () => set(g, { days: rows[g].days.includes(di) ? rows[g].days.filter(x => x !== di) : [...rows[g].days, di].sort((a, b) => a - b) }),
+    style: { width: 28, height: 28, marginRight: 3, borderRadius: 8, cursor: 'pointer', fontFamily: 'inherit', fontSize: 12, fontWeight: 700, border: '1px solid ' + (rows[g].days.includes(di) ? cbColors.emerald600 : cbColors.zinc200), background: rows[g].days.includes(di) ? cbColors.emerald600 : cbColors.cardBg, color: rows[g].days.includes(di) ? '#fff' : cbColors.zinc500 }
+  }, di + 1))), plan[g].map((v, i) => h("td", { key: i, style: { ...td, fontWeight: 700, opacity: future.includes(i) ? 1 : 0.45 } }, v || '·'))))), h("tfoot", null, h("tr", null, h("td", { colSpan: 6, style: { ...td, textAlign: 'left', fontWeight: 700 } }, "Total, y RIR de la fase"), fases.map((f, i) => h("td", { key: i, style: { ...td, fontWeight: 700 } }, active.reduce((a, g) => a + plan[g][i], 0), h("div", { style: { fontSize: 11, color: cbColors.zinc500 } }, "RIR ", rirDeSemana(fases, i, program.level || 'I')))))))), h("div", { style: { fontSize: 12.5, color: cbColors.zinc500, marginTop: 8 } }, "Días: ", names.map((n, i) => i + 1 + ' ' + n).join(', ')), noDays.length ? note('Falta elegir en qué días va: ' + noDays.join(', ') + '.', true) : null, heavy.length ? note('Pasan de 8 series en una misma sesión en su semana más alta: ' + heavy.join(', ') + '. Puedes agregar otro día o bajar el tope.', true) : null, note((future.length < fases.length ? 'Las semanas que ya pasaron no cambian. ' : '') + 'Al aplicar se reemplazan las series planeadas, la fase y el objetivo semanal de Dosificación. Los ejercicios y lo que registró tu cliente no se tocan.'), err ? note(err, true) : null);
+}
+
+/* ── Pasa las series planeadas a los ejercicios que YA están puestos. Solo cambia `sets` (y el RIR si
+   el coach lo pide), de la semana actual en adelante y en sesiones sin registrar. ── */
+function PasarSeriesModal({ program, groups, curWeek, dayPlan, onClose, onApplied }) {
+  const h = React.createElement;
+  const [withRir, setWithRir] = React.useState(false);
+  const [busy, setBusy] = React.useState(false);
+  const [err, setErr] = React.useState('');
+  const fases = program.weeks.map(w => w.phase || '');
+  const changes = [];
+  const short = [];
+  program.weeks.forEach((w, wi) => {
+    if (w.week < curWeek) return;
+    w.days.forEach((day, di) => {
+      if (day.done || dayShowsPerf(program, day)) return;
+      const pl = dayPlan[w.week + '-' + di] || {};
+      const rir = withRir ? rirDeSemana(fases, wi, program.level || 'I') : null;
+      groups.forEach(g => {
+        if (!pl[g]) return;
+        const exs = day.exercises.filter(dx => dx.group === g && dx.section !== 'calentamiento' && dx.section !== 'enfriamiento');
+        if (!exs.length) return;
+        const next = ajustarSeries(exs.map(dx => dx.sets || 1), pl[g]);
+        const sum = next.reduce((a, b) => a + b, 0);
+        if (sum !== pl[g]) short.push('S' + w.week + ' ' + day.name + ', ' + g + ': queda en ' + sum + ' de ' + pl[g]);
+        exs.forEach((dx, k) => {
+          const patch = {};
+          if (next[k] !== dx.sets) patch.sets = next[k];
+          if (rir != null && String(dx.rir) !== String(rir)) patch.rir = rir;
+          if (Object.keys(patch).length) changes.push({ id: dx.id, patch, text: 'S' + w.week + ' ' + day.name + ': ' + dx.name + (patch.sets ? ', ' + dx.sets + ' → ' + patch.sets + ' series' : '') + (patch.rir != null ? ', RIR ' + (dx.rir ?? '—') + ' → ' + patch.rir : '') });
+        });
+      });
+    });
+  });
+  const apply = async () => {
+    setBusy(true);
+    const res = await window.CBS.bulkPatchExercises(changes);
+    setBusy(false);
+    if (res.error) setErr('No se guardó completo: ' + res.error + '. Puedes volver a intentarlo.');else onApplied();
+  };
+  return h(Modal, {
+    title: 'Pasar series a los ejercicios',
+    width: 560,
+    onClose,
+    footer: h(React.Fragment, null, h(Btn, { variant: 'outline', onClick: onClose }, 'Cancelar'), h(Btn, { onClick: apply, disabled: busy || !changes.length }, busy ? 'Guardando…' : changes.length ? 'Cambiar ' + changes.length + (changes.length === 1 ? ' ejercicio' : ' ejercicios') : 'Sin cambios'))
+  }, h("p", { style: { fontSize: 13.5, color: cbColors.zinc600, margin: '0 0 12px', lineHeight: 1.5 } }, "Ajusta las series de los ejercicios que ya pusiste para que sumen lo planeado. Tu cliente verá el cambio. No toca semanas pasadas, sesiones ya registradas ni pesos."), h("label", { style: { display: 'flex', gap: 8, alignItems: 'center', fontSize: 14, fontWeight: 600, marginBottom: 12 } }, h("input", { type: 'checkbox', checked: withRir, onChange: e => setWithRir(e.target.checked) }), "También poner el RIR de cada fase"), changes.length ? h("div", { style: { maxHeight: 260, overflowY: 'auto', fontSize: 13, lineHeight: 1.7, border: '1px solid ' + cbColors.zinc100, borderRadius: 10, padding: '8px 12px' } }, changes.map(c => h("div", { key: c.id }, c.text))) : h("div", { style: { fontSize: 13.5, color: cbColors.zinc500 } }, "No hay nada que cambiar: los ejercicios ya suman lo planeado, o falta aplicar un volumen o poner ejercicios."), short.length ? h("div", { style: { fontSize: 13, lineHeight: 1.6, borderRadius: 10, padding: '9px 12px', marginTop: 10, background: cbColors.amber100, color: cbColors.amber700 } }, "Uso de 1 a 6 series por ejercicio, así que aquí falta agregar o quitar uno a mano: ", short.slice(0, 6).join('; '), short.length > 6 ? ' y ' + (short.length - 6) + ' más.' : '.') : null, err ? h("div", { style: { color: cbColors.red700, fontSize: 13, marginTop: 10 } }, err) : null);
 }
 
 /* ── Fase macro por semana (capacidad/rendimiento/específico) -- el coach la
@@ -9592,7 +9774,7 @@ const PHASE_LABEL = {
   'introduccion': 'Introducción',
   'acumulacion': 'Acumulación',
   'base': 'Base',
-  'mantenimiento': 'Mantenimiento',
+  'mantenimiento': 'Mantenimiento e intensificación',
   'competitivo': 'Competitivo',
   'descarga': 'Descarga',
   '': 'Sin fase'
@@ -9601,7 +9783,7 @@ const PHASE_ABBR = {
   'introduccion': 'INTRO',
   'acumulacion': 'ACUM',
   'base': 'BASE',
-  'mantenimiento': 'MANT',
+  'mantenimiento': 'MANT · INTENS',
   'competitivo': 'COMP',
   'descarga': 'DESCARGA',
   '': '—'
@@ -9683,6 +9865,87 @@ const RIR_BY_PHASE = {
    informativo (texto), el coach sigue acomodando los días a mano según la
    fecha real del evento en Calendario/sport_events -- no se auto-asigna
    nada a ningún día. */
+/* Fases del modelo volumétrico de hipertrofia. Fuente: el documento del propio coach
+   "Modelo Volumétrico de Hipertrofia" (Drive). "Intensificación" no es una fase aparte: es lo que
+   pasa dentro de Mantenimiento (volumen fijo, cada semana más cerca del fallo). */
+const PHASE_GUIDELINE_HIP = {
+  introduccion: 'Introducción: pocas series para probar ejercicios y acostumbrar al músculo. Pasa a acumulación cuando bajen las molestias iniciales (1 a 4 semanas; menos con más experiencia).',
+  acumulacion: 'Acumulación: las series suben poco a poco y el RIR promedio se queda igual. Si el progreso se estanca 2 semanas seguidas, pasa a mantenimiento.',
+  mantenimiento: 'Mantenimiento e intensificación: las series ya no suben y cada semana se entrena más cerca del fallo. En avanzados cabe un sobrealcance funcional corto (rest-pause, myo-reps o dropset). Si el rendimiento cae claramente, pasa a descarga.',
+  descarga: 'Descarga: baja las series de 30 a 70% y la carga de 10 a 30% para quitar fatiga antes del siguiente bloque.'
+};
+/* Punto de partida editable por prioridad. PROPUESTA pendiente de validar por el coach: inicio de
+   6 a 8 series semanales (su indicación, 31 dic 2026); el tope es el máximo de VOL_PRIORITY. */
+const VOL_FASES_DEFAULT = {
+  'Máxima': { start: 8, step: 2 },
+  'Primaria': { start: 8, step: 2 },
+  'Secundaria': { start: 6, step: 1 },
+  'Terciaria': { start: 2, step: 0 },
+  'Mantenimiento': { start: 1, step: 0 },
+  '—': { start: 0, step: 0 }
+};
+const DELOAD_PCT_DEFAULT = 50;
+// Introducción 1 · acumulación el resto · mantenimiento 2 (1 si el bloque es corto o de rendimiento) · descarga 1.
+// Más de 8 semanas de hipertrofia se parte en bloques de unas 6, cada uno con su descarga.
+const fasesSugeridas = (n, perf) => {
+  const blocks = perf || n <= 8 ? 1 : Math.round(n / 6);
+  return repartirSeries(n, blocks).flatMap(len => fasesDeBloque(len, perf));
+};
+const fasesDeBloque = (n, perf) => Array.from({ length: n }, (_, i) => {
+  const mant = perf || n < 6 ? 1 : 2;
+  if (i === 0) return 'introduccion';
+  if (i === n - 1) return 'descarga';
+  return i >= n - 1 - mant && n > 3 ? 'mantenimiento' : 'acumulacion';
+});
+// Series por semana de un grupo. Una introducción después de otra fase arranca otro bloque, que
+// empieza un escalón arriba del anterior.
+const seriesPorFase = (fases, { start, step, max }, deloadPct) => {
+  let cur = start;
+  let prev = null;
+  let block = -1;
+  return fases.map(f => {
+    if (f === 'introduccion' && prev !== 'introduccion') {
+      block += 1;
+      cur = Math.max(start, Math.min(max, start + step * block));
+    } else if (f === 'acumulacion') cur = Math.max(cur, Math.min(max, cur + step));
+    prev = f;
+    return f === 'descarga' || f === 'competitivo' ? cur > 0 ? Math.max(1, Math.round(cur * (1 - deloadPct / 100))) : 0 : cur;
+  });
+};
+// 13 series en 3 días -> 5, 4, 4
+const repartirSeries = (total, n) => Array.from({ length: n }, (_, i) => Math.floor(total / n) + (i < total % n ? 1 : 0));
+// Lleva la suma de series de un día al objetivo, de una en una; mínimo 1 y máximo 6 por ejercicio.
+const ajustarSeries = (sets, target) => {
+  const out = sets.slice();
+  let diff = target - out.reduce((a, b) => a + b, 0);
+  while (diff !== 0) {
+    const cand = out.map((v, i) => i).filter(i => diff > 0 ? out[i] < 6 : out[i] > 1);
+    if (!cand.length) break;
+    const pick = cand.reduce((a, b) => diff > 0 ? out[b] < out[a] ? b : a : out[b] >= out[a] ? b : a);
+    out[pick] += diff > 0 ? 1 : -1;
+    diff += diff > 0 ? -1 : 1;
+  }
+  return out;
+};
+// RIR entero de una semana: el más holgado del rango, salvo la última semana seguida de mantenimiento.
+const rirDeSemana = (fases, i, level) => {
+  const rg = RIR_BY_PHASE[fases[i]] && RIR_BY_PHASE[fases[i]][level];
+  if (!rg) return null;
+  const [lo, hi] = rg.split('-').map(Number);
+  return fases[i] === 'mantenimiento' && fases[i + 1] !== 'mantenimiento' ? lo : hi;
+};
+// Días donde suele ir cada grupo según el nombre de la sesión. Solo prellena; el coach lo cambia.
+const diasSugeridos = (group, names) => {
+  const piernas = ['Cuádriceps', 'Isquiotibiales', 'Glúteo', 'Pantorrilla', 'Aductores'].includes(group);
+  const empuje = ['Pecho', 'Deltoide anterior', 'Deltoide lateral', 'Tríceps'].includes(group);
+  const jalon = ['Espalda', 'Deltoide posterior', 'Bíceps'].includes(group);
+  return names.map((raw, i) => {
+    const n = (raw || '').toLowerCase();
+    const hit = /^d[ií]a [a-f]$/.test(n) || /completo|full/.test(n) || piernas && /pierna|inferior/.test(n) || group === 'Glúteo' && /gl[uú]teo/.test(n) || (empuje || jalon) && /torso|superior/.test(n) || empuje && /empuje|push/.test(n) || jalon && /jal[oó]n|pull/.test(n) || group === 'Pecho' && /pecho/.test(n) || group === 'Espalda' && /espalda/.test(n) || group.startsWith('Deltoide') && /hombro/.test(n) || (group === 'Bíceps' || group === 'Tríceps') && /brazo/.test(n) || group === 'Abdomen' && /pierna|inferior/.test(n);
+    return hit ? i : -1;
+  }).filter(i => i >= 0);
+};
+window.CB_FASES = { fasesSugeridas, seriesPorFase, repartirSeries, ajustarSeries, rirDeSemana, diasSugeridos };
 const PHASE_GUIDELINE = {
   competitivo: 'Semana de COMPETENCIA -- patrón real de microciclo competitivo: Recuperación (1-2 días, tras el último estímulo fuerte) → Carga (1-2 días, el estímulo más exigente de la semana, lo más lejos posible de la competencia) → Pre-afinamiento (1-2 días, bajando volumen mientras se mantiene la intensidad) → Competencia. Acomoda los días más exigentes lejos de la fecha real del evento (Calendario) y deja los últimos 1-2 días como pre-afinamiento.'
 };

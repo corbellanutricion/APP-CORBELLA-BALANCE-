@@ -1448,9 +1448,11 @@ function Select({
   options,
   value,
   onChange,
-  style
+  style,
+  'aria-label': ariaLabel
 }) {
   return /*#__PURE__*/React.createElement("select", {
+    "aria-label": ariaLabel,
     value: value,
     onChange: onChange,
     style: {
