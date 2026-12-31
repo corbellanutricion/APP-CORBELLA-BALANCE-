@@ -201,8 +201,15 @@
         return error ? 0 : (count || 0);
       },
       async listAllSessionsByCoach(coachId) {
-        const { data, error } = await window.CB_SUPA.from('workout_logs').select('patient_id, date').eq('coach_id', coachId);
-        return error ? [] : data;
+        // De 1000 en 1000: la base nunca entrega más de 1000 filas por consulta, y sin paginar
+        // el conteo de sesiones se quedaba corto en cuanto se pasaba de ahí.
+        let all = [];
+        for (let from = 0; ; from += 1000) {
+          const { data, error } = await window.CB_SUPA.from('workout_logs').select('patient_id, date').eq('coach_id', coachId).order('id').range(from, from + 999);
+          if (error) return all;
+          all = all.concat(data || []);
+          if (!data || data.length < 1000) return all;
+        }
       },
       async findPatientProfileByEmail(email) {
         const clean = (email || '').trim().toLowerCase();
@@ -861,8 +868,10 @@
         return { error: error ? error.message : null };
       },
       async listMessageThreadsByCoach(coachId) {
-        const { data, error } = await window.CB_SUPA.from('messages').select('patient_id, sender_id, body, read, created_at').eq('coach_id', coachId).order('created_at', { ascending: true });
-        return error ? [] : data;
+        const { data, error } = await window.CB_SUPA.from('messages').select('patient_id, sender_id, body, read, created_at').eq('coach_id', coachId).order('created_at', { ascending: false }).limit(1000);
+        // Los 1000 MÁS NUEVOS, regresados en orden de fecha. Antes se pedían los más viejos
+        // primero, y al pasar de 1000 los mensajes recientes ya no llegaban a la bandeja.
+        return error ? [] : (data || []).reverse();
       },
 
       // ====== Módulo 7 · Check-ins semanales reales (paciente llena · coach revisa) ======
@@ -1133,9 +1142,15 @@
       // este coach de una sola vez — para la bandeja de Seguimiento.
       async listPendingCheckinsByCoach(coachId) {
         const { data, error } = await window.CB_SUPA.from('checkins')
-          .select('id, patient_id, week_number, week_date, weight, patient_difficult, patient_comment, submitted_at, patients!left(name)')
+          .select('id, patient_id, week_number, week_date, weight, patient_difficult, patient_comment, submitted_at')
           .eq('coach_id', coachId).eq('status', 'submitted').order('submitted_at', { ascending: true });
-        return error ? [] : (data || []);
+        if (error || !data || !data.length) return [];
+        // El nombre vive en profiles, no en patients: se busca aparte para que un problema con
+        // el nombre nunca deje la lista de check-ins vacía.
+        const { data: ps } = await window.CB_SUPA.from('patients').select('id, profiles!patients_id_fkey(full_name)').in('id', [...new Set(data.map(c => c.patient_id))]);
+        const names = {};
+        (ps || []).forEach(p => { names[p.id] = p.profiles && p.profiles.full_name; });
+        return data.map(c => ({ ...c, patients: { name: names[c.patient_id] || 'Paciente' } }));
       },
       // Manda una notificación push a TODOS tus pacientes activos de un jalón
       // (ej. "no olvides mandar tu check-in de esta semana").

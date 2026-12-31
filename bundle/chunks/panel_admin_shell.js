@@ -12,13 +12,162 @@ function parseAdminHash() {
   if (valid.includes(parts[0])) return {
     mod: parts[0],
     clientId: null,
-    tab: null
+    tab: parts[0] === 'seguimiento' && parts[1] || null
   };
   return {
     mod: 'dashboard',
     clientId: null,
     tab: null
   };
+}
+/* ── Piezas compartidas del panel de coach ── */
+const cbE = React.createElement;
+function useCoachNarrow() {
+  const [narrow, setNarrow] = React.useState(window.innerWidth < 900);
+  React.useEffect(() => {
+    const fn = () => setNarrow(window.innerWidth < 900);
+    window.addEventListener('resize', fn);
+    return () => window.removeEventListener('resize', fn);
+  }, []);
+  return narrow;
+}
+function cbInitials(name) {
+  return (name || '?').split(' ').filter(Boolean).map(x => x[0]).slice(0, 2).join('').toUpperCase();
+}
+function cbStatusLabel(status) {
+  return status === 'active' ? 'Activa' : status === 'paused' ? 'En pausa' : 'Archivada';
+}
+function cbStatusTone(status) {
+  return status === 'active' ? 'success' : status === 'paused' ? 'warning' : 'neutral';
+}
+// Los mensajes se guardan en hora UTC: se muestran en la hora del dispositivo.
+function cbLocalDateTime(iso) {
+  const d = new Date(iso);
+  if (isNaN(d)) return '';
+  const ymd = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+  return CB.fmtDate(ymd) + ' · ' + d.toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit' });
+}
+function cbDaysAgo(date) {
+  const n = Math.round((new Date(CB.TODAY) - new Date(date)) / 864e5);
+  return n <= 0 ? 'hoy' : n === 1 ? 'ayer' : 'hace ' + n + ' días';
+}
+// Semana en la que va un programa. left <= 0 = ya está en su última semana o la pasó.
+function cbProgramWeek(startDate, weeksTotal) {
+  if (!startDate || !weeksTotal) return null;
+  const cw = Math.floor((new Date(CB.TODAY) - new Date(startDate)) / 6048e5) + 1;
+  return { week: Math.min(Math.max(1, cw), weeksTotal), left: weeksTotal - cw, over: cw > weeksTotal };
+}
+function CoachIconBtn({ icon, title, onClick, disabled, tone, size = 36 }) {
+  return cbE("button", {
+    type: 'button', onClick, title, disabled, 'aria-label': title,
+    style: {
+      width: size, height: size, borderRadius: 9999, padding: 0, flexShrink: 0,
+      border: '1px solid ' + cbColors.zinc200, background: 'transparent',
+      color: tone || cbColors.zinc600, cursor: disabled ? 'default' : 'pointer', opacity: disabled ? 0.5 : 1,
+      display: 'inline-flex', alignItems: 'center', justifyContent: 'center'
+    }
+  }, cbE(CbIcon, { name: icon, size: Math.round(size * 0.48) }));
+}
+// Pestañas del panel: en computadora van en una línea; en celular se acomodan en
+// renglones para que NINGUNA quede escondida fuera de la pantalla.
+function CoachTabs({ tabs, active, onChange, big, style }) {
+  const narrow = useCoachNarrow();
+  const grid = big && narrow;
+  return cbE("div", {
+    role: 'tablist',
+    style: {
+      display: grid ? 'grid' : 'flex', flexWrap: 'wrap', gap: grid ? 6 : 6, maxWidth: '100%',
+      gridTemplateColumns: grid ? 'repeat(4, minmax(0, 1fr))' : undefined, ...style
+    }
+  }, tabs.map(t => {
+    const on = active === t.id;
+    return cbE("button", {
+      key: t.id, type: 'button', role: 'tab', 'aria-selected': on, onClick: () => onChange(t.id),
+      style: {
+        display: 'inline-flex', flexDirection: grid ? 'column' : 'row', alignItems: 'center', justifyContent: 'center',
+        gap: grid ? 4 : 7, minHeight: grid ? 56 : 36, padding: grid ? '6px 2px' : '0 14px',
+        borderRadius: grid ? 14 : 9999, cursor: 'pointer', fontFamily: 'inherit',
+        fontSize: grid ? 11.5 : 13, fontWeight: 600, whiteSpace: 'nowrap',
+        border: '1px solid ' + (on ? cbColors.emerald500 : cbColors.zinc200),
+        background: on ? cbColors.emerald50 : cbColors.cardBg,
+        color: on ? cbColors.emerald700 : cbColors.zinc600
+      }
+    }, big && t.icon ? cbE(CbIcon, { name: t.icon, size: grid ? 19 : 16 }) : null, t.label,
+    t.count ? cbE("span", {
+      style: { fontSize: 11, fontWeight: 700, lineHeight: '18px', minWidth: 18, padding: '0 5px', boxSizing: 'border-box', borderRadius: 9999, textAlign: 'center', background: t.urgent ? cbColors.red100 : cbColors.zinc100, color: t.urgent ? cbColors.red700 : cbColors.zinc600 }
+    }, t.count) : null);
+  }));
+}
+function CoachLoading({ title, label }) {
+  return cbE("div", { "data-screen-label": label }, cbE(PageHead, { title }), cbE(Card, null, cbE("div", {
+    style: { padding: 28, textAlign: 'center', color: cbColors.zinc500 }
+  }, "Cargando…")));
+}
+// Señales de carga de entrenamiento por paciente (mismas reglas que ya usaba
+// Seguimiento). La usan Inicio y Seguimiento; se recuerda 5 minutos para no
+// volver a bajar todos los programas cada vez que se cambia de pantalla.
+let cbAlertsCache = null;
+function cbLoadCoachAlerts(patients) {
+  const active = patients.filter(p => p.status === 'active');
+  const key = active.map(p => p.id).join(',');
+  if (cbAlertsCache && cbAlertsCache.key === key && Date.now() - cbAlertsCache.at < 3e5) return cbAlertsCache.promise;
+  const promise = Promise.all(active.map(async p => {
+      const program = await window.CBS.getActiveProgram(p.id);
+      if (!program || !program.weeks || !program.weeks.length) return null;
+      const logs = await window.CBS.listWorkoutLogs(program.id);
+      if (!logs.length) return null;
+      const byWeek = {};
+      logs.forEach(l => {
+        const w = l.week_number;
+        if (w == null) return;
+        byWeek[w] = byWeek[w] || { tonnage: 0, rpeSum: 0, rpeCount: 0, load: 0 };
+        if (l.session_rpe != null) {
+          byWeek[w].rpeSum += l.session_rpe;
+          byWeek[w].rpeCount += 1;
+        }
+        if (l.session_rpe != null && l.duration_min != null) byWeek[w].load += l.session_rpe * l.duration_min;
+        (l.sets || []).forEach(s => {
+          if (s.weight_kg != null && s.reps != null) byWeek[w].tonnage += s.weight_kg * s.reps;
+        });
+      });
+      const weeks = Object.keys(byWeek).map(Number).sort((a, b) => a - b);
+      const patientAlerts = [];
+      // ACWR (misma fórmula que en Analítica): aguda = semana actual, crónica = promedio últimas 4
+      const maxWeek = weeks[weeks.length - 1];
+      if (maxWeek >= 4) {
+        let sum = 0;
+        for (let k = maxWeek - 3; k <= maxWeek; k++) sum += (byWeek[k] && byWeek[k].load) || 0;
+        const chronic = sum / 4;
+        const acute = (byWeek[maxWeek] && byWeek[maxWeek].load) || 0;
+        if (chronic > 0) {
+          const acwr = acute / chronic;
+          if (acwr > 1.5) patientAlerts.push({
+            type: 'acwr',
+            severity: 'high',
+            text: `ACWR en zona de riesgo alto (${acwr.toFixed(2)}) — considera bajar volumen esta semana.`
+          });
+        }
+      }
+      // RPE subiendo 3 semanas seguidas con tonelaje relativamente estable
+      const rpeWeeks = weeks.filter(w => byWeek[w].rpeCount > 0);
+      if (rpeWeeks.length >= 3) {
+        const last3 = rpeWeeks.slice(-3);
+        const rpeVals = last3.map(w => byWeek[w].rpeSum / byWeek[w].rpeCount);
+        const tonVals = last3.map(w => byWeek[w].tonnage);
+        const rising = rpeVals[1] > rpeVals[0] && rpeVals[2] > rpeVals[1];
+        const tonStable = tonVals[0] > 0 && Math.abs(tonVals[2] - tonVals[0]) / tonVals[0] <= 0.15;
+        if (rising && tonStable) patientAlerts.push({
+          type: 'rpe',
+          severity: 'medium',
+          text: `RPE de sesión sube 3 semanas seguidas (${rpeVals.map(v => v.toFixed(1)).join(' → ')}) sin cambio real de volumen — posible fatiga acumulada.`
+        });
+      }
+      if (!patientAlerts.length) return null;
+      return { patientId: p.id, patientName: p.name, alerts: patientAlerts };
+  })).then(results => results.filter(Boolean));
+  cbAlertsCache = { key, at: Date.now(), promise };
+  promise.catch(() => { cbAlertsCache = null; });
+  return promise;
 }
 function AdminApp({
   user,
@@ -27,12 +176,7 @@ function AdminApp({
   const [, setTick] = React.useState(0);
   const refresh = () => setTick(t => t + 1);
   const [route, setRoute] = React.useState(parseAdminHash);
-  const [narrow, setNarrow] = React.useState(window.innerWidth < 900);
-  React.useEffect(() => {
-    const fn = () => setNarrow(window.innerWidth < 900);
-    window.addEventListener('resize', fn);
-    return () => window.removeEventListener('resize', fn);
-  }, []);
+  const narrow = useCoachNarrow();
   const [theme, setTheme] = React.useState(() => {
     let t = 'light';
     try {
@@ -86,67 +230,38 @@ function AdminApp({
     });
   };
   React.useEffect(() => {
-    const h = route.mod === 'clientes' && route.clientId ? '#/clientes/' + route.clientId + (route.tab ? '/' + route.tab : '') : '#/' + route.mod;
+    const h = route.mod === 'clientes' && route.clientId ? '#/clientes/' + route.clientId + (route.tab ? '/' + route.tab : '') : '#/' + route.mod + (route.mod === 'seguimiento' && route.tab ? '/' + route.tab : '');
     if (window.location.hash !== h) window.history.replaceState(null, '', h);
   }, [route.mod, route.clientId, route.tab]);
-  const modIcon = (id, color) => {
-    const p = { fill: "none", stroke: color, strokeWidth: 1.9, strokeLinecap: "round", strokeLinejoin: "round" };
-    if (id === 'clientes') return /*#__PURE__*/React.createElement("svg", { width: 16, height: 16, viewBox: "0 0 24 24", ...p }, /*#__PURE__*/React.createElement("circle", { cx: 9, cy: 8, r: 3.2 }), /*#__PURE__*/React.createElement("path", { d: "M3.5 20c0-3.6 2.5-6 5.5-6s5.5 2.4 5.5 6" }), /*#__PURE__*/React.createElement("path", { d: "M16 8.2a3 3 0 0 1 0 5.8M19 20c0-3-1.7-5.2-4-5.8" }));
-    if (id === 'nutricion') return /*#__PURE__*/React.createElement("svg", { width: 16, height: 16, viewBox: "0 0 24 24", ...p }, /*#__PURE__*/React.createElement("path", { d: "M12 21c-4-3-7-6.5-7-10.5A5 5 0 0 1 12 6a5 5 0 0 1 7 4.5C19 14.5 16 18 12 21z" }), /*#__PURE__*/React.createElement("path", { d: "M12 6c0-2 1-3.5 2.5-4" }));
-    if (id === 'entrenamiento') return /*#__PURE__*/React.createElement("svg", { width: 16, height: 16, viewBox: "0 0 24 24", ...p }, /*#__PURE__*/React.createElement("path", { d: "M6.5 6.5 4 4M17.5 6.5 20 4M6.5 17.5 4 20M17.5 17.5 20 20" }), /*#__PURE__*/React.createElement("rect", { x: 6, y: 6, width: 12, height: 12, rx: 3 }));
-    if (id === 'habitos') return /*#__PURE__*/React.createElement("svg", { width: 16, height: 16, viewBox: "0 0 24 24", ...p }, /*#__PURE__*/React.createElement("path", { d: "m4 12 5 5 11-11" }));
-    if (id === 'progreso') return /*#__PURE__*/React.createElement("svg", { width: 16, height: 16, viewBox: "0 0 24 24", ...p }, /*#__PURE__*/React.createElement("path", { d: "M4 19V10M11 19V4M18 19v-7" }));
-    if (id === 'seguimiento') return /*#__PURE__*/React.createElement("svg", { width: 16, height: 16, viewBox: "0 0 24 24", ...p }, /*#__PURE__*/React.createElement("path", { d: "M21 11.5a8.4 8.4 0 0 1-8.9 8.4 8.6 8.6 0 0 1-3.3-.7L3 21l1.8-5.4a8.4 8.4 0 0 1-.8-3.6A8.4 8.4 0 0 1 12.5 3a8.5 8.5 0 0 1 8.5 8.5z" }));
-    if (id === 'configuracion') return /*#__PURE__*/React.createElement("svg", { width: 16, height: 16, viewBox: "0 0 24 24", ...p }, /*#__PURE__*/React.createElement("circle", { cx: 12, cy: 12, r: 3 }), /*#__PURE__*/React.createElement("path", { d: "M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.6 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.6-1.1 1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.9.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9V9c.2.6.7 1 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z" }));
-    if (id === 'facturacion') return /*#__PURE__*/React.createElement("svg", { width: 16, height: 16, viewBox: "0 0 24 24", ...p }, /*#__PURE__*/React.createElement("rect", { x: 2.5, y: 6, width: 19, height: 13, rx: 2.5 }), /*#__PURE__*/React.createElement("path", { d: "M2.5 10.5h19" }), /*#__PURE__*/React.createElement("path", { d: "M6 15h4" }));
-    return null;
-  };
-  const MODS = [{
-    id: 'clientes',
-    label: 'Clientes',
-    icon: '👥'
+  const NAV = [{
+    title: null,
+    items: [['dashboard', 'Inicio', 'hoy'], ['clientes', 'Clientes', 'clientes'], ['seguimiento', 'Seguimiento', 'mensaje'], ['progreso', 'Progreso', 'progreso']]
   }, {
-    id: 'nutricion',
-    label: 'Nutrición',
-    icon: '🥗'
+    title: 'Catálogos',
+    items: [['nutricion', 'Nutrición', 'nutricion'], ['entrenamiento', 'Entrenamiento', 'entreno'], ['habitos', 'Hábitos', 'habitos']]
   }, {
-    id: 'entrenamiento',
-    label: 'Entrenamiento',
-    icon: '🏋️'
-  }, {
-    id: 'habitos',
-    label: 'Hábitos',
-    icon: '✅'
-  }, {
-    id: 'progreso',
-    label: 'Progreso',
-    icon: '📈'
-  }, {
-    id: 'seguimiento',
-    label: 'Seguimiento',
-    icon: '💬'
-  }, {
-    id: 'facturacion',
-    label: 'Facturación',
-    icon: '💳'
-  }, {
-    id: 'configuracion',
-    label: 'Configuración',
-    icon: '⚙️'
+    title: 'Administración',
+    items: [['facturacion', 'Facturación', 'pago'], ['configuracion', 'Configuración', 'ajustes']]
   }];
-  const go = (mod, clientId = null) => setRoute({
-    mod,
-    clientId,
-    tab: null
-  });
+  const go = (mod, clientId = null, tab = null, focus = null) => {
+    window.__cbSegFocus = focus; // 'mensajes' = abrir la ficha directo en el chat
+    setMoreOpen(false);
+    setRoute({
+      mod,
+      clientId,
+      tab
+    });
+    window.scrollTo(0, 0);
+  };
   const setClientTab = tab => setRoute(r => ({
     ...r,
     tab
   }));
+  const [moreOpen, setMoreOpen] = React.useState(false);
   const [unread, setUnread] = React.useState(0);
   const [pendingCheckins, setPendingCheckins] = React.useState(0);
   React.useEffect(() => {
-    const loadUnread = () => window.CBS.listMessageThreadsByCoach(user.id).then(threads => setUnread(threads.reduce((a, t) => a + (t.unread || 0), 0)));
+    const loadUnread = () => window.CBS.listMessageThreadsByCoach(user.id).then(threads => setUnread(threads.filter(m => m.sender_id !== user.id && !m.read).length));
     const loadCheckins = () => window.CB_SUPA.from('checkins').select('id', {
       count: 'exact',
       head: true
@@ -191,176 +306,55 @@ function AdminApp({
       window.CB_SUPA.removeChannel(messagesChannel);
     };
   }, [user.id]);
-  const sidebar = /*#__PURE__*/React.createElement("aside", {
-    style: narrow ? {
-      display: 'flex',
-      gap: 4,
-      overflowX: 'auto',
-      padding: '8px 12px',
-      background: cbColors.cardBg,
-      borderBottom: '1px solid ' + cbColors.zinc200,
-      position: 'sticky',
-      top: 0,
-      zIndex: 30
-    } : {
-      width: 224,
-      flexShrink: 0,
-      background: cbColors.cardBg,
-      borderRight: '1px solid ' + cbColors.zinc200,
-      padding: '20px 12px',
-      display: 'flex',
-      flexDirection: 'column',
-      gap: 2,
-      position: 'sticky',
-      top: 0,
-      height: '100vh',
-      boxSizing: 'border-box'
-    }
-  }, !narrow ? /*#__PURE__*/React.createElement("div", {
-    style: {
-      display: 'flex',
-      alignItems: 'center',
-      gap: 10,
-      padding: '0 10px 18px 10px'
-    }
-  }, /*#__PURE__*/React.createElement("div", {
-    style: {
-      width: 34,
-      height: 34,
-      borderRadius: 11,
-      background: cbColors.emerald500,
-      color: '#fff',
-      display: 'flex',
-      alignItems: 'center',
-      justifyContent: 'center',
-      fontWeight: 800,
-      fontSize: 16
-    }
-  }, "C"), /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("div", {
-    style: {
-      fontWeight: 800,
-      fontSize: 14,
-      letterSpacing: '-0.01em'
-    }
-  }, "Corbella Balance"), /*#__PURE__*/React.createElement("div", {
-    style: {
-      fontSize: 10.5,
-      color: cbColors.zinc400
-    }
-  }, "Panel del coach"))) : null, MODS.map(m => {
-    const active = route.mod === m.id;
-    return /*#__PURE__*/React.createElement("button", {
-      key: m.id,
-      onClick: () => go(m.id),
-      style: {
-        display: 'flex',
-        alignItems: 'center',
-        gap: 10,
-        border: 'none',
-        cursor: 'pointer',
-        fontFamily: 'inherit',
-        padding: narrow ? '7px 13px' : '9px 12px',
-        borderRadius: narrow ? 9999 : 12,
-        fontSize: 13.5,
-        fontWeight: 600,
-        whiteSpace: 'nowrap',
-        background: active ? cbColors.emerald50 : 'transparent',
-        color: active ? cbColors.emerald700 : cbColors.zinc500
-      }
-    }, modIcon(m.id, active ? cbColors.emerald700 : cbColors.zinc500), m.label, m.id === 'seguimiento' && unread ? /*#__PURE__*/React.createElement("span", {
-      style: {
-        background: cbColors.red,
-        color: '#fff',
-        borderRadius: 9999,
-        fontSize: 10,
-        fontWeight: 700,
-        padding: '1px 7px'
-      }
-    }, unread) : null, m.id === 'seguimiento' && pendingCheckins ? /*#__PURE__*/React.createElement("span", {
-      style: {
-        background: cbColors.amber,
-        color: '#fff',
-        borderRadius: 9999,
-        fontSize: 10,
-        fontWeight: 700,
-        padding: '1px 7px'
-      },
-      title: "Check-ins pendientes de revisar"
-    }, "\uD83D\uDCDD", pendingCheckins) : null);
-  }), !narrow ? /*#__PURE__*/React.createElement("div", {
-    style: {
-      marginTop: 'auto',
-      padding: '12px 10px 0 10px',
-      borderTop: '1px solid ' + cbColors.zinc100,
-      display: 'flex',
-      alignItems: 'center',
-      gap: 10
-    }
-  }, /*#__PURE__*/React.createElement(Avatar, {
-    text: user.avatar,
-    size: 32
-  }), /*#__PURE__*/React.createElement("div", {
-    style: {
-      flex: 1,
-      minWidth: 0
-    }
-  }, /*#__PURE__*/React.createElement("div", {
-    style: {
-      fontSize: 12.5,
-      fontWeight: 700,
-      whiteSpace: 'nowrap',
-      overflow: 'hidden',
-      textOverflow: 'ellipsis'
-    }
-  }, user.name), /*#__PURE__*/React.createElement("div", {
-    style: { display: 'flex', alignItems: 'center', gap: 8 }
-  }, /*#__PURE__*/React.createElement("button", {
-    onClick: onLogout,
-    style: {
-      border: 'none',
-      background: 'none',
-      color: cbColors.zinc400,
-      fontSize: 11.5,
-      cursor: 'pointer',
-      padding: 0,
-      fontFamily: 'inherit'
-    }
-  }, "Cerrar sesi\xF3n"), /*#__PURE__*/React.createElement("button", {
-    onClick: toggleTheme,
-    title: theme === 'dark' ? 'Cambiar a modo claro' : 'Cambiar a modo oscuro',
-    style: {
-      border: '1px solid ' + cbColors.zinc200,
-      background: 'none',
-      borderRadius: 9999,
-      width: 24,
-      height: 24,
-      padding: 0,
-      cursor: 'pointer',
-      display: 'flex',
-      alignItems: 'center',
-      justifyContent: 'center',
-      flexShrink: 0
-    }
-  }, theme === 'dark' ? /*#__PURE__*/React.createElement("svg", { width: 13, height: 13, viewBox: "0 0 24 24", fill: "none", stroke: cbColors.zinc700, strokeWidth: 2, strokeLinecap: "round", strokeLinejoin: "round" }, /*#__PURE__*/React.createElement("circle", { cx: 12, cy: 12, r: 4.5 }), /*#__PURE__*/React.createElement("path", { d: "M12 2.5v2M12 19.5v2M4.2 4.2l1.4 1.4M18.4 18.4l1.4 1.4M2.5 12h2M19.5 12h2M4.2 19.8l1.4-1.4M18.4 5.6l1.4-1.4" })) : /*#__PURE__*/React.createElement("svg", { width: 13, height: 13, viewBox: "0 0 24 24", fill: "none", stroke: cbColors.zinc700, strokeWidth: 2, strokeLinecap: "round", strokeLinejoin: "round" }, /*#__PURE__*/React.createElement("path", { d: "M20 14.5A8.5 8.5 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z" })))), /*#__PURE__*/React.createElement("button", {
-    onClick: cycleStyle,
-    title: cbStyle === 'pulso' ? 'Estilo: Pulso (toca para Constelaci\u00f3n)' : cbStyle === 'constelacion' ? 'Estilo: Constelaci\u00f3n (toca para cl\u00e1sico)' : 'Elegir estilo visual: Pulso o Constelaci\u00f3n',
-    style: {
-      border: '1px solid ' + cbColors.zinc200,
-      background: 'none',
-      borderRadius: 9999,
-      width: 24,
-      height: 24,
-      padding: 0,
-      cursor: 'pointer',
-      fontSize: 11,
-      display: 'flex',
-      alignItems: 'center',
-      justifyContent: 'center',
-      flexShrink: 0
-    }
-  }, cbStyle === 'pulso' ? '\u2728' : cbStyle === 'constelacion' ? '\ud83d\udef0\ufe0f' : '\ud83c\udfa8'), /*#__PURE__*/React.createElement(PushBell, {
-    userId: user.id
-  }))) : null);
+  const pendingTotal = unread + pendingCheckins;
+  const pendingTitle = [unread ? unread + (unread === 1 ? ' mensaje sin leer' : ' mensajes sin leer') : '', pendingCheckins ? pendingCheckins + (pendingCheckins === 1 ? ' check-in por revisar' : ' check-ins por revisar') : ''].filter(Boolean).join(' · ');
+  const navBadge = pendingTotal ? cbE("span", {
+    title: pendingTitle, 'aria-label': pendingTitle,
+    style: { background: cbColors.red100, color: cbColors.red700, borderRadius: 9999, fontSize: 11, fontWeight: 700, lineHeight: '18px', minWidth: 18, boxSizing: 'border-box', textAlign: 'center', padding: '0 5px' }
+  }, pendingTotal) : null;
+  const themeLabel = theme === 'dark' ? 'Cambiar a modo claro' : 'Cambiar a modo oscuro';
+  const styleName = cbStyle === 'pulso' ? 'Pulso' : cbStyle === 'constelacion' ? 'Constelación' : 'Clásico';
+  const askLogout = () => {
+    if (window.confirm('¿Cerrar sesión?')) onLogout();
+  };
+  const sidebar = narrow ? null : cbE("aside", {
+    style: { width: 224, flexShrink: 0, background: cbColors.cardBg, borderRight: '1px solid ' + cbColors.zinc200, padding: '20px 12px', display: 'flex', flexDirection: 'column', gap: 2, position: 'sticky', top: 0, height: '100vh', boxSizing: 'border-box', overflowY: 'auto' }
+  }, cbE("button", {
+    type: 'button', onClick: () => go('dashboard'), title: 'Ir a Inicio',
+    style: { display: 'flex', alignItems: 'center', gap: 10, padding: '0 10px 14px', border: 'none', background: 'none', cursor: 'pointer', fontFamily: 'inherit', textAlign: 'left', color: cbColors.zinc900 }
+  }, cbE("div", {
+    style: { width: 34, height: 34, borderRadius: 11, background: cbColors.emerald500, color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 800, fontSize: 16, flexShrink: 0 }
+  }, "C"), cbE("div", null, cbE("div", { style: { fontWeight: 800, fontSize: 14, letterSpacing: '-0.01em' } }, "Corbella Balance"), cbE("div", { style: { fontSize: 11.5, color: cbColors.zinc500 } }, "Panel del coach"))), NAV.map((g, gi) => cbE("div", {
+    key: gi, style: { marginTop: gi ? 16 : 0 }
+  }, g.title ? cbE("div", { style: { fontSize: 11.5, fontWeight: 600, color: cbColors.zinc500, padding: '0 12px 6px' } }, g.title) : null, g.items.map(([id, label, icon]) => {
+    const on = route.mod === id;
+    return cbE("button", {
+      key: id, type: 'button', onClick: () => go(id), 'aria-current': on ? 'page' : undefined,
+      style: { display: 'flex', width: '100%', alignItems: 'center', gap: 11, border: 'none', cursor: 'pointer', fontFamily: 'inherit', padding: '9px 12px', borderRadius: 12, fontSize: 13.5, fontWeight: 600, textAlign: 'left', background: on ? cbColors.emerald50 : 'transparent', color: on ? cbColors.emerald700 : cbColors.zinc600 }
+    }, cbE(CbIcon, { name: icon, size: 18 }), cbE("span", { style: { flex: 1 } }, label), id === 'seguimiento' ? navBadge : null);
+  }))), cbE("div", {
+    style: { marginTop: 'auto', padding: '14px 8px 0', borderTop: '1px solid ' + cbColors.zinc100 }
+  }, cbE("div", { style: { display: 'flex', alignItems: 'center', gap: 10, marginBottom: 10 } }, cbE(Avatar, { text: user.avatar || cbInitials(user.name), size: 32 }), cbE("div", {
+    style: { fontSize: 13, fontWeight: 700, minWidth: 0, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }
+  }, user.name)), cbE("div", { style: { display: 'flex', gap: 6 } }, cbE(CoachIconBtn, { icon: theme === 'dark' ? 'sol' : 'luna', title: themeLabel, onClick: toggleTheme }), cbE(CoachIconBtn, { icon: 'estilo', title: 'Estilo visual: ' + styleName + ' (toca para cambiar)', onClick: cycleStyle }), cbE(PushBell, { userId: user.id }), cbE(CoachIconBtn, { icon: 'salir', title: 'Cerrar sesión', onClick: askLogout }))));
+  // Celular: lo de diario fijo abajo y TODO lo demás en "Más". Antes el menú era una
+  // tira que se cortaba y dejaba escondidas Seguimiento, Facturación y Configuración.
+  const moreActive = !['dashboard', 'clientes', 'seguimiento', 'progreso'].includes(route.mod);
+  const bottomItem = (id, label, icon, on, onClick, badge) => cbE("button", {
+    key: id, type: 'button', onClick, 'aria-current': on ? 'page' : undefined,
+    style: { flex: 1, minWidth: 0, minHeight: 56, border: 'none', background: 'none', cursor: 'pointer', fontFamily: 'inherit', padding: '7px 0 5px', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 3, fontSize: 11, fontWeight: 600, color: on ? cbColors.emerald700 : cbColors.zinc500, position: 'relative' }
+  }, cbE(CbIcon, { name: icon, size: 22 }), label, badge ? cbE("span", { style: { position: 'absolute', top: 3, left: '56%' } }, badge) : null);
+  const bottomNav = !narrow ? null : cbE("nav", {
+    style: { position: 'fixed', left: 0, right: 0, bottom: 0, zIndex: 40, display: 'flex', background: cbColors.modalBg, borderTop: '1px solid ' + cbColors.zinc200, paddingBottom: 'env(safe-area-inset-bottom)' }
+  }, NAV[0].items.map(([id, label, icon]) => bottomItem(id, label, icon, route.mod === id, () => go(id), id === 'seguimiento' ? navBadge : null)), bottomItem('mas', 'Más', 'mas', moreActive || moreOpen, () => setMoreOpen(true)));
+  const sheetRow = (icon, label, right, onClick) => cbE("button", { key: label, type: 'button', onClick, style: cbMenuRowStyle() }, cbE(CbIcon, { name: icon, color: cbColors.emerald700 }), cbE("span", { style: { flex: 1 } }, label), right ? cbE("span", { style: { fontSize: 14, fontWeight: 500, color: cbColors.zinc600 } }, right) : null);
+  const sheetTitle = t => cbE("div", { key: 't' + t, style: { fontSize: 13, fontWeight: 600, color: cbColors.zinc500, margin: '18px 0 2px' } }, t);
+  const moreSheet = !narrow || !moreOpen ? null : cbE("div", {
+    onClick: () => setMoreOpen(false), style: { position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.4)', zIndex: 90, display: 'flex', alignItems: 'flex-end' }
+  }, cbE("div", {
+    role: 'dialog', 'aria-label': 'Más opciones', onClick: e => e.stopPropagation(),
+    style: { width: '100%', maxHeight: '86vh', overflowY: 'auto', boxSizing: 'border-box', background: cbColors.modalBg, color: cbColors.zinc900, borderRadius: '22px 22px 0 0', padding: '16px 20px calc(16px + env(safe-area-inset-bottom))' }
+  }, cbE("div", { style: { display: 'flex', alignItems: 'center', gap: 12 } }, cbE(Avatar, { text: user.avatar || cbInitials(user.name), size: 40 }), cbE("div", { style: { flex: 1, fontWeight: 700, fontSize: 16 } }, user.name), cbE(CoachIconBtn, { icon: 'cerrar', title: 'Cerrar', size: 40, onClick: () => setMoreOpen(false) })), NAV.slice(1).map(g => cbE(React.Fragment, { key: g.title }, sheetTitle(g.title), g.items.map(([id, label, icon]) => sheetRow(icon, label, null, () => go(id))))), sheetTitle('Este dispositivo'), sheetRow(theme === 'dark' ? 'sol' : 'luna', themeLabel, null, toggleTheme), sheetRow('estilo', 'Estilo visual', styleName, cycleStyle), cbE(PushBell, { userId: user.id, row: true }), sheetRow('salir', 'Cerrar sesión', null, askLogout)));
   return /*#__PURE__*/React.createElement("div", {
     style: {
       display: 'flex',
@@ -372,7 +366,7 @@ function AdminApp({
   }, sidebar, /*#__PURE__*/React.createElement("main", {
     style: {
       flex: 1,
-      padding: narrow ? 16 : '28px 32px',
+      padding: narrow ? '16px 16px calc(84px + env(safe-area-inset-bottom))' : '28px 32px',
       minWidth: 0,
       maxWidth: 1240,
       boxSizing: 'border-box'
@@ -402,6 +396,8 @@ function AdminApp({
     coachId: user.id
   }) : null, route.mod === 'seguimiento' ? /*#__PURE__*/React.createElement(AdmSeguimiento, {
     go: go,
+    tab: route.tab,
+    onTabChange: setClientTab,
     coachId: user.id
   }) : null, route.mod === 'facturacion' ? /*#__PURE__*/React.createElement(AdmFacturacion, {
     coachId: user.id
@@ -410,7 +406,7 @@ function AdminApp({
     coachId: user.id,
     refresh: refresh,
     onLogout: onLogout
-  }) : null));
+  }) : null), bottomNav, moreSheet);
 }
 function PageHead({
   title,
@@ -442,14 +438,20 @@ function PageHead({
   }, sub) : null), right || null);
 }
 
-/* ── Dashboard ── */
+/* ── Inicio ── */
 function AdmDashboard({
   go,
   coachId
 }) {
+  const narrow = useCoachNarrow();
   const [patients, setPatients] = React.useState(null);
   const [weekSessions, setWeekSessions] = React.useState(0);
-  const [unread, setUnread] = React.useState(0);
+  const [msgs, setMsgs] = React.useState([]);
+  const [checkins, setCheckins] = React.useState([]);
+  const [signups, setSignups] = React.useState([]);
+  const [billing, setBilling] = React.useState([]);
+  const [alerts, setAlerts] = React.useState([]);
+  const [showAll, setShowAll] = React.useState(false);
   const [expiredPlans, setExpiredPlans] = React.useState([]);
   const [weekSummary, setWeekSummary] = React.useState(null);
   const [firstWeekDone, setFirstWeekDone] = React.useState([]);
@@ -458,6 +460,7 @@ function AdmDashboard({
     const fromDate = CB.addDays(CB.TODAY, -6);
     window.CBS.listPatients(coachId).then(ps => {
       setPatients(ps);
+      cbLoadCoachAlerts(ps || []).then(setAlerts).catch(() => {});
       if (ps && ps.length) {
         Promise.all(ps.filter(p => p.status === 'active').map(p => window.CBS.listNutritionPlans(p.id).then(plans => {
           const active = plans.find(pl => pl.status === 'active');
@@ -501,272 +504,73 @@ function AdmDashboard({
       }
     });
     window.CBS.countRecentSessions(coachId, fromDate).then(setWeekSessions);
-    window.CBS.listMessageThreadsByCoach(coachId).then(msgs => setUnread(msgs.filter(m => m.sender_id !== coachId && !m.read).length));
+    window.CBS.listMessageThreadsByCoach(coachId).then(setMsgs);
+    window.CBS.listPendingCheckinsByCoach(coachId).then(setCheckins);
+    window.CBS.listPendingSelfManaged(coachId).then(setSignups);
+    window.CBS.listBilling(coachId).then(setBilling);
     window.CBS.weeklyActivitySummary(coachId, fromDate).then(setWeekSummary);
   }, [coachId]);
-  if (patients === null) return /*#__PURE__*/React.createElement("div", {
-    "data-screen-label": "Admin \xB7 Dashboard"
-  }, /*#__PURE__*/React.createElement(PageHead, {
-    title: "Dashboard"
-  }), /*#__PURE__*/React.createElement(Card, null, /*#__PURE__*/React.createElement("div", {
-    style: {
-      padding: 28,
-      textAlign: 'center',
-      color: cbColors.zinc400
-    }
-  }, "Cargando\u2026")));
+  if (patients === null) return cbE(CoachLoading, { title: "Inicio", label: "Admin · Dashboard" });
   const active = patients.filter(p => p.status === 'active');
-  return /*#__PURE__*/React.createElement("div", {
-    "data-screen-label": "Admin \xB7 Dashboard"
-  }, /*#__PURE__*/React.createElement(PageHead, {
-    title: "Dashboard",
-    sub: active.length + ' cliente' + (active.length === 1 ? '' : 's') + ' activo' + (active.length === 1 ? '' : 's')
-  }), /*#__PURE__*/React.createElement("div", {
-    style: {
-      display: 'grid',
-      gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))',
-      gap: 12,
-      marginBottom: 20
-    }
-  }, /*#__PURE__*/React.createElement(Stat, {
-    icon: "\uD83D\uDC65",
-    value: active.length,
-    label: "Clientes activos"
-  }), /*#__PURE__*/React.createElement(Stat, {
-    icon: "\uD83D\uDCC7",
-    value: patients.length,
-    label: "Clientes totales",
-    tone: cbColors.zinc100
-  }), /*#__PURE__*/React.createElement(Stat, {
-    icon: "\uD83C\uDFCB\uFE0F",
-    value: weekSessions,
-    label: "Sesiones esta semana",
-    tone: cbColors.violet100
-  }), /*#__PURE__*/React.createElement(Stat, {
-    icon: "\uD83D\uDCAC",
-    value: unread,
-    label: "Mensajes sin leer",
-    tone: cbColors.blue100
-  })), firstWeekDone.length > 0 ? /*#__PURE__*/React.createElement("div", {
-    style: {
-      background: cbColors.emerald50,
-      border: '1px solid #A7F3D0',
-      borderRadius: 14,
-      padding: '12px 16px',
-      marginBottom: 16,
-      display: 'flex',
-      flexDirection: 'column',
-      gap: 8
-    }
-  }, /*#__PURE__*/React.createElement("div", {
-    style: {
-      fontWeight: 700,
-      fontSize: 13.5,
-      color: cbColors.emerald700
-    }
-  }, "\uD83C\uDF89 ", firstWeekDone.length, " paciente", firstWeekDone.length > 1 ? 's' : '', " complet\xF3 su primera semana"), firstWeekDone.map(({
-    patient,
-    lastDate,
-    sessions
-  }) => /*#__PURE__*/React.createElement("div", {
-    key: patient.id,
-    style: {
-      display: 'flex',
-      justifyContent: 'space-between',
-      alignItems: 'center',
-      fontSize: 13,
-      color: cbColors.emerald700
-    }
-  }, /*#__PURE__*/React.createElement("span", null, /*#__PURE__*/React.createElement("b", null, patient.name), " \u2014 ", sessions, " sesiones \xB7 termin\xF3 el ", CB.fmtDate(lastDate), ". Buen momento para revisar cargas y dar feedback."), /*#__PURE__*/React.createElement(Btn, {
-    size: "sm",
-    variant: "outline",
-    onClick: () => go('clientes', patient.id),
-    style: {
-      borderColor: cbColors.emerald300,
-      color: cbColors.emerald700,
-      background: cbColors.emerald50
-    }
-  }, "Ver")))) : null, endingPrograms.length > 0 ? /*#__PURE__*/React.createElement("div", {
-    style: {
-      background: cbColors.blue100,
-      border: '1px solid #BFDBFE',
-      borderRadius: 14,
-      padding: '12px 16px',
-      marginBottom: 16,
-      display: 'flex',
-      flexDirection: 'column',
-      gap: 8
-    }
-  }, /*#__PURE__*/React.createElement("div", {
-    style: {
-      fontWeight: 700,
-      fontSize: 13.5,
-      color: cbColors.blue700
-    }
-  }, "\uD83D\uDCC5 ", endingPrograms.length, " programa", endingPrograms.length > 1 ? 's' : '', " de entrenamiento terminado", endingPrograms.length > 1 ? 's' : ''), endingPrograms.map(({
-    patient,
-    name
-  }) => /*#__PURE__*/React.createElement("div", {
-    key: patient.id,
-    style: {
-      display: 'flex',
-      justifyContent: 'space-between',
-      alignItems: 'center',
-      fontSize: 13,
-      color: cbColors.blue700
-    }
-  }, /*#__PURE__*/React.createElement("span", null, /*#__PURE__*/React.createElement("b", null, patient.name), " \u2014 \"", name, "\" ya cumpli\xF3 sus semanas. Toca programar el siguiente bloque."), /*#__PURE__*/React.createElement(Btn, {
-    size: "sm",
-    variant: "outline",
-    onClick: () => go('clientes', patient.id),
-    style: {
-      borderColor: cbColors.blue300,
-      color: cbColors.blue700,
-      background: cbColors.blue100
-    }
-  }, "Ver")))) : null, expiredPlans.length > 0 ? /*#__PURE__*/React.createElement("div", {
-    style: {
-      background: cbColors.amber100,
-      border: '1px solid #FDE68A',
-      borderRadius: 14,
-      padding: '12px 16px',
-      marginBottom: 16,
-      display: 'flex',
-      flexDirection: 'column',
-      gap: 8
-    }
-  }, /*#__PURE__*/React.createElement("div", {
-    style: {
-      fontWeight: 700,
-      fontSize: 13.5,
-      color: cbColors.amber700
-    }
-  }, "\u26A0\uFE0F ", expiredPlans.length, " plan", expiredPlans.length > 1 ? 'es' : '', " nutricional", expiredPlans.length > 1 ? 'es' : '', " vencido", expiredPlans.length > 1 ? 's' : ''), expiredPlans.map(({
-    patient,
-    plan
-  }) => /*#__PURE__*/React.createElement("div", {
-    key: patient.id,
-    style: {
-      display: 'flex',
-      justifyContent: 'space-between',
-      alignItems: 'center',
-      fontSize: 13,
-      color: cbColors.amber700
-    }
-  }, /*#__PURE__*/React.createElement("span", null, patient.name, " \u2014 \"", plan.name, "\" venci\xF3 el ", CB.fmtDate(plan.endDate)), /*#__PURE__*/React.createElement(Btn, {
-    size: "sm",
-    variant: "outline",
-    onClick: () => go('clientes', patient.id),
-    style: {
-      borderColor: cbColors.amber300,
-      color: cbColors.amber700,
-      background: cbColors.amber100
-    }
-  }, "Ver")))) : null, weekSummary && active.length > 0 ? /*#__PURE__*/React.createElement(Card, {
-    style: {
-      marginBottom: 16
-    }
-  }, /*#__PURE__*/React.createElement(SectionTitle, null, "\uD83D\uDCCA Resumen de los \xFAltimos 7 d\xEDas"), /*#__PURE__*/React.createElement("div", {
-    style: {
-      overflowX: 'auto'
-    }
-  }, /*#__PURE__*/React.createElement("table", {
-    style: {
-      width: '100%',
-      borderCollapse: 'collapse',
-      fontSize: 13
-    }
-  }, /*#__PURE__*/React.createElement("thead", null, /*#__PURE__*/React.createElement("tr", null, ['Cliente', '🏋️ Entrenó', '📝 Check-in', '🥗 Nutrición'].map(h => /*#__PURE__*/React.createElement("th", {
-    key: h,
-    style: {
-      textAlign: 'left',
-      padding: '7px 12px',
-      fontSize: 11,
-      color: cbColors.zinc400,
-      textTransform: 'uppercase',
-      borderBottom: '2px solid ' + cbColors.zinc100
-    }
-  }, h)))), /*#__PURE__*/React.createElement("tbody", null, active.map(p => {
-    const trained = weekSummary.trainedIds.has(p.id);
-    const checkin = weekSummary.checkinIds.has(p.id);
-    const nutrition = weekSummary.nutritionIds.has(p.id);
-    const allGood = trained && checkin && nutrition;
-    return /*#__PURE__*/React.createElement("tr", {
-      key: p.id,
-      onClick: () => go('clientes', p.id),
-      style: {
-        cursor: 'pointer',
-        background: allGood ? cbColors.emerald50 : 'transparent'
-      }
-    }, /*#__PURE__*/React.createElement("td", {
-      style: {
-        padding: '9px 12px',
-        fontWeight: 600,
-        borderBottom: '1px solid ' + cbColors.zinc100
-      }
-    }, p.name), [trained, checkin, nutrition].map((v, i) => /*#__PURE__*/React.createElement("td", {
-      key: i,
-      style: {
-        padding: '9px 12px',
-        borderBottom: '1px solid ' + cbColors.zinc100
-      }
-    }, /*#__PURE__*/React.createElement("span", {
-      style: {
-        fontSize: 16
-      }
-    }, v ? '✅' : '⬜'))));
-  })))), /*#__PURE__*/React.createElement("div", {
-    style: {
-      fontSize: 11.5,
-      color: cbColors.zinc400,
-      marginTop: 8
-    }
-  }, "Haz clic en cualquier cliente para ver su ficha completa.")) : null, /*#__PURE__*/React.createElement(SectionTitle, {
-    style: {
-      margin: '0 0 12px 2px'
-    }
-  }, "Tus clientes"), patients.length === 0 ? /*#__PURE__*/React.createElement(Card, null, /*#__PURE__*/React.createElement(Empty, {
-    icon: "\uD83D\uDC4B",
-    title: "A\xFAn no tienes clientes vinculados",
-    sub: "Agrega un cliente desde la secci\xF3n Clientes usando el correo con el que cre\xF3 su cuenta."
-  })) : /*#__PURE__*/React.createElement("div", {
-    style: {
-      display: 'grid',
-      gridTemplateColumns: 'repeat(auto-fill, minmax(260px, 1fr))',
-      gap: 14
-    }
-  }, patients.map(p => /*#__PURE__*/React.createElement(Card, {
-    key: p.id,
-    onClick: () => go('clientes', p.id)
-  }, /*#__PURE__*/React.createElement("div", {
-    style: {
-      display: 'flex',
-      alignItems: 'center',
-      gap: 12
-    }
-  }, /*#__PURE__*/React.createElement(Avatar, {
-    text: p.name ? p.name[0] : '?',
-    size: 42,
-    tone: p.sex === 'Masculino' ? 'violet' : 'emerald'
-  }), /*#__PURE__*/React.createElement("div", {
-    style: {
-      flex: 1,
-      minWidth: 0
-    }
-  }, /*#__PURE__*/React.createElement("div", {
-    style: {
-      fontWeight: 700,
-      fontSize: 14.5
-    }
-  }, p.name), /*#__PURE__*/React.createElement("div", {
-    style: {
-      fontSize: 12,
-      color: cbColors.zinc500
-    }
-  }, p.goal || p.email)), /*#__PURE__*/React.createElement(Badge, {
-    tone: p.status === 'active' ? 'success' : p.status === 'paused' ? 'warning' : 'neutral',
-    dot: true
-  }, p.status === 'active' ? 'Activa' : p.status === 'paused' ? 'Pausa' : 'Archivo'))))));
+  const nameOf = id => (patients.find(p => p.id === id) || {}).name || 'Paciente';
+  const unreadMsgs = msgs.filter(m => m.sender_id !== coachId && !m.read);
+  const unreadBy = {};
+  unreadMsgs.forEach(m => (unreadBy[m.patient_id] = unreadBy[m.patient_id] || []).push(m));
+  // Todo lo que espera algo de ti, en UNA lista y en orden de urgencia.
+  const todo = [];
+  alerts.forEach(a => a.alerts.forEach((x, i) => todo.push({ key: 'al' + a.patientId + i, icon: 'alerta', tone: x.severity === 'high' ? 'red' : 'amber', name: a.patientName, text: x.text, onClick: () => go('clientes', a.patientId, 'entreno') })));
+  signups.forEach(s => todo.push({ key: 'su' + s.id, icon: 'persona', tone: 'violet', name: s.name, text: 'Cuenta nueva por aprobar', onClick: () => go('seguimiento', null, 'cuentas') }));
+  Object.keys(unreadBy).forEach(id => {
+    const list = unreadBy[id], last = list[list.length - 1];
+    todo.push({ key: 'ms' + id, icon: 'mensaje', tone: 'blue', name: nameOf(id), text: (list.length > 1 ? list.length + ' mensajes nuevos: ' : '') + '“' + last.body.slice(0, 80) + (last.body.length > 80 ? '…' : '') + '”', onClick: () => go('clientes', id, 'seguimiento', 'mensajes') });
+  });
+  checkins.forEach(c => todo.push({ key: 'ck' + c.id, icon: 'checkin', tone: 'blue', name: c.patients && c.patients.name || nameOf(c.patient_id), text: 'Check-in de la semana ' + c.week_number + ' por revisar', onClick: () => go('clientes', c.patient_id, 'seguimiento') }));
+  endingPrograms.forEach(({ patient, name }) => todo.push({ key: 'pr' + patient.id, icon: 'entreno', tone: 'amber', name: patient.name, text: '“' + name + '” está en su última semana o ya terminó. Toca programar el siguiente bloque.', onClick: () => go('clientes', patient.id, 'entreno') }));
+  expiredPlans.forEach(({ patient, plan }) => todo.push({ key: 'pl' + patient.id, icon: 'nutricion', tone: 'amber', name: patient.name, text: '“' + plan.name + '” venció el ' + CB.fmtDate(plan.endDate), onClick: () => go('clientes', patient.id, 'nutricion') }));
+  billing.filter(b => b.status === 'active' && !b.manual_freeze && b.next_due_date && b.next_due_date < CB.TODAY).forEach(b => todo.push({ key: 'pa' + b.id, icon: 'pago', tone: 'amber', name: b.name, text: 'Pago vencido desde el ' + CB.fmtDate(b.next_due_date), onClick: () => go('facturacion') }));
+  firstWeekDone.forEach(({ patient, lastDate, sessions }) => todo.push({ key: 'fw' + patient.id, icon: 'trofeo', tone: 'emerald', name: patient.name, text: 'Completó su primera semana: ' + sessions + ' sesiones, terminó el ' + CB.fmtDate(lastDate) + '. Buen momento para revisar cargas y dar feedback.', onClick: () => go('clientes', patient.id, 'entreno') }));
+  const tones = {
+    red: [cbColors.red100, cbColors.red700], amber: [cbColors.amber100, cbColors.amber700], blue: [cbColors.blue100, cbColors.blue700],
+    violet: [cbColors.violet100, cbColors.violet600], emerald: [cbColors.emerald50, cbColors.emerald700]
+  };
+  const LIMIT = 6;
+  const shown = showAll ? todo : todo.slice(0, LIMIT);
+  const rowBtn = { display: 'flex', width: '100%', alignItems: 'center', gap: 12, padding: '11px 0', border: 'none', background: 'none', cursor: 'pointer', fontFamily: 'inherit', textAlign: 'left', color: cbColors.zinc900 };
+  const todoCard = cbE(Card, { style: { marginBottom: 16 } }, cbE(SectionTitle, {
+    style: { marginBottom: 4 }, right: todo.length ? cbE("span", { style: { fontSize: 13, color: cbColors.zinc500 } }, todo.length === 1 ? '1 pendiente' : todo.length + ' pendientes') : null
+  }, "Por atender"), !todo.length ? cbE("div", { style: { display: 'flex', alignItems: 'center', gap: 10, padding: '12px 0 4px', color: cbColors.zinc600, fontSize: 14 } }, cbE(CbIcon, { name: 'ok', color: cbColors.emerald600 }), "Todo al día. Nadie espera algo de ti.") : shown.map((t, i) => cbE("button", {
+    key: t.key, type: 'button', onClick: t.onClick, style: { ...rowBtn, borderTop: i ? '1px solid ' + cbColors.zinc100 : 'none' }
+  }, cbE("span", { style: { width: 36, height: 36, borderRadius: 11, flexShrink: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', background: tones[t.tone][0], color: tones[t.tone][1] } }, cbE(CbIcon, { name: t.icon, size: 18 })), cbE("span", { style: { flex: 1, minWidth: 0 } }, cbE("span", { style: { display: 'block', fontWeight: 700, fontSize: 14 } }, t.name), cbE("span", { style: { display: 'block', fontSize: 13, lineHeight: 1.4, color: cbColors.zinc600 } }, t.text)), cbE(CbIcon, { name: 'ir', size: 17, color: cbColors.zinc400 }))), todo.length > LIMIT ? cbE(Btn, { variant: 'ghost', size: 'sm', onClick: () => setShowAll(v => !v), style: { marginTop: 4, color: cbColors.emerald700 } }, showAll ? 'Ver menos' : 'Ver los ' + todo.length + ' pendientes') : null);
+  const kpi = (value, label, onClick) => cbE("button", {
+    key: label, type: 'button', onClick, style: { border: 'none', background: 'none', padding: 0, cursor: 'pointer', fontFamily: 'inherit', textAlign: 'left', color: cbColors.zinc900 }
+  }, cbE("div", { style: { fontSize: 24, fontWeight: 800, lineHeight: 1.1 } }, value), cbE("div", { style: { fontSize: 12.5, color: cbColors.zinc500, marginTop: 3 } }, label));
+  const kpis = cbE(Card, { pad: '16px 20px', style: { marginBottom: 16 } }, cbE("div", {
+    style: { display: 'grid', gridTemplateColumns: narrow ? '1fr 1fr' : 'repeat(4, 1fr)', gap: 16 }
+  }, kpi(active.length, 'Clientes activos', () => go('clientes')), kpi(patients.length, 'Clientes totales', () => go('clientes')), kpi(weekSessions, 'Sesiones, últimos 7 días', () => go('progreso')), kpi(unreadMsgs.length, 'Mensajes sin leer', () => go('seguimiento', null, 'mensajes'))));
+  // Una sola lista de clientes: antes eran dos (la tabla de 7 días y las tarjetas).
+  const mark = (ok, applies, what) => cbE("span", {
+    title: !applies ? what + ': no es parte de su servicio' : what + (ok ? ': sí' : ': sin registro'), role: 'img', 'aria-label': !applies ? what + ': no aplica' : what + (ok ? ': sí' : ': sin registro'),
+    style: { width: 26, height: 26, borderRadius: 9999, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', boxSizing: 'border-box', background: ok ? cbColors.emerald100 : 'transparent', border: ok || !applies ? 'none' : '1.5px solid ' + cbColors.zinc300, color: ok ? cbColors.emerald700 : cbColors.zinc400 }
+  }, ok ? cbE(CbIcon, { name: 'ok', size: 15, width: 2.4 }) : applies ? null : '–');
+  const cols = narrow ? 'minmax(0,1fr) 44px 44px 44px' : 'minmax(0,1fr) 90px 90px 90px 110px';
+  const rank = { active: 0, paused: 1 };
+  const sorted = patients.slice().sort((a, b) => (rank[a.status] ?? 2) - (rank[b.status] ?? 2) || a.name.localeCompare(b.name, 'es'));
+  const headCell = (t, i) => cbE("div", { key: i, style: { fontSize: narrow ? 10.5 : 12, fontWeight: 600, color: cbColors.zinc500, textAlign: i ? 'center' : 'left' } }, t);
+  const clientsCard = !patients.length ? cbE(Card, null, cbE(Empty, {
+    icon: "clientes", title: "Aún no tienes clientes vinculados", sub: "Agrega un cliente desde la sección Clientes usando el correo con el que creó su cuenta."
+  })) : cbE(Card, null, cbE(SectionTitle, { right: cbE("span", { style: { fontSize: 13, color: cbColors.zinc500 } }, "Últimos 7 días") }, "Tus clientes"), cbE("div", {
+    style: { display: 'grid', gridTemplateColumns: cols, gap: 6, paddingBottom: 8, borderBottom: '1px solid ' + cbColors.zinc200, alignItems: 'end' }
+  }, ['Cliente', 'Entrenó', 'Check-in', narrow ? 'Comida' : 'Nutrición'].concat(narrow ? [] : ['Estatus']).map(headCell)), sorted.map(p => {
+    const isActive = p.status === 'active', svc = p.services || 'ambos';
+    return cbE("div", {
+      key: p.id, role: 'button', tabIndex: 0, onClick: () => go('clientes', p.id), onKeyDown: e => e.key === 'Enter' && go('clientes', p.id),
+      style: { display: 'grid', gridTemplateColumns: cols, gap: 6, alignItems: 'center', padding: '10px 0', borderBottom: '1px solid ' + cbColors.zinc100, cursor: 'pointer' }
+    }, cbE("div", { style: { display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 } }, cbE(Avatar, { text: cbInitials(p.name), size: 34, tone: p.sex === 'Masculino' ? 'violet' : 'emerald' }), cbE("div", { style: { minWidth: 0 } }, cbE("div", { style: { fontWeight: 700, fontSize: 14, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, p.name), cbE("div", { style: { fontSize: 12.5, color: cbColors.zinc500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, p.goal || p.email))), isActive && weekSummary ? [['Entrenó', weekSummary.trainedIds, svc !== 'nutricion'], ['Check-in', weekSummary.checkinIds, true], ['Nutrición', weekSummary.nutritionIds, svc !== 'entreno']].map(([w, ids, applies]) => cbE("div", { key: w, style: { textAlign: 'center' } }, mark(ids.has(p.id), applies, w))) : cbE("div", { style: { gridColumn: 'span 3', textAlign: 'center' } }, narrow && !isActive ? cbE(Badge, { tone: cbStatusTone(p.status) }, cbStatusLabel(p.status)) : null), narrow ? null : cbE("div", { style: { textAlign: 'center' } }, cbE(Badge, { tone: cbStatusTone(p.status) }, cbStatusLabel(p.status))));
+  }), cbE("div", { style: { fontSize: 12.5, color: cbColors.zinc500, marginTop: 12 } }, "Toca a un cliente para ver su ficha completa."));
+  const today = new Date(CB.TODAY + 'T12:00:00').toLocaleDateString('es-MX', { weekday: 'long', day: 'numeric', month: 'long' });
+  return cbE("div", { "data-screen-label": "Admin · Dashboard" }, cbE(PageHead, {
+    title: "Inicio", sub: today.charAt(0).toUpperCase() + today.slice(1)
+  }), todoCard, kpis, clientsCard);
 }
 
 /* ── Clientes (lista + CRUD) ── */
@@ -910,7 +714,7 @@ function ClientForm({
   };
   if (step === 'invitado') {
     return /*#__PURE__*/React.createElement(Modal, {
-      title: "Invitaci\xF3n enviada \u2705",
+      title: "Invitaci\xF3n enviada ",
       onClose: onClose,
       width: 520,
       footer: /*#__PURE__*/React.createElement(Btn, {
@@ -926,7 +730,7 @@ function ClientForm({
         fontSize: 40,
         marginBottom: 12
       }
-    }, "\uD83D\uDCE7"), /*#__PURE__*/React.createElement("div", {
+    }, cbE(CbIcon, { name: 'mensaje', size: 16 })), /*#__PURE__*/React.createElement("div", {
       style: {
         fontWeight: 700,
         fontSize: 16,
@@ -942,7 +746,7 @@ function ClientForm({
   }
   if (step === 'invitado_expediente') {
     return /*#__PURE__*/React.createElement(Modal, {
-      title: "Invitaci\xF3n enviada ✅",
+      title: "Invitaci\xF3n enviada ",
       onClose: onClose,
       width: 520,
       footer: /*#__PURE__*/React.createElement(Btn, {
@@ -958,7 +762,7 @@ function ClientForm({
         fontSize: 40,
         marginBottom: 12
       }
-    }, "📝"), /*#__PURE__*/React.createElement("div", {
+    }, cbE(CbIcon, { name: 'checkin', size: 16 })), /*#__PURE__*/React.createElement("div", {
       style: {
         fontWeight: 700,
         fontSize: 16,
@@ -984,10 +788,10 @@ function ClientForm({
         variant: "outline",
         onClick: invitar,
         disabled: loading
-      }, loading ? 'Enviando…' : '📧 Yo le lleno los datos'), /*#__PURE__*/React.createElement(Btn, {
+      }, loading ? 'Enviando…' : 'Yo le lleno los datos'), /*#__PURE__*/React.createElement(Btn, {
         onClick: invitarConExpediente,
         disabled: loading
-      }, loading ? 'Enviando…' : '📝 Que llene su expediente'))
+      }, loading ? 'Enviando…' : 'Que llene su expediente'))
     }, /*#__PURE__*/React.createElement("div", {
       style: {
         fontSize: 13.5,
@@ -1128,7 +932,7 @@ function ClientForm({
   })), /*#__PURE__*/React.createElement(Field, {
     label: "Servicio contratado"
   }, /*#__PURE__*/React.createElement(Select, {
-    options: [['ambos', '💪 Nutrición + Entrenamiento'], ['nutricion', '🥗 Solo nutrición'], ['entreno', '🏋️ Solo entrenamiento']],
+    options: [['ambos', 'Nutrición + Entrenamiento'], ['nutricion', 'Solo nutrición'], ['entreno', 'Solo entrenamiento']],
     value: f.services || 'ambos',
     onChange: set('services')
   })), /*#__PURE__*/React.createElement(Field, {
@@ -1155,7 +959,7 @@ function ClientForm({
       display: 'flex',
       gap: 10
     }
-  }, [['presencial', '🏠 Presencial'], ['online', '💻 Online']].map(([m, lbl]) => /*#__PURE__*/React.createElement("button", {
+  }, [['presencial', 'Presencial'], ['online', 'Online']].map(([m, lbl]) => /*#__PURE__*/React.createElement("button", {
     key: m,
     type: "button",
     onClick: () => setF({
@@ -1196,13 +1000,13 @@ function ClientForm({
       ...f,
       pedirExpediente: e.target.checked
     })
-  }), "📝 Pedir que llene su expediente la próxima vez que abra la app"), initial.clinical_record_submitted_at ? /*#__PURE__*/React.createElement("div", {
+  }), "Pedir que llene su expediente la próxima vez que abra la app"), initial.clinical_record_submitted_at ? /*#__PURE__*/React.createElement("div", {
     style: {
       fontSize: 12,
       color: cbColors.emerald700,
       marginTop: 6
     }
-  }, "✅ Ya lo llenó el ", CB.fmtDate(initial.clinical_record_submitted_at.slice(0, 10))) : f.pedirExpediente ? /*#__PURE__*/React.createElement("div", {
+  }, "Ya lo llenó el ", CB.fmtDate(initial.clinical_record_submitted_at.slice(0, 10))) : f.pedirExpediente ? /*#__PURE__*/React.createElement("div", {
     style: {
       fontSize: 12,
       color: cbColors.zinc400,
@@ -1229,7 +1033,7 @@ function ClientForm({
       ...f,
       foodPhotoAiEnabled: e.target.checked
     })
-  }), "\uD83D\uDCF7 Puede registrar comida con foto usando IA"), /*#__PURE__*/React.createElement("div", {
+  }), "Puede registrar comida con foto usando IA"), /*#__PURE__*/React.createElement("div", {
     style: {
       fontSize: 12,
       color: cbColors.zinc400,
@@ -1275,161 +1079,58 @@ function AdmClientes({
     load();
     refresh();
   };
-  const rowsFiltered = (rows || []).filter(c => !search || (c.name || '').toLowerCase().includes(search.toLowerCase()) || (c.email || '').toLowerCase().includes(search.toLowerCase()));
-  return /*#__PURE__*/React.createElement("div", {
-    "data-screen-label": "Admin \xB7 Clientes"
-  }, /*#__PURE__*/React.createElement(PageHead, {
+  const narrow = useCoachNarrow();
+  const [filter, setFilter] = React.useState('todos');
+  // Plan y programa ACTIVOS de cada paciente. null = aún no llega o falló (se muestra "—",
+  // nunca "sin plan" si no estamos seguros).
+  const [plans, setPlans] = React.useState(null);
+  const [programs, setPrograms] = React.useState(null);
+  React.useEffect(() => {
+    const byPatient = rows => {
+      const o = {};
+      rows.forEach(r => { if (!o[r.patient_id]) o[r.patient_id] = r; });
+      return o;
+    };
+    window.CB_SUPA.from('nutrition_plans').select('patient_id, name, end_date').eq('coach_id', coachId).eq('status', 'active').then(({ data, error }) => { if (!error) setPlans(byPatient(data || [])); });
+    window.CB_SUPA.from('programs').select('patient_id, name, start_date, weeks_total, created_at').eq('coach_id', coachId).eq('status', 'active').order('created_at', { ascending: false }).then(({ data, error }) => { if (!error) setPrograms(byPatient(data || [])); });
+  }, [coachId]);
+  const groupOf = c => c.status === 'active' ? 'activos' : c.status === 'paused' ? 'pausa' : 'archivados';
+  const countOf = g => (rows || []).filter(c => groupOf(c) === g).length;
+  const rowsFiltered = (rows || []).filter(c => filter === 'todos' || groupOf(c) === filter).filter(c => !search || (c.name || '').toLowerCase().includes(search.toLowerCase()) || (c.email || '').toLowerCase().includes(search.toLowerCase()));
+  const none = t => cbE("span", { style: { color: cbColors.zinc500 } }, t);
+  const programCell = c => {
+    if ((c.services || 'ambos') === 'nutricion') return none('No aplica');
+    if (!programs) return none('—');
+    const p = programs[c.id];
+    if (!p) return none('Sin programa');
+    const w = cbProgramWeek(p.start_date, p.weeks_total);
+    return cbE("div", null, cbE("div", { style: { fontWeight: 600 } }, p.name), w ? cbE("div", { style: { fontSize: 12.5, color: w.over ? cbColors.amber700 : cbColors.zinc500 } }, w.over ? 'Terminado' : 'Semana ' + w.week + ' de ' + p.weeks_total) : null);
+  };
+  const planCell = c => {
+    if ((c.services || 'ambos') === 'entreno') return none('No aplica');
+    if (!plans) return none('—');
+    const p = plans[c.id];
+    if (!p) return none('Sin plan');
+    const old = p.end_date && p.end_date < CB.TODAY;
+    return cbE("div", null, cbE("div", { style: { fontWeight: 600 } }, p.name), p.end_date ? cbE("div", { style: { fontSize: 12.5, color: old ? cbColors.amber700 : cbColors.zinc500 } }, old ? 'Venció el ' : 'Hasta el ', CB.fmtDate(p.end_date)) : null);
+  };
+  const who = c => cbE("div", { style: { display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 } }, cbE(Avatar, { text: cbInitials(c.name), size: 38, tone: c.sex === 'Masculino' ? 'violet' : 'emerald' }), cbE("div", { style: { minWidth: 0 } }, cbE("div", { style: { fontWeight: 700, fontSize: 14 } }, c.name), cbE("div", { style: { fontSize: 12.5, color: cbColors.zinc500, overflow: 'hidden', textOverflow: 'ellipsis' } }, c.email)));
+  const actions = c => cbE("div", { style: { display: 'flex', gap: 6, alignItems: 'center' }, onClick: e => e.stopPropagation() }, cbE(Btn, { size: "sm", variant: "outline", onClick: () => setForm(c) }, "Editar"), cbE(CoachIconBtn, { icon: 'borrar', size: 34, title: 'Eliminar a ' + c.name, onClick: () => setConfirm(c) }));
+  const status = c => cbE(Badge, { tone: cbStatusTone(c.status), dot: true }, cbStatusLabel(c.status));
+  const td = { padding: '12px 14px', borderBottom: '1px solid ' + cbColors.zinc100, verticalAlign: 'middle' };
+  const lbl = (t, v) => cbE("div", { style: { minWidth: 0 } }, cbE("div", { style: { fontSize: 12, color: cbColors.zinc500, marginBottom: 2 } }, t), v);
+  const body = rows === null ? cbE(Card, null, cbE("div", { style: { padding: 28, textAlign: 'center', color: cbColors.zinc500, fontSize: 13.5 } }, "Cargando…")) : !rows.length ? cbE(Card, null, cbE("div", { style: { padding: 28, textAlign: 'center', color: cbColors.zinc500, fontSize: 13.5 } }, "Aún no tienes pacientes vinculados. Usa ", cbE("b", null, "+ Nuevo paciente"), " para empezar.")) : !rowsFiltered.length ? cbE(Card, null, cbE("div", { style: { padding: 20, textAlign: 'center', color: cbColors.zinc500, fontSize: 13.5 } }, "Nadie coincide con esa búsqueda.")) : narrow ? cbE("div", { style: { display: 'grid', gap: 10 } }, rowsFiltered.map(c => cbE(Card, { key: c.id, pad: 14, onClick: () => go('clientes', c.id) }, cbE("div", { style: { display: 'flex', justifyContent: 'space-between', gap: 8, alignItems: 'flex-start' } }, who(c), status(c)), cbE("div", { style: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, fontSize: 13, margin: '12px 0' } }, lbl('Programa', programCell(c)), lbl('Plan', planCell(c)), lbl('Objetivo', c.goal || '—'), lbl('Inicio', CB.fmtDate(c.start_date))), actions(c)))) : cbE(Card, { pad: 0 }, cbE("div", { style: { overflowX: 'auto' } }, cbE("table", { style: { width: '100%', borderCollapse: 'collapse', fontSize: 13.5 } }, cbE("thead", null, cbE("tr", null, ['Cliente', 'Objetivo', 'Programa', 'Plan', 'Inicio', 'Estatus', ''].map(t => cbE("th", { key: t, style: { textAlign: 'left', padding: '13px 14px', fontSize: 12.5, fontWeight: 600, color: cbColors.zinc500, borderBottom: '1px solid ' + cbColors.zinc200 } }, t)))), cbE("tbody", null, rowsFiltered.map(c => cbE("tr", {
+    key: c.id, style: { cursor: 'pointer' }, onClick: () => go('clientes', c.id), onMouseEnter: e => e.currentTarget.style.background = cbColors.zinc50, onMouseLeave: e => e.currentTarget.style.background = 'transparent'
+  }, cbE("td", { style: td }, who(c)), cbE("td", { style: td }, c.goal), cbE("td", { style: td }, programCell(c)), cbE("td", { style: td }, planCell(c)), cbE("td", { style: { ...td, color: cbColors.zinc500, whiteSpace: 'nowrap' } }, CB.fmtDate(c.start_date)), cbE("td", { style: td }, status(c)), cbE("td", { style: td }, actions(c))))))));
+  return cbE("div", {
+    "data-screen-label": "Admin · Clientes"
+  }, cbE(PageHead, {
     title: "Clientes",
     sub: "Vincula y administra los expedientes de tus pacientes",
-    right: /*#__PURE__*/React.createElement(Btn, {
-      onClick: () => setForm({})
-    }, "+ Nuevo paciente")
-  }), /*#__PURE__*/React.createElement(Card, {
-    pad: 0
-  }, rows === null ? /*#__PURE__*/React.createElement("div", {
-    style: {
-      padding: 28,
-      textAlign: 'center',
-      color: cbColors.zinc400,
-      fontSize: 13.5
-    }
-  }, "Cargando\u2026") : rows.length === 0 ? /*#__PURE__*/React.createElement("div", {
-    style: {
-      padding: 28,
-      textAlign: 'center',
-      color: cbColors.zinc400,
-      fontSize: 13.5
-    }
-  }, "A\xFAn no tienes pacientes vinculados. Usa ", /*#__PURE__*/React.createElement("b", null, "+ Nuevo paciente"), " para empezar.") : /*#__PURE__*/React.createElement("div", {
-    style: {
-      overflowX: 'auto'
-    }
-  }, /*#__PURE__*/React.createElement("div", {
-    style: {
-      padding: '10px 16px',
-      borderBottom: '1px solid ' + cbColors.zinc100
-    }
-  }, /*#__PURE__*/React.createElement(TextInput, {
-    value: search,
-    onChange: e => setSearch(e.target.value),
-    placeholder: "\uD83D\uDD0D Buscar paciente por nombre o correo\u2026",
-    style: {
-      maxWidth: 360
-    }
-  })), /*#__PURE__*/React.createElement("table", {
-    style: {
-      width: '100%',
-      borderCollapse: 'collapse',
-      fontSize: 13.5
-    }
-  }, /*#__PURE__*/React.createElement("thead", null, /*#__PURE__*/React.createElement("tr", null, ['Cliente', 'Objetivo', 'Inicio', 'Plan', 'Programa', 'Estatus', ''].map(h => /*#__PURE__*/React.createElement("th", {
-    key: h,
-    style: {
-      textAlign: 'left',
-      padding: '13px 16px',
-      fontSize: 11,
-      color: cbColors.zinc400,
-      textTransform: 'uppercase',
-      letterSpacing: '0.06em',
-      borderBottom: '1px solid ' + cbColors.zinc200
-    }
-  }, h)))), /*#__PURE__*/React.createElement("tbody", null, rowsFiltered.map(c => /*#__PURE__*/React.createElement("tr", {
-    key: c.id,
-    style: {
-      cursor: 'pointer'
-    },
-    onClick: () => go('clientes', c.id),
-    onMouseEnter: e => e.currentTarget.style.background = cbColors.zinc50,
-    onMouseLeave: e => e.currentTarget.style.background = 'transparent'
-  }, /*#__PURE__*/React.createElement("td", {
-    style: {
-      padding: '12px 16px',
-      borderBottom: '1px solid ' + cbColors.zinc100
-    }
-  }, /*#__PURE__*/React.createElement("div", {
-    style: {
-      display: 'flex',
-      alignItems: 'center',
-      gap: 10
-    }
-  }, /*#__PURE__*/React.createElement(Avatar, {
-    text: (c.name || '?').split(' ').map(x => x[0]).slice(0, 2).join('').toUpperCase(),
-    size: 34,
-    tone: c.sex === 'Masculino' ? 'violet' : 'emerald'
-  }), /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("div", {
-    style: {
-      fontWeight: 700
-    }
-  }, c.name), /*#__PURE__*/React.createElement("div", {
-    style: {
-      fontSize: 11.5,
-      color: cbColors.zinc400
-    }
-  }, c.email)))), /*#__PURE__*/React.createElement("td", {
-    style: {
-      padding: '12px 16px',
-      borderBottom: '1px solid ' + cbColors.zinc100
-    }
-  }, c.goal), /*#__PURE__*/React.createElement("td", {
-    style: {
-      padding: '12px 16px',
-      borderBottom: '1px solid ' + cbColors.zinc100,
-      color: cbColors.zinc500
-    }
-  }, CB.fmtDate(c.start_date)), /*#__PURE__*/React.createElement("td", {
-    style: {
-      padding: '12px 16px',
-      borderBottom: '1px solid ' + cbColors.zinc100
-    }
-  }, /*#__PURE__*/React.createElement(Badge, {
-    tone: "neutral"
-  }, "Pr\xF3ximamente")), /*#__PURE__*/React.createElement("td", {
-    style: {
-      padding: '12px 16px',
-      borderBottom: '1px solid ' + cbColors.zinc100
-    }
-  }, /*#__PURE__*/React.createElement(Badge, {
-    tone: "neutral"
-  }, "Pr\xF3ximamente")), /*#__PURE__*/React.createElement("td", {
-    style: {
-      padding: '12px 16px',
-      borderBottom: '1px solid ' + cbColors.zinc100
-    }
-  }, /*#__PURE__*/React.createElement(Badge, {
-    tone: c.status === 'active' ? 'success' : c.status === 'paused' ? 'warning' : 'neutral',
-    dot: true
-  }, c.status === 'active' ? 'Activa' : c.status === 'paused' ? 'Pausa' : 'Archivada')), /*#__PURE__*/React.createElement("td", {
-    style: {
-      padding: '12px 16px',
-      borderBottom: '1px solid ' + cbColors.zinc100
-    }
-  }, /*#__PURE__*/React.createElement("div", {
-    style: {
-      display: 'flex',
-      gap: 6
-    }
-  }, /*#__PURE__*/React.createElement(Btn, {
-    size: "sm",
-    variant: "outline",
-    onClick: e => {
-      e.stopPropagation();
-      setForm(c);
-    }
-  }, "Editar"), /*#__PURE__*/React.createElement(Btn, {
-    size: "sm",
-    variant: "ghost",
-    title: "Eliminar",
-    onClick: e => {
-      e.stopPropagation();
-      setConfirm(c);
-    }
-  }, "\uD83D\uDDD1"))))))))), /*#__PURE__*/React.createElement("div", {
-    style: {
-      marginTop: 10,
-      fontSize: 12,
-      color: cbColors.zinc400
-    }
-  }, "Las columnas de Plan y Programa se conectan en los pr\xF3ximos m\xF3dulos."), form ? /*#__PURE__*/React.createElement(ClientForm, {
+    right: cbE(Btn, { onClick: () => setForm({}) }, "+ Nuevo paciente")
+  }), cbE("div", { style: { display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'center', marginBottom: 14 } }, cbE(TextInput, {
+    value: search, onChange: e => setSearch(e.target.value), placeholder: "Buscar por nombre o correo…", style: { maxWidth: narrow ? '100%' : 300 }
+  }), cbE(CoachTabs, { active: filter, onChange: setFilter, tabs: [['todos', 'Todos', (rows || []).length], ['activos', 'Activos', countOf('activos')], ['pausa', 'En pausa', countOf('pausa')], ['archivados', 'Archivados', countOf('archivados')]].map(([id, label, count]) => ({ id, label, count })) })), body, form ? /*#__PURE__*/React.createElement(ClientForm, {
     initial: form,
     coachId: coachId,
     onClose: () => setForm(null),
@@ -1742,7 +1443,7 @@ function MenuBuilder({
     onClick: () => imgFileRef.current.click(),
     disabled: uploadingImg,
     type: "button"
-  }, uploadingImg ? '⏳ Subiendo…' : '📷 Subir foto'), /*#__PURE__*/React.createElement("input", {
+  }, uploadingImg ? 'Subiendo…' : 'Subir foto'), /*#__PURE__*/React.createElement("input", {
     ref: imgFileRef,
     type: "file",
     accept: "image/*",
@@ -1994,7 +1695,7 @@ function MenuBuilder({
       letterSpacing: '0.04em',
       marginBottom: 6
     }
-  }, "\u2696\uFE0F Porciones del men\xFA", targetEq ? ' vs objetivo de ' + m.slot : ''), /*#__PURE__*/React.createElement("div", {
+  }, "Porciones del men\xFA", targetEq ? ' vs objetivo de ' + m.slot : ''), /*#__PURE__*/React.createElement("div", {
     style: {
       display: 'flex',
       flexWrap: 'wrap',
@@ -2168,7 +1869,7 @@ function BulkMenuGenerator({
         justifyContent: 'space-between',
         gap: 8
       }
-    }, /*#__PURE__*/React.createElement("span", null, (r.ok ? '✓ ' : '✗ ') + r.description), !r.ok ? /*#__PURE__*/React.createElement("span", null, r.error) : null))));
+    }, /*#__PURE__*/React.createElement("span", null, (r.ok ? '✓ ' : '') + r.description), !r.ok ? /*#__PURE__*/React.createElement("span", null, r.error) : null))));
   }
   return /*#__PURE__*/React.createElement(Modal, {
     title: "Generar varias recetas con IA",
@@ -2181,7 +1882,7 @@ function BulkMenuGenerator({
     }, "Cancelar"), /*#__PURE__*/React.createElement(Btn, {
       onClick: run,
       disabled: busy
-    }, busy ? 'Generando…' : '✨ Generar'))
+    }, busy ? 'Generando…' : 'Generar'))
   }, /*#__PURE__*/React.createElement(Field, {
     label: "Tiempo de comida"
   }, /*#__PURE__*/React.createElement(Select, {
@@ -2305,7 +2006,7 @@ function AdmCatalogNutricion({
     }, "+ Nuevo alimento") : /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement(Btn, {
       variant: "outline",
       onClick: () => setBulkGen(true)
-    }, "✨ Generar varias con IA"), /*#__PURE__*/React.createElement(Btn, {
+    }, "Generar varias con IA"), /*#__PURE__*/React.createElement(Btn, {
       onClick: () => setMenuForm({})
     }, "+ Nuevo men\xFA"))
   }), /*#__PURE__*/React.createElement(Tabs, {
@@ -2341,7 +2042,7 @@ function AdmCatalogNutricion({
   }, /*#__PURE__*/React.createElement(TextInput, {
     value: menuSearch,
     onChange: e => setMenuSearch(e.target.value),
-    placeholder: "\uD83D\uDD0D Buscar men\xFA\u2026",
+    placeholder: "Buscar men\xFA\u2026",
     style: {
       flex: 1,
       minWidth: 180
@@ -2398,7 +2099,8 @@ function AdmCatalogNutricion({
         gap: 10,
         minWidth: 0
       }
-    }, /*#__PURE__*/React.createElement(MenuThumb, {
+    }, /*#__PURE__*/React.createElement(MenuPhoto, {
+      style: { borderRadius: 11 },
       menu: m,
       size: 40
     }), /*#__PURE__*/React.createElement("div", {
@@ -2433,7 +2135,7 @@ function AdmCatalogNutricion({
         fontFamily: 'inherit',
         lineHeight: 1.4
       }
-    }, "✎"), /*#__PURE__*/React.createElement(Badge, {
+    }, cbE(CbIcon, { name: 'editar', size: 16 })), /*#__PURE__*/React.createElement(Badge, {
       tone: "neutral"
     }, m.slot))), /*#__PURE__*/React.createElement("div", {
       style: {
@@ -2481,7 +2183,7 @@ function AdmCatalogNutricion({
   }, /*#__PURE__*/React.createElement(TextInput, {
     value: foodSearch,
     onChange: e => setFoodSearch(e.target.value),
-    placeholder: "\uD83D\uDD0D Buscar alimento\u2026",
+    placeholder: "Buscar alimento\u2026",
     style: {
       flex: 1,
       minWidth: 180
@@ -2778,7 +2480,7 @@ function AdmCatalogEjercicios({
   }, /*#__PURE__*/React.createElement(TextInput, {
     value: exSearch,
     onChange: e => setExSearch(e.target.value),
-    placeholder: "\uD83D\uDD0D Buscar ejercicio\u2026",
+    placeholder: "Buscar ejercicio\u2026",
     style: {
       flex: 1,
       minWidth: 200
@@ -2868,7 +2570,7 @@ function AdmCatalogEjercicios({
       color: cbColors.zinc400,
       fontSize: 12
     }
-  }, "\u270E")))))), !groupsFiltered.length && exSearch ? /*#__PURE__*/React.createElement("div", {
+  }, cbE(CbIcon, { name: 'editar', size: 16 }))))))), !groupsFiltered.length && exSearch ? /*#__PURE__*/React.createElement("div", {
     style: {
       gridColumn: '1/-1',
       padding: 24,
@@ -3036,9 +2738,9 @@ function AdmCatalogHabitos({
     }
   }, /*#__PURE__*/React.createElement("div", {
     style: {
-      fontSize: 26
+      color: cbColors.emerald700
     }
-  }, h.icon), /*#__PURE__*/React.createElement("div", {
+  }, cbE(CbIcon, { name: habitIconName(h), size: 26 })), /*#__PURE__*/React.createElement("div", {
     style: {
       flex: 1
     }
@@ -3131,115 +2833,38 @@ function AdmProgresoGlobal({
   go,
   coachId
 }) {
+  const narrow = useCoachNarrow();
   const [patients, setPatients] = React.useState(null);
   const [sessions, setSessions] = React.useState([]);
   React.useEffect(() => {
     window.CBS.listPatients(coachId).then(setPatients);
     window.CBS.listAllSessionsByCoach(coachId).then(setSessions);
   }, [coachId]);
-  if (patients === null) return /*#__PURE__*/React.createElement("div", {
-    "data-screen-label": "Admin \xB7 Progreso global"
-  }, /*#__PURE__*/React.createElement(PageHead, {
-    title: "Progreso"
-  }), /*#__PURE__*/React.createElement(Card, null, /*#__PURE__*/React.createElement("div", {
-    style: {
-      padding: 28,
-      textAlign: 'center',
-      color: cbColors.zinc400
-    }
-  }, "Cargando\u2026")));
-  return /*#__PURE__*/React.createElement("div", {
-    "data-screen-label": "Admin \xB7 Progreso global"
-  }, /*#__PURE__*/React.createElement(PageHead, {
-    title: "Progreso",
-    sub: "Comparativo de entrenamiento de todos tus clientes"
-  }), patients.length === 0 ? /*#__PURE__*/React.createElement(Card, null, /*#__PURE__*/React.createElement(Empty, {
-    icon: "\uD83D\uDCC8",
-    title: "A\xFAn no tienes clientes vinculados",
-    sub: "En cuanto agregues clientes y registren sesiones, su avance aparecer\xE1 aqu\xED."
-  })) : /*#__PURE__*/React.createElement(Card, {
-    pad: 0
-  }, /*#__PURE__*/React.createElement("div", {
-    style: {
-      overflowX: 'auto'
-    }
-  }, /*#__PURE__*/React.createElement("table", {
-    style: {
-      width: '100%',
-      borderCollapse: 'collapse',
-      fontSize: 13.5
-    }
-  }, /*#__PURE__*/React.createElement("thead", null, /*#__PURE__*/React.createElement("tr", null, ['Cliente', 'Sesiones registradas', 'Última sesión', ''].map(h => /*#__PURE__*/React.createElement("th", {
-    key: h,
-    style: {
-      textAlign: 'left',
-      padding: '13px 16px',
-      fontSize: 11,
-      color: cbColors.zinc400,
-      textTransform: 'uppercase',
-      letterSpacing: '0.05em',
-      borderBottom: '1px solid ' + cbColors.zinc200
-    }
-  }, h)))), /*#__PURE__*/React.createElement("tbody", null, patients.map(p => {
+  if (patients === null) return cbE(CoachLoading, { title: "Progreso", label: "Admin · Progreso global" });
+  const cols = narrow ? 'minmax(0,1fr) 72px 92px' : 'minmax(0,1fr) 180px 220px 110px';
+  const since = CB.addDays(CB.TODAY, -6);
+  return cbE("div", { "data-screen-label": "Admin · Progreso global" }, cbE(PageHead, {
+    title: "Progreso", sub: "Comparativo de entrenamiento de todos tus clientes"
+  }), !patients.length ? cbE(Card, null, cbE(Empty, {
+    icon: "progreso", title: "Aún no tienes clientes vinculados", sub: "En cuanto agregues clientes y registren sesiones, su avance aparecerá aquí."
+  })) : cbE(Card, null, cbE("div", {
+    style: { display: 'grid', gridTemplateColumns: cols, gap: 10, fontSize: 12.5, fontWeight: 600, color: cbColors.zinc500, paddingBottom: 8, borderBottom: '1px solid ' + cbColors.zinc200 }
+  }, cbE("div", null, "Cliente"), cbE("div", null, narrow ? "Sesiones" : "Sesiones registradas"), cbE("div", null, "Última sesión"), narrow ? null : cbE("div")), patients.map(p => {
     const mine = sessions.filter(s => s.patient_id === p.id);
     const last = mine.length ? mine.reduce((a, b) => a.date > b.date ? a : b) : null;
-    return /*#__PURE__*/React.createElement("tr", {
-      key: p.id,
-      style: {
-        cursor: 'pointer'
-      },
-      onClick: () => go('clientes', p.id),
-      onMouseEnter: e => e.currentTarget.style.background = cbColors.zinc50,
-      onMouseLeave: e => e.currentTarget.style.background = 'transparent'
-    }, /*#__PURE__*/React.createElement("td", {
-      style: {
-        padding: '12px 16px',
-        borderBottom: '1px solid ' + cbColors.zinc100
-      }
-    }, /*#__PURE__*/React.createElement("div", {
-      style: {
-        display: 'flex',
-        alignItems: 'center',
-        gap: 10
-      }
-    }, /*#__PURE__*/React.createElement(Avatar, {
-      text: p.name ? p.name[0] : '?',
-      size: 32,
-      tone: p.sex === 'Masculino' ? 'violet' : 'emerald'
-    }), /*#__PURE__*/React.createElement("b", null, p.name))), /*#__PURE__*/React.createElement("td", {
-      style: {
-        padding: '12px 16px',
-        borderBottom: '1px solid ' + cbColors.zinc100,
-        fontWeight: 700
-      }
-    }, mine.length), /*#__PURE__*/React.createElement("td", {
-      style: {
-        padding: '12px 16px',
-        borderBottom: '1px solid ' + cbColors.zinc100,
-        color: cbColors.zinc500
-      }
-    }, last ? CB.fmtDate(last.date) : '—'), /*#__PURE__*/React.createElement("td", {
-      style: {
-        padding: '12px 16px',
-        borderBottom: '1px solid ' + cbColors.zinc100
-      }
-    }, /*#__PURE__*/React.createElement(Btn, {
-      size: "sm",
-      variant: "outline"
-    }, "Abrir \u2192")));
-  }))))), /*#__PURE__*/React.createElement("div", {
-    style: {
-      fontSize: 11.5,
-      color: cbColors.zinc400,
-      marginTop: 10,
-      padding: '0 4px'
-    }
-  }, "Peso y adherencia de h\xE1bitos aparecer\xE1n aqu\xED cuando esos m\xF3dulos se conecten a Supabase."));
+    const recent = mine.filter(s => s.date >= since).length;
+    return cbE("div", {
+      key: p.id, role: 'button', tabIndex: 0, onClick: () => go('clientes', p.id, 'progreso'), onKeyDown: e => e.key === 'Enter' && go('clientes', p.id, 'progreso'),
+      style: { display: 'grid', gridTemplateColumns: cols, gap: 10, alignItems: 'center', padding: '11px 0', borderBottom: '1px solid ' + cbColors.zinc100, cursor: 'pointer', fontSize: 13.5 }
+    }, cbE("div", { style: { display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 } }, cbE(Avatar, { text: cbInitials(p.name), size: 34, tone: p.sex === 'Masculino' ? 'violet' : 'emerald' }), cbE("b", null, p.name)), cbE("div", null, cbE("b", null, mine.length), cbE("div", { style: { fontSize: 12.5, color: cbColors.zinc500 } }, recent ? recent + ' en 7 días' : '')), cbE("div", null, last ? CB.fmtDate(last.date) : '—', last ? cbE("div", { style: { fontSize: 12.5, color: cbColors.zinc500 } }, cbDaysAgo(last.date)) : null), narrow ? null : cbE(Btn, { size: "sm", variant: "outline" }, "Abrir"));
+  })), cbE("div", { style: { fontSize: 12.5, color: cbColors.zinc500, marginTop: 10, padding: '0 4px' } }, "El peso, las medidas y las fotos de cada quien están en su ficha, en Progreso."));
 }
 
 /* ── Seguimiento (bandeja) ── */
 function AdmSeguimiento({
   go,
+  tab,
+  onTabChange,
   coachId
 }) {
   const [patients, setPatients] = React.useState(null);
@@ -3305,62 +2930,9 @@ function AdmSeguimiento({
   React.useEffect(() => {
     if (!patients || !patients.length) return;
     let cancelled = false;
-    Promise.all(patients.filter(p => p.status === 'active').map(async p => {
-      const program = await window.CBS.getActiveProgram(p.id);
-      if (!program || !program.weeks || !program.weeks.length) return null;
-      const logs = await window.CBS.listWorkoutLogs(program.id);
-      if (!logs.length) return null;
-      const byWeek = {};
-      logs.forEach(l => {
-        const w = l.week_number;
-        if (w == null) return;
-        byWeek[w] = byWeek[w] || { tonnage: 0, rpeSum: 0, rpeCount: 0, load: 0 };
-        if (l.session_rpe != null) {
-          byWeek[w].rpeSum += l.session_rpe;
-          byWeek[w].rpeCount += 1;
-        }
-        if (l.session_rpe != null && l.duration_min != null) byWeek[w].load += l.session_rpe * l.duration_min;
-        (l.sets || []).forEach(s => {
-          if (s.weight_kg != null && s.reps != null) byWeek[w].tonnage += s.weight_kg * s.reps;
-        });
-      });
-      const weeks = Object.keys(byWeek).map(Number).sort((a, b) => a - b);
-      const patientAlerts = [];
-      // ACWR (misma fórmula que en Analítica): aguda = semana actual, crónica = promedio últimas 4
-      const maxWeek = weeks[weeks.length - 1];
-      if (maxWeek >= 4) {
-        let sum = 0;
-        for (let k = maxWeek - 3; k <= maxWeek; k++) sum += (byWeek[k] && byWeek[k].load) || 0;
-        const chronic = sum / 4;
-        const acute = (byWeek[maxWeek] && byWeek[maxWeek].load) || 0;
-        if (chronic > 0) {
-          const acwr = acute / chronic;
-          if (acwr > 1.5) patientAlerts.push({
-            type: 'acwr',
-            severity: 'high',
-            text: `ACWR en zona de riesgo alto (${acwr.toFixed(2)}) — considera bajar volumen esta semana.`
-          });
-        }
-      }
-      // RPE subiendo 3 semanas seguidas con tonelaje relativamente estable
-      const rpeWeeks = weeks.filter(w => byWeek[w].rpeCount > 0);
-      if (rpeWeeks.length >= 3) {
-        const last3 = rpeWeeks.slice(-3);
-        const rpeVals = last3.map(w => byWeek[w].rpeSum / byWeek[w].rpeCount);
-        const tonVals = last3.map(w => byWeek[w].tonnage);
-        const rising = rpeVals[1] > rpeVals[0] && rpeVals[2] > rpeVals[1];
-        const tonStable = tonVals[0] > 0 && Math.abs(tonVals[2] - tonVals[0]) / tonVals[0] <= 0.15;
-        if (rising && tonStable) patientAlerts.push({
-          type: 'rpe',
-          severity: 'medium',
-          text: `RPE de sesión sube 3 semanas seguidas (${rpeVals.map(v => v.toFixed(1)).join(' → ')}) sin cambio real de volumen — posible fatiga acumulada.`
-        });
-      }
-      if (!patientAlerts.length) return null;
-      return { patientId: p.id, patientName: p.name, alerts: patientAlerts };
-    })).then(results => {
+    cbLoadCoachAlerts(patients).then(results => {
       if (cancelled) return;
-      setCoachAlerts(results.filter(Boolean));
+      setCoachAlerts(results);
     });
     return () => {
       cancelled = true;
@@ -3432,6 +3004,7 @@ function AdmSeguimiento({
       }
     }, "Cargando…")));
   }
+  const view = ['mensajes', 'checkins', 'alertas', 'cuentas', 'adherencia'].includes(tab) ? tab : 'mensajes';
   const byPatient = {};
   msgs.forEach(m => (byPatient[m.patient_id] = byPatient[m.patient_id] || []).push(m));
   const threads = patients.map(p => {
@@ -3576,25 +3149,25 @@ function AdmSeguimiento({
     const btn = React.createElement(Btn, {
       size: "sm",
       variant: "outline",
-      onClick: () => go('clientes', c.patient_id)
+      onClick: () => go('clientes', c.patient_id, 'seguimiento')
     }, "Ver y responder →");
     return React.createElement(Card, {
       key: c.id,
       pad: 14,
       style: {
-        border: '1.5px solid ' + cbColors.amber
+        border: '1px solid ' + cbColors.amber300
       }
     }, head, meta, comment, btn);
   };
 
   const messagesSection = !threads.length ? React.createElement(Card, null, React.createElement(Empty, {
-    icon: "💬",
+    icon: 'mensaje',
     title: "Sin mensajes todavía",
     sub: "En cuanto tú o un cliente envíen el primer mensaje, esa conversación aparecerá aquí."
   })) : React.createElement("div", {
     style: {
       display: 'grid',
-      gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))',
+      gridTemplateColumns: 'repeat(auto-fill, minmax(min(320px, 100%), 1fr))',
       gap: 14
     }
   }, threads.map(t => {
@@ -3623,7 +3196,7 @@ function AdmSeguimiento({
         fontSize: 11.5,
         color: cbColors.zinc400
       }
-    }, CB.fmtDate(t.last.created_at.slice(0, 10)), " · ", t.last.created_at.slice(11, 16))), t.unread ? React.createElement(Badge, {
+    }, cbLocalDateTime(t.last.created_at))), t.unread ? React.createElement(Badge, {
       tone: "error"
     }, t.unread, " nuevo", t.unread > 1 ? 's' : '') : React.createElement(Badge, {
       tone: "neutral"
@@ -3639,72 +3212,34 @@ function AdmSeguimiento({
     }, t.last.sender_id === coachId ? 'Tú: ' : '', t.last.body.slice(0, 90), t.last.body.length > 90 ? '…' : '');
     return React.createElement(Card, {
       key: t.patient.id,
-      onClick: () => go('clientes', t.patient.id)
+      onClick: () => go('clientes', t.patient.id, 'seguimiento', 'mensajes')
     }, head, preview);
   }));
 
-  const alertsSection = !coachAlerts.length ? null : React.createElement("div", {
-    style: {
-      marginTop: 28
-    }
-  }, React.createElement(SectionTitle, null, "\u26A0\uFE0F Pacientes que necesitan atenci\xF3n (" + coachAlerts.length + ")"), React.createElement("div", {
-    style: {
-      display: 'grid',
-      gridTemplateColumns: 'repeat(auto-fill, minmax(300px, 1fr))',
-      gap: 12
-    }
-  }, coachAlerts.map(pa => React.createElement(Card, {
-    key: pa.patientId,
-    onClick: () => go('clientes', pa.patientId),
-    style: {
-      cursor: 'pointer',
-      borderLeft: '4px solid ' + (pa.alerts.some(a => a.severity === 'high') ? cbColors.red : cbColors.amber)
-    }
-  }, React.createElement("div", {
-    style: {
-      fontWeight: 800,
-      fontSize: 14.5,
-      marginBottom: 6
-    }
-  }, pa.patientName), pa.alerts.map((a, i) => React.createElement("div", {
-    key: i,
-    style: {
-      fontSize: 12.5,
-      color: cbColors.zinc600,
-      marginBottom: 4,
-      display: 'flex',
-      gap: 6,
-      alignItems: 'flex-start'
-    }
-  }, React.createElement("span", null, a.severity === 'high' ? '🔴' : '🟡'), React.createElement("span", null, a.text)))))));
+  const alertsSection = !coachAlerts.length ? cbE(Card, null, cbE(Empty, {
+    icon: "ok", title: "Sin señales de alerta", sub: "Aquí aparece quien tenga un pico de carga o fatiga acumulada en sus registros."
+  })) : cbE("div", {
+    style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(300px, 100%), 1fr))', gap: 12 }
+  }, coachAlerts.map(pa => cbE(Card, { key: pa.patientId, onClick: () => go('clientes', pa.patientId, 'entreno') }, cbE("div", { style: { fontWeight: 700, fontSize: 14.5, marginBottom: 8 } }, pa.patientName), pa.alerts.map((a, i) => cbE("div", {
+    key: i, style: { fontSize: 13, lineHeight: 1.45, color: cbColors.zinc600, marginBottom: 6 }
+  }, cbE(Badge, { tone: a.severity === 'high' ? 'error' : 'warning' }, a.severity === 'high' ? 'Riesgo alto' : 'Vigilar'), cbE("div", { style: { marginTop: 6 } }, a.text))))));
 
-  const checkinsSection = pendingCheckinsList === null ? null : React.createElement("div", {
-    style: {
-      marginTop: 28
-    }
-  }, React.createElement(SectionTitle, null, "📝 Check-ins pendientes de revisar", pendingCheckinsList.length ? ' (' + pendingCheckinsList.length + ')' : ''), !pendingCheckinsList.length ? React.createElement(Card, null, React.createElement(Empty, {
-    icon: "📝",
-    title: "Ninguno pendiente",
-    sub: "Cuando un cliente envíe un check-in nuevo, aparecerá aquí."
-  })) : React.createElement("div", {
-    style: {
-      display: 'grid',
-      gridTemplateColumns: 'repeat(auto-fill, minmax(300px, 1fr))',
-      gap: 12
-    }
-  }, pendingCheckinsList.map(renderCheckinCard)));
+  const checkinsSection = pendingCheckinsList === null ? cbE(Card, null, "Cargando…") : !pendingCheckinsList.length ? cbE(Card, null, cbE(Empty, {
+    icon: "checkin", title: "Ninguno pendiente", sub: "Cuando un cliente envíe un check-in nuevo, aparecerá aquí."
+  })) : cbE("div", {
+    style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(300px, 100%), 1fr))', gap: 12 }
+  }, pendingCheckinsList.map(renderCheckinCard));
 
   const adherenceGrid = !patients || !patients.length ? null : React.createElement("div", {
     style: {
       display: 'grid',
       gridTemplateColumns: 'repeat(auto-fill, minmax(260px, 1fr))',
-      gap: 12,
-      marginTop: 10
+      gap: 12
     }
-  }, patients.map(renderPatientAdhCard));
+  }, patients.slice().sort((a, b) => (adherence[a.id] && adherence[a.id].plan ? 0 : 1) - (adherence[b.id] && adherence[b.id].plan ? 0 : 1)).map(renderPatientAdhCard));
 
   const adherenceModal = openAdh && adherence[openAdh] && adherence[openAdh].plan ? React.createElement(Modal, {
-    title: '📋 ' + ((patients.find(p => p.id === openAdh) || {}).name || 'Adherencia'),
+    title: '' + ((patients.find(p => p.id === openAdh) || {}).name || 'Adherencia'),
     onClose: () => setOpenAdh(null),
     width: 520
   }, React.createElement("div", {
@@ -3737,7 +3272,7 @@ function AdmSeguimiento({
       }
     }, s.name), React.createElement(Badge, {
       tone: s.account_mode === 'coached' ? 'accent' : 'neutral'
-    }, s.account_mode === 'coached' ? '🙋 Quiere coaching' : '🧑‍💻 Autogestionado'));
+    }, s.account_mode === 'coached' ? 'Quiere coaching' : 'Autogestionado'));
     const meta = React.createElement("div", {
       style: {
         fontSize: 12,
@@ -3749,6 +3284,7 @@ function AdmSeguimiento({
     const btns = React.createElement("div", {
       style: {
         display: 'flex',
+        flexWrap: 'wrap',
         gap: 8
       }
     }, React.createElement(Btn, {
@@ -3760,7 +3296,7 @@ function AdmSeguimiento({
       variant: "outline",
       onClick: () => setViewingExpediente(s),
       disabled: busy
-    }, "📋 Ver expediente"), React.createElement(Btn, {
+    }, "Ver expediente"), React.createElement(Btn, {
       size: "sm",
       variant: "outline",
       onClick: () => rejectSignup(s.id),
@@ -3770,16 +3306,14 @@ function AdmSeguimiento({
       key: s.id,
       pad: 14,
       style: {
-        border: '1.5px solid ' + cbColors.amber
+        border: '1px solid ' + cbColors.amber300
       }
     }, head, meta, btns);
   };
 
-  const pendingSignupsSection = !pendingSignups || !pendingSignups.length ? null : React.createElement("div", {
-    style: {
-      marginBottom: 28
-    }
-  }, React.createElement(SectionTitle, null, "🆕 Cuentas nuevas por aprobar (", pendingSignups.length, ")"), React.createElement("div", {
+  const pendingSignupsSection = !pendingSignups || !pendingSignups.length ? cbE(Card, null, cbE(Empty, {
+    icon: "persona", title: "Ninguna cuenta por aprobar", sub: "Cuando alguien se registre solo, aparecerá aquí para que lo apruebes."
+  })) : React.createElement("div", null, React.createElement("div", {
     style: {
       display: 'grid',
       gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))',
@@ -3787,14 +3321,12 @@ function AdmSeguimiento({
     }
   }, pendingSignups.map(renderPendingSignupCard)));
 
-  const adherenceSection = React.createElement("div", {
-    style: {
-      marginTop: 28
-    }
-  }, React.createElement(SectionTitle, null, "📋 Adherencia nutricional (últimos 30 días)"), adherenceGrid, adherenceModal);
+  const adherenceSection = React.createElement("div", null, cbE("div", {
+    style: { fontSize: 13, color: cbColors.zinc500, marginBottom: 12 }
+  }, "Comidas del plan registradas en los últimos 30 días."), adherenceGrid, adherenceModal);
 
   const broadcastModal = broadcastOpen ? React.createElement(Modal, {
-    title: "📢 Mandar aviso a todos tus pacientes",
+    title: "Mandar aviso a todos tus pacientes",
     onClose: () => setBroadcastOpen(false),
     footer: React.createElement(Btn, {
       onClick: sendBroadcast,
@@ -3860,15 +3392,19 @@ function AdmSeguimiento({
       justifyContent: 'space-between',
       alignItems: 'flex-start',
       gap: 10,
-      flexWrap: 'wrap'
+      flexWrap: 'wrap',
+      marginBottom: 4
     }
   }, React.createElement(PageHead, {
     title: "Seguimiento",
-    sub: "Mensajes de todos los clientes"
+    sub: "Todo lo que te mandan tus clientes, por tema"
   }), React.createElement(Btn, {
     variant: "outline",
     onClick: () => setBroadcastOpen(true)
-  }, "📢 Mandar aviso a todos")), broadcastModal, expedienteModal, alertsSection, pendingSignupsSection, messagesSection, checkinsSection, adherenceSection);
+  }, "Mandar aviso a todos")), broadcastModal, expedienteModal, cbE(CoachTabs, {
+    active: view, onChange: onTabChange, style: { marginBottom: 18 },
+    tabs: [{ id: 'mensajes', label: 'Mensajes', count: threads.reduce((a, t) => a + t.unread, 0), urgent: true }, { id: 'checkins', label: 'Check-ins', count: (pendingCheckinsList || []).length, urgent: true }, { id: 'alertas', label: 'Alertas de carga', count: coachAlerts.length, urgent: true }, { id: 'cuentas', label: 'Cuentas nuevas', count: (pendingSignups || []).length, urgent: true }, { id: 'adherencia', label: 'Adherencia' }]
+  }), { mensajes: messagesSection, checkins: checkinsSection, alertas: alertsSection, cuentas: pendingSignupsSection, adherencia: adherenceSection }[view]);
 }
 function AdmConfig({
   user,
@@ -3937,7 +3473,7 @@ function AdmConfig({
       paddingTop: 14,
       borderTop: '1px solid ' + cbColors.zinc100
     }
-  }, [['👥', stats.active, 'Pacientes activos'], ['📋', stats.total, 'Pacientes totales'], ['🏋️', stats.sessions, 'Sesiones registradas'], ['📅', stats.programs, 'Programas creados'], ['🥗', stats.plans, 'Planes nutricionales']].map(([icon, val, label]) => /*#__PURE__*/React.createElement("div", {
+  }, [['clientes', stats.active, 'Pacientes activos'], ['expediente', stats.total, 'Pacientes totales'], ['entreno', stats.sessions, 'Sesiones registradas'], ['calendario', stats.programs, 'Programas creados'], ['nutricion', stats.plans, 'Planes nutricionales']].map(([icon, val, label]) => /*#__PURE__*/React.createElement("div", {
     key: label,
     style: {
       textAlign: 'center',
@@ -3947,9 +3483,11 @@ function AdmConfig({
     }
   }, /*#__PURE__*/React.createElement("div", {
     style: {
-      fontSize: 20
+      display: 'flex',
+      justifyContent: 'center',
+      color: cbColors.emerald700
     }
-  }, icon), /*#__PURE__*/React.createElement("div", {
+  }, cbIconOrText(icon, 20)), /*#__PURE__*/React.createElement("div", {
     style: {
       fontSize: 22,
       fontWeight: 800,
@@ -3980,7 +3518,7 @@ function AdmConfig({
       cursor: 'pointer',
       fontFamily: 'inherit'
     }
-  }, "\u23FB Cerrar sesi\xF3n"))));
+  }, "Cerrar sesi\xF3n"))));
 }
 /* ── Facturación (seguimiento manual de pagos, sin cobro dentro de la app) ── */
 const BILLING_FREQ_LABEL = {
@@ -4001,20 +3539,19 @@ function fmtMoney(n) {
   return '$' + Number(n).toLocaleString('es-MX', { maximumFractionDigits: 2 });
 }
 const BILLING_EVENT_LABEL = {
-  freeze: '❄️ Congelada manualmente',
-  unfreeze: '✅ Descongelada',
-  payment: '💵 Pago registrado',
-  plan_updated: '⚙️ Plan de facturación actualizado'
+  freeze: 'Congelada manualmente',
+  unfreeze: 'Descongelada',
+  payment: 'Pago registrado',
+  plan_updated: 'Plan de facturación actualizado'
 };
 const BILLING_EVENT_COLOR = {
   freeze: cbColors.red700,
   unfreeze: cbColors.emerald600,
-  payment: cbColors.amber600,
+  payment: cbColors.amber,
   plan_updated: cbColors.zinc400
 };
 function fmtEventDateTime(iso) {
-  const d = new Date(iso);
-  return CB.fmtDate(iso.slice(0, 10)) + ' · ' + d.toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit' });
+  return cbLocalDateTime(iso);
 }
 function AdmFacturacion({
   coachId
@@ -4027,6 +3564,7 @@ function AdmFacturacion({
   const [err, setErr] = React.useState('');
   const [busy, setBusy] = React.useState(false);
   const [q, setQ] = React.useState('');
+  const [estado, setEstado] = React.useState('todos');
   const load = () => window.CBS.listBilling(coachId).then(setRows);
   // Historial de congelar/descongelar/pagos -- antes, si el coach creía haber
   // hecho un cambio y no se guardó, no había forma de saberlo desde la app
@@ -4086,7 +3624,8 @@ function AdmFacturacion({
     if (res.error) { setErr(res.error); return; }
     load();
   };
-  const filtered = rows.filter(r => !q || r.name.toLowerCase().includes(q.toLowerCase()));
+  const groupOf = r => ({ 'Congelada': 'congeladas', 'Congelada (manual)': 'congeladas', 'Vence pronto': 'pronto', 'Al corriente': 'corriente' })[billingStatusOf(r).label] || 'sin';
+  const filtered = rows.filter(r => estado === 'todos' || groupOf(r) === estado).filter(r => !q || r.name.toLowerCase().includes(q.toLowerCase()));
   const frozenCount = rows.filter(r => r.manual_freeze || (r.next_due_date && r.next_due_date < CB.TODAY)).length;
   const soonCount = rows.filter(r => !r.manual_freeze && r.next_due_date && r.next_due_date >= CB.TODAY && r.next_due_date <= CB.addDays(CB.TODAY, 7)).length;
   const okCount = rows.filter(r => !r.manual_freeze && r.next_due_date && r.next_due_date > CB.addDays(CB.TODAY, 7)).length;
@@ -4095,38 +3634,13 @@ function AdmFacturacion({
   }, /*#__PURE__*/React.createElement(PageHead, {
     title: "Facturaci\xF3n",
     sub: "Seguimiento de pagos por paciente — aqu\xED no se cobra, solo se registra"
-  }), /*#__PURE__*/React.createElement("div", {
-    style: {
-      display: 'grid',
-      gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))',
-      gap: 12,
-      marginBottom: 16
-    }
-  }, /*#__PURE__*/React.createElement(Stat, {
-    icon: "❄️",
-    value: frozenCount,
-    label: "Congeladas",
-    tone: cbColors.red100
-  }), /*#__PURE__*/React.createElement(Stat, {
-    icon: "⏳",
-    value: soonCount,
-    label: "Vencen pronto",
-    tone: cbColors.amber100
-  }), /*#__PURE__*/React.createElement(Stat, {
-    icon: "✅",
-    value: okCount,
-    label: "Al corriente",
-    tone: cbColors.emerald50
-  })), /*#__PURE__*/React.createElement(TextInput, {
-    value: q,
-    onChange: e => setQ(e.target.value),
-    placeholder: "🔍 Buscar paciente…",
-    style: {
-      marginBottom: 14,
-      maxWidth: 320
-    }
-  }), rows.length === 0 ? /*#__PURE__*/React.createElement(Empty, {
-    icon: "💳",
+  }), cbE("div", { style: { display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'center', marginBottom: 14 } }, cbE(TextInput, {
+    value: q, onChange: e => setQ(e.target.value), placeholder: "Buscar paciente…", style: { maxWidth: 300 }
+  }), cbE(CoachTabs, {
+    active: estado, onChange: setEstado,
+    tabs: [{ id: 'todos', label: 'Todos', count: rows.length }, { id: 'congeladas', label: 'Congeladas', count: frozenCount, urgent: true }, { id: 'pronto', label: 'Vencen pronto', count: soonCount }, { id: 'corriente', label: 'Al corriente', count: okCount }, { id: 'sin', label: 'Sin configurar', count: rows.filter(r => groupOf(r) === 'sin').length }]
+  })), rows.length === 0 ? /*#__PURE__*/React.createElement(Empty, {
+    icon: 'pago',
     title: "Todav\xEDa no tienes pacientes",
     sub: "En cuanto agregues clientes vas a poder configurar su facturaci\xF3n aqu\xED."
   }) : filtered.length === 0 ? /*#__PURE__*/React.createElement("div", {
@@ -4136,7 +3650,7 @@ function AdmFacturacion({
       color: cbColors.zinc400,
       fontSize: 13.5
     }
-  }, "No se encontr\xF3 ning\xFAn paciente con ese nombre.") : /*#__PURE__*/React.createElement("div", {
+  }, "No hay pacientes con ese nombre o estado.") : /*#__PURE__*/React.createElement("div", {
     style: {
       display: 'flex',
       flexDirection: 'column',
@@ -4199,6 +3713,7 @@ function AdmFacturacion({
     }, r.next_due_date ? CB.fmtDate(r.next_due_date) : '—'))), /*#__PURE__*/React.createElement("div", {
       style: {
         display: 'flex',
+        flexWrap: 'wrap',
         gap: 8,
         marginTop: 14
       }
@@ -4233,7 +3748,7 @@ function AdmFacturacion({
       variant: "ghost",
       title: "Ver cu\xE1ndo se congel\xF3/descongel\xF3 o se registr\xF3 un pago",
       onClick: () => openHistory(r)
-    }, "📋 Historial")));
+    }, "Historial")));
   })), planForm ? /*#__PURE__*/React.createElement(Modal, {
     title: "Configurar facturaci\xF3n — " + planForm.name,
     onClose: () => {
@@ -4378,6 +3893,8 @@ function AdmFacturacion({
   }, fmtEventDateTime(ev.created_at)))))) : null);
 }
 Object.assign(window, {
+  CoachTabs,
+  CoachIconBtn,
   AdminApp,
   PageHead,
   MenuBuilder
