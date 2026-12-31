@@ -2549,7 +2549,7 @@ function AdmCatalogEjercicios({
     tone: "neutral"
   }, PILLAR_LABEL[pillarOf(e)] || pillarOf(e)), /*#__PURE__*/React.createElement(Badge, {
     tone: "neutral"
-  }, LOAD_LABEL[e.load] || e.load), e.movement_category ? /*#__PURE__*/React.createElement(Badge, {
+  }, LOAD_LABEL[e.load] ? LOAD_LABEL[e.load] + ', fatiga ' + fatigaDe(e) : e.load), e.movement_category ? /*#__PURE__*/React.createElement(Badge, {
     tone: "neutral"
   }, e.region + ' · ' + e.movement_category) : null, e.video_url ? /*#__PURE__*/React.createElement("a", {
     href: e.video_url,

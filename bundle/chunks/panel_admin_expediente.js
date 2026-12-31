@@ -6190,6 +6190,7 @@ function DTDosificacionSupa({
   const [editCell, setEditCell] = React.useState(null); // {g, w} -- celda grupo×semana en edición (vista semanal)
   const [confirmClone, setConfirmClone] = React.useState(false); // modal propio en vez de window.confirm -- Chrome puede suprimir confirms nativos repetidos sin avisar
   const [fasesOpen, setFasesOpen] = React.useState(false); // propuesta de volumen por fases
+  const [genOpen, setGenOpen] = React.useState(false); // armar las sesiones con la receta
   const [passOpen, setPassOpen] = React.useState(false); // pasar las series del plan a los ejercicios
   React.useEffect(() => {
     window.CBS.getDosificacionData(program.id).then(setData);
@@ -6465,75 +6466,6 @@ function DTDosificacionSupa({
       }
       window.CBS.getDosificacionData(program.id).then(setData);
     });
-  };
-  const generarPrograma = async () => {
-    if (!window.confirm('Esto va a rellenar con ejercicios los d\u00edas/grupos musculares que est\u00e9n vac\u00edos, seg\u00fan lo que repartiste en Dosificaci\u00f3n. Los d\u00edas que ya tengan ejercicios capturados para ese grupo se dejan tal cual, no se pisan. \u00bfContinuar?')) return;
-    setBusy(true);
-    setErr('');
-    const [catalog, excludedIds] = await Promise.all([window.CBS.listExercises(), window.CBS.getExcludedExercises(program.patient_id)]);
-    const byGroupCatalog = {};
-    catalog.forEach(x => {
-      if (excludedIds.includes(x.id)) return;
-      (byGroupCatalog[x.muscle_group] = byGroupCatalog[x.muscle_group] || []).push(x);
-    });
-    const fasesGen = program.weeks.map(w => w.phase || '');
-    const rows = [];
-    program.weeks.forEach((w, wi) => {
-      // La rotación empieza igual cada semana: los ejercicios se repiten y se puede ver el progreso.
-      const rotationIdx = {};
-      const rirFase = rirDeSemana(fasesGen, wi, program.level || 'I');
-      w.days.forEach(day => {
-        const plan = data.dayPlan[w.week + '-' + day.dayIndex];
-        if (!plan) return;
-        groups.forEach(g => {
-          const targetSets = plan[g];
-          if (!targetSets) return;
-          const already = day.exercises.filter(dx => dx.group === g).reduce((a, dx) => a + (dx.sets || 0), 0);
-          if (already > 0) return;
-          const pool = byGroupCatalog[g];
-          if (!pool || !pool.length) return;
-          const perExerciseSets = 3;
-          const nEx = Math.min(4, Math.max(1, Math.ceil(targetSets / perExerciseSets)));
-          let remaining = targetSets;
-          // 4 lugares fijos por sesión, aunque una semana use menos ejercicios que otra
-          const base = rotationIdx[g] || 0;
-          rotationIdx[g] = base + 4;
-          for (let i = 0; i < nEx; i++) {
-            const idx = (base + i) % pool.length;
-            const ex = pool[idx];
-            const setsForThis = i === nEx - 1 ? remaining : Math.min(perExerciseSets, remaining);
-            remaining -= setsForThis;
-            const ld = ex.load || 'moderada';
-            rows.push({
-              program_day_id: day.id,
-              patient_id: program.patient_id,
-              coach_id: coachId,
-              exercise_id: ex.id,
-              sets: setsForThis,
-              reps: LOAD_PRESET[ld].reps,
-              rir: rirFase != null ? rirFase : LOAD_PRESET[ld].rir,
-              load: ld,
-              rest_sec: 60,
-              section: 'principal',
-              pillar: ex.pillar || null,
-              sort: day.exercises.length + i
-            });
-          }
-        });
-      });
-    });
-    if (!rows.length) {
-      setBusy(false);
-      setErr('No hay nada que generar: los d\u00edas/grupos ya tienen ejercicios capturados, o todav\u00eda no repartiste series en Dosificaci\u00f3n.');
-      return;
-    }
-    const res = await window.CBS.bulkInsertProgramExercises(rows);
-    setBusy(false);
-    if (res.error) {
-      setErr(res.error);
-      return;
-    }
-    onChanged();
   };
   const changeSplit = splitName => {
     const names = SPLIT_TEMPLATES[splitName] || SPLIT_TEMPLATES['Personalizado'];
@@ -6966,9 +6898,9 @@ function DTDosificacionSupa({
   }, busy ? 'Clonando…' : 'Clonar a las semanas siguientes'), /*#__PURE__*/React.createElement(Btn, {
     size: "sm",
     variant: "outline",
-    onClick: generarPrograma,
+    onClick: () => setGenOpen(true),
     disabled: busy
-  }, busy ? 'Generando…' : 'Generar programa'), program.goal === 'rendimiento' ? null : /*#__PURE__*/React.createElement(Btn, {
+  }, 'Generar programa'), program.goal === 'rendimiento' ? null : /*#__PURE__*/React.createElement(Btn, {
     size: "sm",
     variant: "outline",
     onClick: () => setPassOpen(true),
@@ -7467,6 +7399,13 @@ function DTDosificacionSupa({
       window.CBS.getDosificacionData(program.id).then(setData);
       onChanged();
     }
+  }) : null, genOpen ? /*#__PURE__*/React.createElement(GenerarSesionesModal, {
+    program, coachId, groups, week, dayPlan: data.dayPlan, priorityOf: g => targetOf(g).priority,
+    onClose: () => setGenOpen(false),
+    onApplied: () => {
+      setGenOpen(false);
+      onChanged();
+    }
   }) : null, passOpen ? /*#__PURE__*/React.createElement(PasarSeriesModal, {
     program, groups, curWeek, dayPlan: data.dayPlan,
     onClose: () => setPassOpen(false),
@@ -7704,6 +7643,124 @@ function RepartoPorDia({ groups, rows, plan, fases, names, types, split, rename,
       onChange: e => { const g = e.target.value; if (g) onDays(g, [...rows[g].days, di]); }, style: { ...field, width: '100%' }
     }));
   })), split ? h("label", { style: { display: 'flex', alignItems: 'center', gap: 10, minHeight: 44, marginTop: 8, fontSize: 13.5 } }, h("input", { type: 'checkbox', checked: rename, onChange: e => onRename(e.target.checked), style: { width: 20, height: 20 } }), 'Cambiar también el nombre de los días: ' + nombresPorTipo(types).map((x, i) => types[i] === 'deporte' ? names[i] : x).join(', ')) : null);
+}
+
+function FatigaTag({ x, receta }) {
+  const f = fatigaDe(x, receta);
+  const [bg, fg] = { alta: [cbColors.red100, cbColors.red700], media: [cbColors.amber100, cbColors.amber700], baja: [cbColors.zinc100, cbColors.zinc700] }[f];
+  return React.createElement("span", { style: { display: 'inline-block', background: bg, color: fg, borderRadius: 7, padding: '2px 8px', fontSize: 12, fontWeight: 700, whiteSpace: 'nowrap' } }, 'Fatiga ' + f);
+}
+/* ── Arma las sesiones con una receta (multiarticulares y aislados). Enseña los ejercicios antes de
+   guardarlos, solo llena músculos vacíos y nunca pisa ejercicios que ya estén puestos. ── */
+function GenerarSesionesModal({ program, coachId, groups, week, dayPlan, priorityOf, onClose, onApplied }) {
+  const h = React.createElement;
+  const [cat, setCat] = React.useState(null);
+  const [err, setErr] = React.useState('');
+  const [busy, setBusy] = React.useState(false);
+  const [swaps, setSwaps] = React.useState({}); // 'día|id original' -> id elegido por el coach
+  const [loads, setLoads] = React.useState({}); // 'día|id' -> carga elegida por el coach
+  const [receta, setReceta] = React.useState(leerReceta);
+  const setR = (k, v) => { const r = { ...receta, [k]: v }; setReceta(r); setSwaps({}); setLoads({}); try { localStorage.setItem('cb_receta_sesion', JSON.stringify(r)); } catch (e) {} };
+  React.useEffect(() => {
+    let alive = true;
+    Promise.all([window.CBS.listExercises(), window.CBS.getExcludedExercises(program.patient_id)]).then(([all, ex]) => alive && setCat(all.filter(x => !ex.includes(x.id)))).catch(() => alive && setErr('No se pudo cargar el catálogo. Cierra y vuelve a abrir.'));
+    return () => { alive = false; };
+  }, [program.id]);
+  const order = Object.keys(PRIORIDAD_COLOR);
+  const byGroup = {};
+  (cat || []).forEach(x => (byGroup[x.muscle_group] = byGroup[x.muscle_group] || []).push(x));
+  const setsOf = (w, day, g) => { const pl = dayPlan[w.week + '-' + day.dayIndex]; return pl && pl[g] || 0; };
+  const already = (day, g) => day.exercises.some(dx => dx.group === g);
+  const used = {};
+  const nDays = Math.max(0, ...program.weeks.map(w => w.days.length));
+  // Una sola selección por día, con la semana más alta: así los ejercicios se repiten y se ve el progreso.
+  const sel = !cat ? [] : Array.from({ length: nDays }, (_, di) => {
+    const need = groups.map((g, i) => ({ g, i, sets: Math.max(0, ...program.weeks.map(w => { const d = w.days[di]; return d && !d.done && !already(d, g) ? setsOf(w, d, g) : 0; })) })).filter(n => n.sets > 0).sort((a, b) => (order.indexOf(priorityOf(a.g)) + 99) % 99 - (order.indexOf(priorityOf(b.g)) + 99) % 99 || a.i - b.i);
+    const ref = program.weeks.find(w => w.week === week) || program.weeks[0];
+    const have = (ref.days[di] ? ref.days[di].exercises : []).map(dx => EJ_CLASE[dx.exerciseId]).filter(Boolean);
+    return armarDia({ need, byGroup, receta, used, yaMulti: have.filter(c => c.tipo === 'M').length, yaAlta: (ref.days[di] ? ref.days[di].exercises : []).filter(dx => fatigaDe(dx, receta) === 'alta').length }).map(k => {
+      const id = swaps[di + '|' + k.ex.id];
+      const ex = id && cat.find(x => x.id === id) || k.ex;
+      return { ...k, from: k.ex.id, ex, load: loads[di + '|' + ex.id] || loadOf(ex) };
+    });
+  });
+  // Series de cada ejercicio en una semana: el total del músculo es exactamente el planeado
+  const forDay = (w, wi, di) => {
+    const day = w.days[di];
+    if (!day || day.done) return [];
+    const list = [];
+    groups.forEach(g => {
+      const total = setsOf(w, day, g);
+      if (!total || already(day, g)) return;
+      const mine = sel[di].filter(k => k.g === g).slice(0, Math.min(4, Math.max(1, Math.ceil(total / 3))));
+      repartirSeries(total, mine.length || 1).forEach((s, k) => mine[k] && list.push({ ...mine[k], sets: s }));
+    });
+    return list.sort((a, b) => sel[di].findIndex(k => k.from === a.from) - sel[di].findIndex(k => k.from === b.from));
+  };
+  const fases = program.weeks.map(w => w.phase || '');
+  const rows = !cat ? [] : program.weeks.flatMap((w, wi) => w.days.flatMap((day, di) => {
+    const rirFase = rirDeSemana(fases, wi, program.level || 'I');
+    return forDay(w, wi, di).map((k, i) => {
+      const ld = k.load;
+      return { program_day_id: day.id, patient_id: program.patient_id, coach_id: coachId, exercise_id: k.ex.id, sets: k.sets, reps: LOAD_PRESET[ld].reps, rir: rirFase != null ? rirFase : LOAD_PRESET[ld].rir, load: ld, rest_sec: 60, section: 'principal', pillar: k.ex.pillar || null, sort: day.exercises.length + i };
+    });
+  }));
+  const [seeW, setSeeW] = React.useState(null);
+  const fills = program.weeks.filter((w, wi) => cat && w.days.some((_, di) => forDay(w, wi, di).length));
+  const fx = (k, wi) => ({ id: k.ex.id, load: k.load, reps: LOAD_PRESET[k.load].reps, rir: rirDeSemana(fases, wi, program.level || 'I') ?? LOAD_PRESET[k.load].rir });
+  const showW = program.weeks.find(w => w.week === seeW) || fills.find(w => w.week === week) || fills[0] || program.weeks.find(w => w.week === week) || program.weeks[0];
+  const showI = program.weeks.indexOf(showW);
+  const days = !cat ? [] : showW.days.map((day, di) => {
+    const list = forDay(showW, showI, di);
+    const main = day.exercises.filter(dx => dx.section !== 'calentamiento' && dx.section !== 'enfriamiento');
+    const all = [...main.map(dx => EJ_CLASE[dx.exerciseId]), ...list.map(k => EJ_CLASE[k.ex.id])];
+    const n = t => all.filter(c => c && c.tipo === t).length;
+    return { day, di, list, m: n('M'), a: n('A'), alta: [...main, ...list.map(k => fx(k, showI))].filter(x => fatigaDe(x, receta) === 'alta').length, nc: all.filter(c => !c).length };
+  });
+  const direct = {};
+  const indirect = {};
+  days.forEach(d => {
+    [...d.day.exercises.map(dx => ({ id: dx.exerciseId, g: dx.group, sets: dx.sets || 0 })), ...d.list.map(k => ({ id: k.ex.id, g: k.g, sets: k.sets }))].forEach(x => {
+      direct[x.g] = (direct[x.g] || 0) + x.sets;
+      ((EJ_CLASE[x.id] || {}).indirecto || []).forEach(g => { indirect[g] = (indirect[g] || 0) + x.sets * receta.indirecta; });
+    });
+  });
+  const save = async () => {
+    setBusy(true);
+    setErr('');
+    const res = await window.CBS.bulkInsertProgramExercises(rows);
+    setBusy(false);
+    if (res.error) setErr('No se guardó: ' + res.error);else onApplied();
+  };
+  const box = { fontSize: 13, lineHeight: 1.5, borderRadius: 10, padding: '9px 12px', marginTop: 8 };
+  const num = (k, label) => h(NumInput, { value: receta[k], min: '0', 'aria-label': label, onChange: e => setR(k, Math.max(0, parseInt(e.target.value) || 0)), style: { width: 52, minHeight: 44, textAlign: 'center', padding: '6px 4px' } });
+  const line = { display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 8, fontSize: 14 };
+  const tag = c => c ? c.tipo === 'M' ? 'Multiarticular' : 'Aislado' : 'Sin clasificar';
+  return h(Modal, {
+    title: 'Armar las sesiones', width: 980, onClose,
+    footer: h(React.Fragment, null, h(Btn, { variant: 'outline', onClick: onClose }, 'Cancelar'), h(Btn, { onClick: save, disabled: busy || !rows.length }, busy ? 'Guardando…' : 'Poner ejercicios'))
+  }, h("div", { style: { display: 'flex', flexWrap: 'wrap', gap: '8px 24px' } }, h("div", { style: line }, 'Multiarticulares por sesión', num('multiMin', 'Mínimo de multiarticulares'), 'a', num('multiMax', 'Máximo de multiarticulares')), h("div", { style: line }, 'Aislados por sesión', num('aisMin', 'Mínimo de aislados'), 'a', num('aisMax', 'Máximo de aislados')), h("div", { style: line }, 'De fatiga alta, máximo', num('maxAlta', 'Máximo de fatiga alta')), h("div", { style: line }, 'Marcar la fatiga por', h(Select, {
+    value: receta.modo, 'aria-label': 'Cómo se marca la fatiga', options: [['carga', 'Carga (tu sistema)'], ['ejercicio', 'Ejercicio y RIR']], onChange: e => setR('modo', e.target.value), style: { width: 190, minHeight: 44 }
+  })), receta.modo === 'carga' ? h("div", { style: line }, 'Alta hasta', num('altaHasta', 'Fatiga alta hasta estas repeticiones'), 'reps, media hasta', num('mediaHasta', 'Fatiga media hasta estas repeticiones')) : null, h("div", { style: line }, 'Series indirectas cuentan', h(Select, {
+    value: receta.indirecta, 'aria-label': 'Cómo cuentan las series indirectas', options: [[1, 'Completas'], [0.5, 'A la mitad'], [0, 'Nada']], onChange: e => setR('indirecta', parseFloat(e.target.value)), style: { width: 140, minHeight: 44 }
+  }))), err ? h("div", { style: { ...box, background: cbColors.red100, color: cbColors.red700 } }, err) : null, !cat && !err ? h("div", { style: { padding: 24, textAlign: 'center', color: cbColors.zinc500 } }, 'Cargando catálogo…') : null, cat && !rows.length ? h("div", { style: { ...box, background: cbColors.zinc50, color: cbColors.zinc600 } }, 'No hay nada que poner: los músculos con series ya tienen ejercicios, o todavía no repartiste series en "Prioridades y volumen".') : null, cat ? h("label", { style: { ...line, fontWeight: 700, margin: '16px 0 8px' } }, 'Ver', h(Select, { value: showW.week, 'aria-label': 'Semana que quieres ver', options: program.weeks.map(w => [w.week, 'Semana ' + w.week]), onChange: e => setSeeW(+e.target.value), style: { width: 140, minHeight: 44 } })) : null, h("div", { style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(270px, 1fr))', gap: 10 } }, days.map(d => {
+    const w = [];
+    if (d.list.length) {
+      if (d.m > receta.multiMax || d.m < receta.multiMin) w.push('Multiarticulares: ' + d.m + '; tu receta pide de ' + receta.multiMin + ' a ' + receta.multiMax + '.');
+      if (d.a > receta.aisMax || d.a < receta.aisMin) w.push('Aislados: ' + d.a + '; tu receta pide de ' + receta.aisMin + ' a ' + receta.aisMax + '.');
+    }
+    if (d.alta > receta.maxAlta) w.push('Hay ' + d.alta + ' de fatiga alta el mismo día.');
+    return h("div", { key: d.di, style: { border: '1px solid ' + cbColors.zinc200, borderRadius: 12, padding: 12 } }, h("div", { style: { fontWeight: 700, fontSize: 14.5 } }, d.day.name), d.day.exercises.length ? h("div", { style: { fontSize: 13, color: cbColors.zinc500, marginTop: 4 } }, 'Ya tiene ' + d.day.exercises.length + (d.day.exercises.length === 1 ? ' ejercicio' : ' ejercicios') + '; se quedan igual.') : null, d.list.map(k => {
+      const c = EJ_CLASE[k.ex.id];
+      return h("div", { key: k.from, style: { padding: '9px 0', borderBottom: '1px solid ' + cbColors.zinc100 } }, h("div", { style: { display: 'flex', gap: 8, alignItems: 'center' } }, h(Select, {
+        value: k.ex.id, 'aria-label': 'Ejercicio de ' + k.g + ' en ' + d.day.name, options: (byGroup[k.g] || []).filter(x => x.id === k.ex.id || !sel[d.di].some(z => z.ex.id === x.id)).map(x => [x.id, x.name]),
+        onChange: e => setSwaps({ ...swaps, [d.di + '|' + k.from]: e.target.value }), style: { flex: 1, minWidth: 0, minHeight: 44, fontSize: 13.5, fontWeight: 600 }
+      }), h("b", { style: { fontSize: 14, whiteSpace: 'nowrap' } }, k.sets + (k.sets === 1 ? ' serie' : ' series'))), h("div", { style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, fontSize: 12.5, marginTop: 6, color: cbColors.zinc500 } }, h(Select, {
+        value: k.load, 'aria-label': 'Carga de ' + k.ex.name + ' en ' + d.day.name, options: Object.keys(LOAD_PRESET).map(l => [l, LOAD_LABEL[l] + ', ' + LOAD_PRESET[l].reps]),
+        onChange: e => setLoads({ ...loads, [d.di + '|' + k.ex.id]: e.target.value }), style: { width: 150, minHeight: 40, fontSize: 13, padding: '4px 8px' }
+      }), h(FatigaTag, { x: fx(k, showI), receta }), h("span", null, k.g + '. ' + tag(c))));
+    }), !d.list.length && !d.day.exercises.length ? h("div", { style: { fontSize: 13, color: cbColors.zinc500, marginTop: 6 } }, 'Sin series planeadas.') : null, w.length ? h("div", { style: { ...box, background: cbColors.amber100, color: cbColors.amber700 } }, w.join(' ')) : null, d.nc ? h("div", { style: { fontSize: 12.5, color: cbColors.zinc500, marginTop: 6 } }, d.nc + ' sin clasificar; no cuentan en la receta.') : null);
+  })), cat && Object.keys(direct).length ? h("div", { style: { marginTop: 16 } }, h("div", { style: { fontSize: 15, fontWeight: 700, marginBottom: 6 } }, 'Series por músculo en la semana ' + showW.week), h("table", { style: { width: '100%', maxWidth: 520, borderCollapse: 'collapse', fontSize: 13.5 } }, h("thead", null, h("tr", null, ['Músculo', 'Directas', 'Indirectas', 'Total'].map((t, i) => h("th", { key: t, style: { textAlign: i ? 'right' : 'left', padding: '6px 4px', color: cbColors.zinc500, fontSize: 12.5 } }, t)))), h("tbody", null, groups.filter(g => direct[g] || indirect[g]).map(g => h("tr", { key: g }, [g, direct[g] || 0, indirect[g] || 0, (direct[g] || 0) + (indirect[g] || 0)].map((v, i) => h("td", { key: i, style: { textAlign: i ? 'right' : 'left', padding: '6px 4px', borderTop: '1px solid ' + cbColors.zinc100, fontWeight: i === 0 || i === 3 ? 700 : 400 } }, v))))))) : null, h("div", { style: { ...box, background: cbColors.zinc50, color: cbColors.zinc600 } }, 'La receta es tu plantilla, no una proporción probada en estudios. ' + (receta.modo === 'carga' ? 'La fatiga se marca con el promedio de repeticiones: 5 a 10 cuenta como 7.5. ' : 'Fatiga alta: multiarticular con RIR 1 o menos. Baja: aislado con RIR 2 o más. Lo demás, media. ') + 'Se ponen los mismos ejercicios en todas las semanas, con las series de cada una. Solo se llenan músculos sin ejercicios. El total con indirectas es informativo: no cambia tu plan.'));
 }
 
 /* ── Pasa las series planeadas a los ejercicios que YA están puestos. Solo cambia `sets` (y el RIR si
@@ -9099,7 +9156,7 @@ function ProgramEditorSupa({
         fontSize: 11.5,
         color: cbColors.zinc500
       }
-    }, dx.sets, "\xD7", dx.reps, " \xB7 ", LOAD_LABEL[dx.load] || dx.load, " \xB7 ", dx.restSec, "s")), /*#__PURE__*/React.createElement("div", {
+    }, dx.sets, "\xD7", dx.reps, " \xB7 ", LOAD_LABEL[dx.load] || dx.load, " \xB7 fatiga ", fatigaDe(dx), " \xB7 ", dx.restSec, "s")), /*#__PURE__*/React.createElement("div", {
       style: {
         display: 'flex',
         gap: 4
@@ -10370,6 +10427,81 @@ const rirDeSemana = (fases, i, level) => {
   const [lo, hi] = rg.split('-').map(Number);
   return fases[i] === 'mantenimiento' && fases[i + 1] !== 'mantenimiento' ? lo : hi;
 };
+/* Fatiga según el sistema del coach: carga pesada (5 a 10 reps) = alta, moderada (10 a 15) = media y
+   ligera (15 a 20) = baja. Sale de las repeticiones programadas; si no se pueden leer, de la carga. */
+const FATIGA_POR_CARGA = { pesada: 'alta', moderada: 'media', ligera: 'baja' };
+/* Dos formas de marcarla, a elección del coach (se guarda en la receta):
+   'carga' = su sistema, por repeticiones promedio, con cortes editables.
+   'ejercicio' = multiarticular y cercanía al fallo (RIR 1 o menos). La dirección tiene respaldo
+   (Refalo 2023, 10.1186/s40798-023-00554-y; Cowley 2026, 10.1080/02640414.2026.2703381); los tres
+   escalones son una guía práctica, no un corte probado. */
+const leerReceta = () => { try { return { ...RECETA_DEFAULT, ...JSON.parse(localStorage.getItem('cb_receta_sesion') || '{}') }; } catch (e) { return { ...RECETA_DEFAULT }; } };
+const fatigaDe = (x, r = leerReceta()) => {
+  const c = x && EJ_CLASE[x.exerciseId || x.id];
+  if (r.modo === 'ejercicio' && c) {
+    const cerca = x.rir != null && x.rir !== '' && +x.rir <= 1;
+    return c.tipo === 'M' ? cerca ? 'alta' : 'media' : cerca ? 'media' : 'baja';
+  }
+  const n = x && x.reps && !/seg|min|["']/i.test(x.reps) && String(x.reps).match(/\d+(\.\d+)?/g);
+  if (n) {
+    const avg = n.reduce((a, v) => a + +v, 0) / n.length;
+    return avg < r.altaHasta + 1 ? 'alta' : avg < r.mediaHasta + 1 ? 'media' : 'baja';
+  }
+  return FATIGA_POR_CARGA[x && x.load || 'moderada'];
+};
+/* Multiarticular o aislado, por ejercicio del catálogo base (ids e1 a e191). PROPUESTA pendiente de
+   validar por el coach. Vive en el código: la base de datos no se toca. Un ejercicio que no aparece
+   aquí sale como "sin clasificar" y la receta solo lo usa si no hay otro. */
+const rangoIds = txt => txt.split(',').flatMap(x => { const [a, b] = x.split('-').map(Number); return Array.from({ length: (b || a) - a + 1 }, (_, i) => 'e' + (a + i)); });
+const EJ_MULTI = '1-21,25-32,37,38,50-59,71-76,81-97,102,112,118-134,137-139,143-145,165,170,171,175';
+// Músculos que también trabajan sin ser el principal
+const EJ_INDIRECTO = [
+  ['1-17,20,21,25,26', ['Glúteo']], ['18,19,137', ['Glúteo', 'Isquiotibiales']], ['27-32', ['Isquiotibiales']], ['37,38', ['Cuádriceps']],
+  ['50-59', ['Glúteo']], ['71-76,81-92', ['Tríceps', 'Deltoide anterior']], ['93-97', ['Tríceps', 'Deltoide lateral']], ['102', ['Tríceps', 'Pecho']],
+  ['118-134,138,139,143-145', ['Bíceps', 'Deltoide posterior']], ['165,170,171,175', ['Pecho']]
+];
+const EJ_CLASE = {};
+rangoIds('1-191').forEach(id => { EJ_CLASE[id] = { tipo: 'A', indirecto: [] }; });
+rangoIds(EJ_MULTI).forEach(id => { EJ_CLASE[id].tipo = 'M'; });
+EJ_INDIRECTO.forEach(([ids, gs]) => rangoIds(ids).forEach(id => { EJ_CLASE[id].indirecto = gs; }));
+const RECETA_DEFAULT = { multiMin: 2, multiMax: 3, aisMin: 2, aisMax: 3, maxAlta: 2, indirecta: 0.5, modo: 'carga', altaHasta: 9, mediaHasta: 14 };
+/* Escoge los ejercicios de un día. need = [{ g, sets }] en orden de prioridad, con las series de la
+   semana más alta. Los multiarticulares van a los músculos de mayor prioridad hasta el máximo de la
+   receta; el resto se cubre con aislados. Las series por músculo nunca se cambian por la receta. */
+const armarDia = ({ need, byGroup, receta, used, clase = EJ_CLASE, yaMulti = 0, yaAlta = 0 }) => {
+  const picks = [];
+  let multi = yaMulti, alta = yaAlta;
+  const slots = need.map(n => ({ ...n, left: Math.min(4, Math.max(1, Math.ceil(n.sets / 3))) }));
+  const family = x => x.name.toLowerCase().split(' ').slice(0, 2).join(' ');
+  const take = (s, tipo) => {
+    const pool = (byGroup[s.g] || []).filter(x => !picks.some(k => k.ex.id === x.id));
+    const free = pool.filter(x => (clase[x.id] || {}).tipo === tipo && !(fatigaDe(x, receta) === 'alta' && alta >= receta.maxAlta));
+    const score = x => (used[x.id] || 0) * 10 + (picks.some(k => family(k.ex) === family(x)) ? 5 : 0) - (tipo === 'M' ? { alta: 2, media: 1, baja: 0 }[fatigaDe(x, receta)] : 0);
+    const ex = free.slice().sort((a, b) => score(a) - score(b))[0];
+    if (!ex) return false;
+    picks.push({ g: s.g, ex, tipo });
+    used[ex.id] = (used[ex.id] || 0) + 1;
+    if (tipo === 'M') multi++;
+    if (fatigaDe(ex, receta) === 'alta') alta++;
+    s.left--;
+    return true;
+  };
+  slots.forEach(s => { if (multi < receta.multiMax && s.left) take(s, 'M'); });
+  slots.forEach(s => { while (s.left && take(s, 'A')); });
+  slots.forEach(s => { while (s.left && take(s, 'M')); });
+  slots.forEach(s => {
+    // Sin nada clasificado disponible: usa lo que haya en el catálogo para no dejar el músculo vacío
+    while (s.left) {
+      const x = (byGroup[s.g] || []).find(e => !picks.some(k => k.ex.id === e.id));
+      if (!x) break;
+      picks.push({ g: s.g, ex: x, tipo: (clase[x.id] || {}).tipo || null });
+      s.left--;
+    }
+  });
+  const rank = k => { const c = clase[k.ex.id]; return !c ? 9 : (c.tipo === 'M' ? 0 : 4) + { alta: 0, media: 1, baja: 2 }[fatigaDe(k.ex, receta)]; };
+  return picks.map((k, i) => ({ ...k, i })).sort((a, b) => rank(a) - rank(b) || a.i - b.i);
+};
+window.CB_RECETA = { leerReceta, EJ_CLASE, fatigaDe, armarDia, RECETA_DEFAULT };
 /* Tipos de día del coach y los músculos que entran en cada uno. El reparto anterior/posterior es
    PROPUESTA pendiente de validar por él. 'libre' no propone nada: el coach pone los músculos. */
 const MUSC_PUSH = ['Pecho', 'Deltoide anterior', 'Deltoide lateral', 'Tríceps'];
