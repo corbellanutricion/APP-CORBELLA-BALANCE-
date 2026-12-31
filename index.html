@@ -81,6 +81,32 @@
       This page requires JavaScript to display.
     </div>
   </noscript>
+</head>
+<body>
+<!-- Va ANTES que supabase.js: si ese archivo tarda, se ve "Cargando" y no una pantalla en blanco. -->
+<div id="root"><div class="boot" style="min-height:100vh;display:flex;align-items:center;justify-content:center;color:#71717A;font:14px -apple-system,BlinkMacSystemFont,sans-serif">Cargando Corbella Balance…</div></div>
+  <script>
+    // Si un archivo se queda COLGADO (no falla, solo nunca termina de llegar), el navegador lo
+    // espera sin límite y la app se quedaba en "Cargando" para siempre. A los 20 segundos se
+    // muestra un aviso con botón. No cancela nada: si el archivo llega después, la app abre sola.
+    function cbBootMessage(text) {
+      var boot = document.querySelector('#root .boot');
+      if (!boot) return; // la app ya abrió
+      var d = document.createElement('div');
+      d.style.cssText = 'max-width:320px;padding:0 20px;text-align:center;font:15px/1.5 -apple-system,BlinkMacSystemFont,sans-serif;color:#333;';
+      d.textContent = text;
+      var b = document.createElement('button');
+      b.textContent = 'Reintentar';
+      b.style.cssText = 'display:block;margin:20px auto 0;background:#10B981;color:#fff;border:none;border-radius:8px;padding:10px 22px;font-size:15px;font-weight:600;';
+      b.onclick = function() { location.reload(); };
+      d.appendChild(b);
+      boot.textContent = '';
+      boot.appendChild(d);
+    }
+    setTimeout(function() {
+      cbBootMessage('La app está tardando más de lo normal. Puede ser tu señal. Puedes esperar o intentar de nuevo.');
+    }, 20000);
+  </script>
   <script src="supabase.js"></script>
   <!-- Antes: <script src="https://unpkg.com/@supabase/supabase-js@2"></script>
        Se cambió a un archivo local porque esa carga bloqueaba TODA la página
@@ -418,6 +444,11 @@
           fat: Math.round((plan.fat || 0) * ratio),
         };
         if (newSteps != null && newSteps > 0) patch.steps = newSteps;
+        // El cambio también queda en la calculadora del plan: antes, al moverla después se perdía.
+        if (plan.calc && newKcal !== oldKcal) {
+          const campo = plan.calc.formula === 'kcal/día (manual)' ? 'manualKcal' : 'adjustKcal';
+          patch.calc = { ...plan.calc, [campo]: (parseInt(plan.calc[campo]) || 0) + newKcal - oldKcal };
+        }
         const { error } = await window.CB_SUPA.from('nutrition_plans').update(patch).eq('id', plan.id);
         return { error: error ? error.message : null, oldKcal, newKcal };
       },
@@ -1375,6 +1406,18 @@
         const weekTargets = {}; (wk || []).forEach(r => { if (r.target_sets != null) weekTargets[r.week_number] = r.target_sets; });
         return { volumeTargets, dayPlan, weekTargets };
       },
+      // Prioridades ya guardadas en otros programas del coach, para copiarlas a uno nuevo. Solo lee.
+      async listPrioridadesGuardadas(coachId, programId) {
+        const { data: progs, error } = await window.CB_SUPA.from('programs').select('id, name, patient_id, created_at').eq('coach_id', coachId).order('created_at', { ascending: false }).limit(60);
+        if (error) return { data: [], error: error.message };
+        const ids = (progs || []).map(p => p.id).filter(x => x !== programId);
+        if (!ids.length) return { data: [], error: null };
+        const { data: vt, error: e2 } = await window.CB_SUPA.from('volume_targets').select('program_id, muscle_group, priority').in('program_id', ids);
+        if (e2) return { data: [], error: e2.message };
+        const byProg = {};
+        (vt || []).forEach(r => { if (r.priority && r.priority !== '—') (byProg[r.program_id] = byProg[r.program_id] || {})[r.muscle_group] = r.priority; });
+        return { data: progs.filter(p => byProg[p.id]).map(p => ({ id: p.id, name: p.name, patient_id: p.patient_id, prioridades: byProg[p.id] })), error: null };
+      },
       async setVolumeTarget(programId, patientId, coachId, muscleGroup, patch) {
         const { data: existing } = await window.CB_SUPA.from('volume_targets').select('id').eq('program_id', programId).eq('muscle_group', muscleGroup).maybeSingle();
         if (existing) { const { error } = await window.CB_SUPA.from('volume_targets').update(patch).eq('id', existing.id); return { error: error ? error.message : null }; }
@@ -1753,6 +1796,13 @@
   src: url("bundle/fonts/dm-sans-latin.woff2") format('woff2');
   unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
 }
+/* Letras del estilo Constelación. Van en la propia app: antes se pedían a Google en cada
+   apertura y, si Google no contestaba, la app entera se quedaba en "Cargando". El celular
+   solo las baja si el paciente usa ese estilo. */
+@font-face { font-family: 'Rajdhani'; font-style: normal; font-weight: 500; font-display: swap; src: url("bundle/fonts/rajdhani-500.woff2") format('woff2'); }
+@font-face { font-family: 'Rajdhani'; font-style: normal; font-weight: 600; font-display: swap; src: url("bundle/fonts/rajdhani-600.woff2") format('woff2'); }
+@font-face { font-family: 'Rajdhani'; font-style: normal; font-weight: 700; font-display: swap; src: url("bundle/fonts/rajdhani-700.woff2") format('woff2'); }
+@font-face { font-family: 'Share Tech Mono'; font-style: normal; font-weight: 400; font-display: swap; src: url("bundle/fonts/share-tech-mono.woff2") format('woff2'); }
 </style>
 <style>
   * { margin: 0; padding: 0; }
@@ -1816,11 +1866,6 @@
   .morbit-nucleus .n { font-family: 'Share Tech Mono', monospace !important; font-weight: 700; font-size: 15px; color: #4CE0D4; line-height: 1; text-shadow: 0 0 6px rgba(76,224,212,.6); }
   .morbit-nucleus .u { font-size: 8px; color: #6E8E96; letter-spacing: .05em; margin-top: 2px; }
 </style>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Rajdhani:wght@500;600;700&family=Share+Tech+Mono&display=swap">
-</head>
-<body>
-
-<div id="root"><div class="boot">Cargando Corbella Balance…</div></div>
 <script>
   // Con señal débil, un solo <script> que falla puede disparar este evento
   // varias veces seguidas (reintentos de cbLoadScript) -- en vez de llenar la
@@ -1886,12 +1931,14 @@
     });
   }
 
-  // Carga la lista en orden (cada módulo puede depender del anterior), pero un fallo
-  // definitivo en uno no detiene a los siguientes.
+  // Carga la lista en orden (cada módulo puede depender del anterior). Si falta uno necesario
+  // se detiene y devuelve false: seguir sin él solo llevaba a una pantalla de error confusa.
+  // Los del panel de coach no detienen nada: se vuelven a pedir cuando hacen falta.
   async function cbLoadSequential(list) {
     for (var i = 0; i < list.length; i++) {
-      await cbLoadScript(list[i]);
+      if (!(await cbLoadScript(list[i])) && ADMIN_CHUNKS.indexOf(list[i]) === -1) return false;
     }
+    return true;
   }
 
   // El panel de coach ("Panel Admin: shell" + "expediente de cliente") pesa ~650KB de JS
@@ -1936,20 +1983,10 @@
   if (!isPatientHint) toLoad = toLoad.concat(ADMIN_CHUNKS);
   toLoad.push('bundle/dist/login_enrutamiento.js');
 
-  // Si con señal débil algún módulo necesario (ej. login_enrutamiento.js, que
-  // es el que finalmente monta React) se quedó sin cargar después de sus 3
-  // reintentos, antes la pantalla se quedaba en "Cargando..." para siempre,
-  // sin avisar nada más que el cartel de errores -- ahora, si React nunca
-  // llegó a montar, cambiamos ese mensaje por uno claro con un botón para
-  // reintentar.
-  cbLoadSequential(toLoad).then(function() {
-    if (document.querySelector('#root .boot')) {
-      document.getElementById('root').innerHTML =
-        '<div style="max-width:320px;margin:120px auto 0;text-align:center;font:15px/1.5 -apple-system,BlinkMacSystemFont,sans-serif;color:#333;padding:0 20px;">' +
-        'No se pudo cargar la app. Puede ser tu señal -- revisa tu conexión e intenta de nuevo.' +
-        '<br><br><button onclick="location.reload()" style="background:#10B981;color:#fff;border:none;border-radius:8px;padding:10px 22px;font-size:15px;font-weight:600;">Reintentar</button>' +
-        '</div>';
-    }
+  // Sin CB_SUPA (no llegó supabase.js) la app no puede funcionar: mejor avisar de una vez.
+  (window.CB_SUPA ? cbLoadSequential(toLoad) : Promise.resolve(false)).then(function(ok) {
+    // React dibuja un instante después de cargar; si ya abrió, cbBootMessage no hace nada.
+    if (!ok) cbBootMessage('No se pudo cargar la app. Puede ser tu señal: revisa tu conexión e intenta de nuevo.');
   });
 </script>
 </body></html>

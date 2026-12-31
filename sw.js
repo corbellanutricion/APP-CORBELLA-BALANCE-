@@ -12,7 +12,7 @@
 // IMPORTANTE: cada vez que se suba un arreglo que deba llegar a TODOS los celulares, hay que subir
 // este número (v6 -> v7...). Los navegadores solo "se enteran" de que hay versión nueva cuando este
 // archivo cambia; si no cambia, la gente sigue con la copia guardada hasta reabrir la app dos veces.
-const CACHE_NAME = 'corbella-balance-v18';
+const CACHE_NAME = 'corbella-balance-v24';
 // Los módulos de admin (bundle/dist/panel_admin_*.js) quedan fuera a propósito: la
 // mayoría de las aperturas son de pacientes que nunca los usan (ver isPatientHint en
 // index.html) -- se guardan solos la primera vez que un coach realmente los carga.
@@ -25,25 +25,43 @@ const PRECACHE_URLS = [
   './bundle/fonts/dm-sans-latin-ext.woff2', './bundle/fonts/dm-sans-latin.woff2',
 ];
 
+// Sin alguno de estos la app no abre. Iconos y letras pueden faltar sin problema.
+const OPTIONAL = /manifest\.json$|\.png$|\.woff2$/;
+
+// Baja un archivo COMPLETO antes de devolverlo: fetch() avisa "ok" en cuanto llega el
+// encabezado, y con mala señal el resto se puede cortar a la mitad.
+// { cache: 'no-cache' } siempre le pregunta al servidor si cambió (GitHub Pages manda
+// max-age=600), pero si no cambió no lo vuelve a bajar: ahorra datos del paciente.
+async function download(url) {
+  const resp = await fetch(new Request(url, { cache: 'no-cache' }));
+  if (!resp.ok) throw new Error(url + ' ' + resp.status);
+  const type = resp.headers.get('Content-Type');
+  return new Response(await resp.blob(), type ? { headers: { 'Content-Type': type } } : {});
+}
+
+// Guarda la app TODA o NADA: mezclar archivos de dos versiones, o quedarse con la mitad,
+// hacía que después no abriera.
+async function saveComplete() {
+  const files = await Promise.all(PRECACHE_URLS.map(url =>
+    download(url).catch(err => { if (OPTIONAL.test(url)) return null; throw err; })
+  ));
+  const cache = await caches.open(CACHE_NAME);
+  await Promise.all(files.map((f, i) => f && cache.put(PRECACHE_URLS[i], f)));
+}
+
 self.addEventListener('install', event => {
-  event.waitUntil(
-    caches.open(CACHE_NAME)
-      .then(cache => Promise.allSettled(
-        // Uno por uno (no cache.addAll): con señal débil es fácil que UN solo
-        // archivo falle, y addAll cancela TODO el precache si cualquiera falla
-        // -- dejando el Service Worker sin instalar ninguna copia de respaldo.
-        // Así, lo que sí se alcanza a bajar queda guardado aunque algo más falle.
-        // { cache: 'reload' } para que este primer llenado también ignore el caché HTTP
-        // normal (GitHub Pages manda max-age=600) -- si no, podíamos instalar la versión
-        // nueva del Service Worker pero volver a guardar el index.html VIEJO adentro.
-        PRECACHE_URLS.map(url =>
-          fetch(new Request(url, { cache: 'reload' }))
-            .then(resp => { if (resp && resp.ok) return cache.put(url, resp); })
-            .catch(() => {})
-        )
-      ))
-      .then(() => self.skipWaiting())
-  );
+  event.waitUntil((async () => {
+    if (self.registration.active) {
+      // Ya hay una versión funcionando en este celular: si la nueva no baja completa, la
+      // instalación falla, se conserva la anterior y el navegador lo intenta otra vez después.
+      await saveComplete();
+    } else {
+      // Primera vez: no hay nada que perder, se guarda lo que se alcance a bajar.
+      const cache = await caches.open(CACHE_NAME);
+      await Promise.allSettled(PRECACHE_URLS.map(async url => cache.put(url, await download(url))));
+    }
+    await self.skipWaiting();
+  })());
 });
 
 self.addEventListener('activate', event => {
@@ -60,41 +78,27 @@ self.addEventListener('fetch', event => {
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return; // llamadas a Supabase van directo a la red, tal cual
 
+  // Al abrir la app, de paso se revisa en segundo plano si hay archivos más nuevos para la
+  // PRÓXIMA vez. Si alguno no llega, no se cambia ninguno.
+  if (req.mode === 'navigate') event.waitUntil(saveComplete().catch(() => {}));
+
   event.respondWith((async () => {
-    const cached = await caches.match(req, { ignoreSearch: true });
-
-    // En paralelo, siempre intentamos traer la versión más reciente y la guardamos
-    // para la próxima. { cache: 'reload' }: sin esto, un fetch() normal puede devolver
-    // la MISMA copia vieja que el navegador ya trae guardada por el Cache-Control:
-    // max-age=600 de GitHub Pages -- entonces esta "actualización en segundo plano"
-    // nunca actualizaba nada durante esos 10 minutos, aunque ya hubiera una versión
-    // nueva publicada.
-    let saved = null;
-    const networkUpdate = fetch(req, { cache: 'reload' }).then(resp => {
-      // La copia se saca AQUÍ, antes de entregar la respuesta: si se saca después, la página ya
-      // la leyó y clone() truena ("body is already used"), y el archivo nunca quedaba guardado.
-      if (resp && resp.ok) {
-        const copy = resp.clone();
-        saved = caches.open(CACHE_NAME).then(cache => cache.put(req, copy)).catch(() => {});
-      }
-      return resp;
-    }).catch(() => null);
-    // Sin esto el celular puede dormir al service worker a media descarga.
-    event.waitUntil(networkUpdate.then(() => saved));
-
+    const cache = await caches.open(CACHE_NAME);
+    const cached = await cache.match(req, { ignoreSearch: true });
     // Si ya hay copia guardada, respondemos con ella AL INSTANTE, sin esperar a la red.
     if (cached) return cached;
 
-    // No hay nada guardado todavía (primerísima vez en este dispositivo, o modo
-    // incógnito que siempre empieza de cero): ahí sí dependemos de la red. ANTES,
-    // si la red fallaba aquí (señal débil, sin conexión), se respondía con `null`
-    // -- el navegador lo trata como fallo total y la app simplemente no cargaba,
-    // sin ningún mensaje. Ahora, si falla, devolvemos el index.html guardado como
-    // último recurso (si ya existe de una visita previa) en vez de un error mudo.
-    const net = await networkUpdate;
-    if (net) return net;
+    // No hay copia (primera vez, fotos, panel de coach): se pide a la red y se guarda.
+    try {
+      const resp = await fetch(req, { cache: 'reload' });
+      if (resp.ok) {
+        const copy = resp.clone(); // antes de entregarla: después ya no se puede copiar
+        event.waitUntil(cache.put(req, copy).catch(() => {}));
+      }
+      return resp;
+    } catch (e) {}
     if (req.mode === 'navigate') {
-      const fallback = await caches.match('./index.html');
+      const fallback = await cache.match('./index.html');
       if (fallback) return fallback;
     }
     return new Response(

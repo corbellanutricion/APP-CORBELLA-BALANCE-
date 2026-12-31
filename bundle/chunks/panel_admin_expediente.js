@@ -555,11 +555,137 @@ function bmrSchofield(w, age, male) {
   if (age < 60) return 8.126 * w + 845.6;
   return 9.082 * w + 658.5;
 }
+/* ── Cálculo por partes: vida diaria + actividades ──
+   Alternativa a los niveles generales (ACT_FACTORS), que se conservan. Solo se usa cuando
+   calc.metodo === 'partes'; los planes guardados sin ese campo se calculan igual que siempre.
+   gasto = reposo × factor de vida diaria + (MET − factor) × kg × horas activas ÷ 7
+   Los factores de vida diaria, el % activo de las clases y qué valor es suave/media/fuerte son
+   una propuesta por validar: por eso el factor y el % se editan en cada plan. Cada plan guarda
+   sus propios números (met, act, diaF), así que cambiar esta lista no mueve planes ya hechos.
+   MET: Compendium of Physical Activities 2024 (pacompendium.com), sin modificar. */
+const CB_VIDA_DIARIA = [
+  { id: 'sentado', no: 'Sentado', f: 1.45, d: 'Oficina, estudia, maneja' },
+  { id: 'mixto', no: 'Mixto', f: 1.55, d: 'Oficina, pero camina bastante' },
+  { id: 'pie', no: 'De pie', f: 1.65, d: 'Ventas, docencia, cocina' },
+  { id: 'fisico', no: 'Trabajo físico', f: 1.8, d: 'Obra, campo, carga' }
+];
+const CB_INTENSIDAD = ['Suave', 'Media', 'Fuerte'];
+const CB_INTENSIDAD_PISTA = ['Puede platicar sin problema.', 'Habla en frases cortas.', 'Casi no puede hablar.'];
+const CB_CLASE_ACTIVO = [50, 60, 70];
+const CB_ACT_COMUNES = ['pesas', 'cardio', 'correr', 'bici', 'box', 'muay'];
+// [id, nombre, grupo, MET suave/media/fuerte (null = sin valor publicado), opciones]
+// c: clase con pausas · n: nombres propios de intensidad · h: pistas · b: palabras para buscar · e: aviso
+const CB_ACTIVIDADES = [
+['pesas','Pesas','Fuerza',[3.5,5,6],{n:['Normal','Pesado','Muy intenso'],h:['8 a 15 repeticiones con descansos. Lo más común.','Sentadilla, peso muerto y básicos pesados casi toda la sesión.','Pesas vigorosas, casi sin descanso.'],b:'gym gimnasio musculacion hipertrofia'}],
+['cardio','Cardio de gimnasio','Cardio',[3.8,5,9],{h:['Caminadora a paso normal. Puede platicar.','Elíptica o similar; habla en frases cortas.','Elíptica fuerte; casi no puede hablar.'],b:'caminadora eliptica'}],
+['correr','Correr','Cardio',[7.5,9.3,11],{h:['Trote cómodo; puede platicar.','Cerca de 10 km/h (6 min por km).','Cerca de 11 km/h o más (5:20 min por km).'],b:'running trote carrera'}],
+['bici','Bicicleta','Cardio',[6.8,8,10],{h:['16 a 19 km/h, paseo.','19 a 22 km/h.','22 a 26 km/h, rápido.'],b:'ruta ciclismo'}],
+['box','Box, clase','Combate',[5.8,7.8,9.3],{c:1,h:['Costal y técnica.','Costal con sparring ligero.','Rounds simulados, ritmo de pelea.'],b:'boxeo'}],
+['muay','Muay Thai o kickboxing, clase','Combate',[5.3,7.3,10.3],{c:1,h:['Técnica lenta o principiante.','Clase normal de kickboxing.','Ritmo sostenido de golpeo.'],b:'mma artes marciales'}],
+['circ','Circuito de pesas o superseries','Fuerza',[null,5.8],{b:'crossfit funcional'}],
+['cali','Calistenia','Fuerza',[2.8,3.8,7.5],{b:'peso corporal lagartijas dominadas'}],
+['kett','Pesa rusa (kettlebell)','Fuerza',[null,7.5,9.8],{h:['','Circuito.','Swings continuos.']}],
+['hiit','Intervalos (HIIT)','Cardio',[null,7,11],{b:'crossfit tabata funcional'}],
+['elip','Elíptica','Cardio',[null,5,9],{}],['fija','Bicicleta fija','Cardio',[5,6.8,8],{b:'estatica'}],['spin','Spinning, clase','Cardio',[null,null,9],{b:'indoor cycling'}],
+['mtb','Bicicleta de montaña','Cardio',[null,8.5,14],{b:'mtb'}],['escal','Escaladora','Cardio',[null,null,9.3],{b:'stairmaster escaleras'}],['remo','Remo en máquina','Cardio',[5,7.5,11],{}],['cuerda','Saltar la cuerda','Cardio',[8.3,11.8,12.3],{b:'soga reata'}],
+['caminata','Caminata como ejercicio','Cardio',[3.8,4.8,5.5],{h:['Paso normal.','Paso rápido.','Muy rápido, casi trote.'],b:'caminar'}],['mix','Trotar y caminar','Cardio',[6],{b:'correr running principiante'}],['send','Senderismo','Cardio',[5.3,6,7.8],{b:'hiking cerro montaña'}],['esc','Subir escaleras','Cardio',[4.5,6.8,9.3],{}],['pista','Atletismo, entrenamiento de pista','Cardio',[null,null,10],{b:'correr velocidad'}],
+['nat','Natación','Agua',[5.8,8,9.8],{b:'nadar alberca'}],['aqua','Aquaeróbics','Agua',[null,5.5,7.5],{b:'alberca'}],['polo','Waterpolo','Agua',[null,null,10],{}],['kay','Kayak','Agua',[null,5],{}],['sup','Paddle surf','Agua',[null,6.5],{b:'tabla sup'}],
+['spar','Sparring o combate','Combate',[null,7.8,12.3],{c:1,h:['','Sparring de práctica.','Pelea en el ring.'],b:'box muay thai pelea mma'}],['tkd','Karate o taekwondo, clase','Combate',[5.3,null,10.3],{c:1,b:'artes marciales tkd'}],['judo','Judo, clase','Combate',[null,null,11.3],{c:1}],['lucha','Lucha','Combate',[null,6],{c:1,b:'olimpica'}],['bjj','Jiu-jitsu, clase','Combate',[null,6],{c:1,b:'bjj mma grappling',e:'El Compendio no trae jiu-jitsu. Uso el valor de lucha; puede quedarse corto.'}],['esg','Esgrima','Combate',[null,6,9.8],{c:1}],
+['fut','Futbol','Deportes',[null,7,9.5],{h:['','Cascarita.','Partido en serio.'],b:'soccer'}],['bas','Basquetbol','Deportes',[6,7.5,8],{b:'basket'}],['vol','Voleibol','Deportes',[3,4,6],{}],['vplaya','Voleibol de playa','Deportes',[null,8],{}],['ten','Tenis','Deportes',[5,6.8,8],{}],['pad','Pádel','Deportes',[null,4.5,6],{e:'El Compendio no trae pádel. Uso el valor de tenis en dobles.'}],['squ','Squash','Deportes',[null,7.3,12],{}],['raq','Ráquetbol','Deportes',[null,7,10],{}],['bad','Bádminton','Deportes',[5.5,7,9],{}],['beis','Beisbol o softbol','Deportes',[4,5],{}],['hand','Handball','Deportes',[null,8],{b:'balonmano'}],['ame','Futbol americano o tocho','Deportes',[4,8],{b:'flag'}],['rug','Rugby','Deportes',[null,6.3,8.3],{}],['escl','Escalada','Deportes',[5.8,8,8.8],{b:'boulder'}],['pat','Patinaje en línea','Deportes',[null,7.5,9.8],{b:'patines'}],['golf','Golf','Deportes',[3.5,4.5],{h:['En carrito.','Caminando.']}],['ping','Ping pong','Deportes',[4],{b:'tenis de mesa'}],['gim','Gimnasia','Deportes',[null,3.8],{}],
+['aer','Aeróbics o zumba','Baile y movilidad',[4.8,7.3,8],{b:'baile step',h:['Bajo impacto.','Clase normal.','Alto impacto.']}],['sal','Salsa','Baile y movilidad',[null,4.8,6.3],{b:'baile bachata'}],['bal','Ballet','Baile y movilidad',[null,5,6.8],{b:'danza'}],['jazz','Jazz o danza moderna','Baile y movilidad',[null,5],{b:'baile'}],['folk','Danza folclórica','Baile y movilidad',[null,5,9.8],{b:'baile'}],['yoga','Yoga','Baile y movilidad',[2.3,2.7,4],{h:['Clase general.','Vinyasa.','Power yoga.']}],['pil','Pilates','Baile y movilidad',[1.8,2.8],{}]
+].map(([id, no, g, m, o]) => ({ id, no, g, m, ...o }));
+const cbNum = (v, min, max) => Math.min(max, Math.max(min, parseFloat(v) || 0));
+function cbFactorDia(c) {
+  const f = parseFloat(c.diaF);
+  if (f >= 1 && f <= 3) return f;
+  return (CB_VIDA_DIARIA.find(d => d.id === c.dia) || CB_VIDA_DIARIA[0]).f;
+}
+// kcal que agrega cada actividad por encima de lo que ya gastaría en ese rato.
+function cbEntrenoKcal(c, kg) {
+  const f = cbFactorDia(c);
+  const filas = (c.acts || []).map(x => {
+    const horas = cbNum(x.s, 0, 21) * cbNum(x.m, 0, 480) / 60;
+    const activas = x.act == null ? horas : horas * cbNum(x.act, 0, 100) / 100;
+    const semana = Math.max(0, (parseFloat(x.met) || 0) - f) * (kg || 0) * activas;
+    return { horas, activas, sesion: cbNum(x.s, 0, 21) ? semana / cbNum(x.s, 0, 21) : 0, dia: semana / 7 };
+  });
+  return { filas, horas: filas.reduce((a, r) => a + r.horas, 0), dia: filas.reduce((a, r) => a + r.dia, 0) };
+}
+function cbNuevaActividad(id, l, s, m) {
+  const a = CB_ACTIVIDADES.find(x => x.id === id);
+  if (l == null) l = id === 'pesas' ? 0 : a.m[1] != null ? 1 : a.m.findIndex(v => v != null);
+  return { a: id, no: a.no, l, met: a.m[l], s: s || 3, m: m || (a.c || id === 'pesas' ? 60 : 30), ...(a.c ? { act: CB_CLASE_ACTIVO[l] } : {}) };
+}
+// Suma una diferencia de kcal a la calculadora, para que recalcular no la borre.
+const cbCalcConKcal = (c, dif) => c.formula === 'kcal/día (manual)' ? { ...c, manualKcal: (parseInt(c.manualKcal) || 0) + dif } : { ...c, adjustKcal: (parseInt(c.adjustKcal) || 0) + dif };
+function CalcPorPartes({ calc, setCalc, kg, edad }) {
+  const h = React.createElement;
+  const [abierto, setAbierto] = React.useState(false);
+  const [q, setQ] = React.useState('');
+  const [quitada, setQuitada] = React.useState(null);
+  const acts = calc.acts || [];
+  const ent = cbEntrenoKcal(calc, kg);
+  const chico = { fontSize: 12, color: cbColors.zinc500, lineHeight: 1.4 };
+  const titulo = { fontSize: 12, fontWeight: 600, color: cbColors.zinc500, marginBottom: 6 };
+  const opcion = on => ({ textAlign: 'left', border: '1px solid ' + (on ? cbColors.emerald500 : cbColors.zinc200), background: on ? cbColors.emerald50 : cbColors.cardBg, color: on ? cbColors.emerald700 : cbColors.zinc700, borderRadius: 12, padding: '8px 11px', minHeight: 44, cursor: 'pointer', fontFamily: 'inherit', fontSize: 13, fontWeight: 600 });
+  const cambiar = (i, patch) => setCalc({ acts: acts.map((x, j) => j === i ? { ...x, ...patch } : x) });
+  const agregar = nuevas => { setCalc({ acts: [...acts, ...nuevas] }); setAbierto(false); setQ(''); setQuitada(null); };
+  const quitar = i => { setQuitada({ i, x: acts[i] }); setCalc({ acts: acts.filter((_, j) => j !== i) }); };
+  const busca = cbTextoPlano(q).trim();
+  const lista = CB_ACTIVIDADES.filter(a => busca ? cbTextoPlano(a.no + ' ' + (a.b || '')).includes(busca) : !CB_ACT_COMUNES.includes(a.id));
+  const avisos = [];
+  if (edad != null && edad < 18) avisos.push('El cálculo por partes es para adultos. En menores de 18 usa el nivel general o kcal manual.');
+  if (calc.dia && calc.dia !== 'sentado' && acts.some(x => x.a === 'caminata')) avisos.push('Cuenta la caminata una sola vez: aquí va solo la que hace como ejercicio. La del trabajo ya está en su vida diaria.');
+  if (ent.horas > 20) avisos.push('Son más de 20 horas de entrenamiento por semana. Revisa sesiones y minutos.');
+  return h('div', { style: { display: 'flex', flexDirection: 'column', gap: 12 } },
+    h('div', null, h('div', { style: titulo }, '¿Cómo es su día, sin contar el ejercicio?'),
+      h('div', { style: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 } }, CB_VIDA_DIARIA.map(d => {
+        const on = (calc.dia || 'sentado') === d.id;
+        return h('button', { key: d.id, type: 'button', 'aria-pressed': on, onClick: () => setCalc({ dia: d.id, diaF: d.f }), style: opcion(on) },
+          d.no + ' ×' + (on ? cbFactorDia(calc) : d.f), h('div', { style: { fontSize: 11, fontWeight: 400, color: cbColors.zinc500 } }, d.d));
+      }))),
+    h(Field, { label: 'Factor de vida diaria (editable)' }, h(NumInput, { value: calc.diaF ?? '', step: '0.05', min: 1, max: 3, onChange: e => setCalc({ diaF: e.target.value }), style: { maxWidth: 120 } })),
+    h('div', null, h('div', { style: titulo }, '¿Qué entrena?'),
+      h('div', { style: chico }, 'Sesiones por semana y minutos por sesión. Si entrena dos veces al día, son más sesiones.'),
+      acts.length ? null : h('div', { style: { ...chico, marginTop: 8, fontWeight: 600 } }, 'Sin entrenamiento agregado.'),
+      acts.map((x, i) => {
+        const a = CB_ACTIVIDADES.find(y => y.id === x.a);
+        const r = ent.filas[i];
+        const niveles = a ? a.m.map((v, l) => v == null ? null : l).filter(l => l != null) : [];
+        return h('div', { key: i, 'data-actividad': x.a, style: { border: '1px solid ' + cbColors.zinc200, borderRadius: 14, padding: 12, marginTop: 8 } },
+          h('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 } }, h('b', { style: { fontSize: 14 } }, x.no),
+            h('button', { type: 'button', 'aria-label': 'Quitar ' + x.no, onClick: () => quitar(i), style: { border: 0, background: 'none', color: cbColors.zinc500, textDecoration: 'underline', fontFamily: 'inherit', fontSize: 12.5, minHeight: 44, minWidth: 44, cursor: 'pointer' } }, 'Quitar')),
+          niveles.length > 1 ? h('div', { role: 'group', 'aria-label': 'Intensidad de ' + x.no, style: { display: 'flex', gap: 6 } }, niveles.map(l => h('button', { key: l, type: 'button', 'aria-pressed': x.l === l,
+            onClick: () => cambiar(i, { l, met: a.m[l], ...(a.c ? { act: CB_CLASE_ACTIVO[l] } : {}) }), style: { ...opcion(x.l === l), flex: 1, textAlign: 'center', padding: '6px 4px' } }, (a.n || CB_INTENSIDAD)[l]))) : null,
+          niveles.length > 1 ? h('div', { style: { ...chico, marginTop: 4 } }, a.h && a.h[x.l] || CB_INTENSIDAD_PISTA[x.l]) : null,
+          a && a.e ? h('div', { style: { ...chico, marginTop: 4 } }, a.e) : null,
+          h('div', { style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(96px, 1fr))', gap: 8, margin: '8px 0', alignItems: 'end' } },
+            h(Field, { label: 'Sesiones/sem' }, h(NumInput, { value: x.s, min: 0, max: 21, 'aria-label': 'Sesiones por semana de ' + x.no, onChange: e => cambiar(i, { s: e.target.value }) })),
+            h(Field, { label: a && a.c ? 'Min. de clase' : 'Min. por sesión' }, h(NumInput, { value: x.m, min: 0, max: 480, step: 5, 'aria-label': 'Minutos de ' + x.no, onChange: e => cambiar(i, { m: e.target.value }) })),
+            x.act != null ? h(Field, { label: '% activo' }, h(NumInput, { value: x.act, min: 0, max: 100, step: 5, 'aria-label': 'Porcentaje activo de ' + x.no, onChange: e => cambiar(i, { act: e.target.value }) })) : null),
+          kg ? h('div', { style: { fontSize: 13.5, color: cbColors.emerald700, fontWeight: 700 } }, '+' + Math.round(r.sesion).toLocaleString() + ' kcal por sesión',
+            h('span', { style: { ...chico, display: 'block', fontWeight: 400 } }, 'Repartido en 7 días: +' + Math.round(r.dia) + ' kcal diarias')) : null);
+      }),
+      quitada ? h('div', { role: 'status', style: { ...chico, marginTop: 8 } }, 'Quitaste ' + quitada.x.no + '. ', h('button', { type: 'button', onClick: () => { const n = [...acts]; n.splice(quitada.i, 0, quitada.x); setCalc({ acts: n }); setQuitada(null); }, style: { border: 0, background: 'none', color: cbColors.emerald700, fontWeight: 700, textDecoration: 'underline', fontFamily: 'inherit', fontSize: 12.5, minHeight: 44, cursor: 'pointer' } }, 'Deshacer')) : null,
+      h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 10 } },
+        h(Btn, { onClick: () => setAbierto(!abierto) }, abierto ? 'Cerrar lista' : 'Agregar actividad'),
+        h(Btn, { variant: 'secondary', onClick: () => agregar([cbNuevaActividad('pesas', 0, 4, 60), cbNuevaActividad('cardio', 1, 4, 30)]) }, 'Pesas + 30 min de cardio')),
+      abierto ? h('div', { style: { border: '1px solid ' + cbColors.zinc200, borderRadius: 14, padding: 12, marginTop: 8 } },
+        h('div', { style: titulo }, 'Las más comunes'),
+        h('div', { style: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6, marginBottom: 12 } }, CB_ACT_COMUNES.map(id => h('button', { key: id, type: 'button', onClick: () => agregar([cbNuevaActividad(id)]), style: opcion(false) }, CB_ACTIVIDADES.find(a => a.id === id).no))),
+        h(Field, { label: 'Buscar otra' }, h(TextInput, { value: q, onChange: e => setQ(e.target.value), placeholder: 'Ej. futbol, natación, yoga' })),
+        h('div', { style: { maxHeight: 260, overflowY: 'auto', marginTop: 6 } }, lista.length ? lista.map((a, i) => h(React.Fragment, { key: a.id },
+          i === 0 || lista[i - 1].g !== a.g ? h('div', { style: { ...titulo, margin: '10px 0 2px' } }, a.g) : null,
+          h('button', { type: 'button', onClick: () => agregar([cbNuevaActividad(a.id)]), style: { display: 'block', width: '100%', textAlign: 'left', minHeight: 44, border: 0, borderBottom: '1px solid ' + cbColors.zinc100, background: 'none', color: cbColors.zinc700, fontFamily: 'inherit', fontSize: 13.5, cursor: 'pointer' } }, a.no))) : h('div', { style: { ...chico, padding: '10px 0' } }, 'No está en la lista. Elige la que más se parezca en esfuerzo.'))) : null),
+    avisos.map(t => h('div', { key: t, style: { background: cbColors.amber100, color: cbColors.amber700, borderRadius: 12, padding: '9px 12px', fontSize: 12.5 } }, t)));
+}
 const FORMULAS = {
   'Mifflin-St Jeor': (w, h, age, male) => 10 * w + 6.25 * h - 5 * age + (male ? 5 : -161),
   'Harris-Benedict': (w, h, age, male) => male ? 88.362 + 13.397 * w + 4.799 * h - 5.677 * age : 447.593 + 9.247 * w + 3.098 * h - 4.33 * age,
   'FAO/OMS/ONU': (w, h, age, male) => bmrFAO(w, age, male),
   'Schofield (pediátrica)': (w, h, age, male) => bmrSchofield(w, age, male),
+  // Ten Haaf y Weijs 2014 (doi 10.1371/journal.pone.0108460): atletas de 18 a 35 años.
+  'Ten Haaf (atletas)': (w, h, age, male) => 11.936 * w + 5.877 * h - 8.13 * age + (male ? 191 : 0) + 29.3,
   'kcal/día (manual)': null
 };
 /* ── Lectura de los ajustes del check-in ──
@@ -714,7 +840,10 @@ function PlanEditor({
   const ch = client.heightCm;
   const cage = CB.ageFrom(client.birthDate) ?? client.age;
   const male = client.sex === 'Masculino';
+  const esNuevo = React.useRef(!plan.id).current;
   const calc = p.calc || {
+    // Los planes nuevos abren con el cálculo por partes; los guardados se quedan como estaban.
+    ...(esNuevo ? { metodo: 'partes', dia: 'sentado', diaF: CB_VIDA_DIARIA[0].f, acts: [] } : {}),
     formula: 'Mifflin-St Jeor',
     actLevel: 'Moderada',
     factorOverride: '',
@@ -729,8 +858,10 @@ function PlanEditor({
     const geb = fn && cw && ch && cage ? Math.round(fn(cw, ch, cage, male)) : null;
     const ad = ACT_FACTORS.find(a => a.id === c.actLevel) || ACT_FACTORS[2];
     const ov = parseFloat(c.factorOverride);
-    const factor = c.factorOverride !== '' && c.factorOverride != null && !isNaN(ov) ? ov : male ? ad.M : ad.F;
-    const get = geb != null ? Math.round(geb * factor) : null;
+    const partes = c.metodo === 'partes';
+    const entreno = partes ? cbEntrenoKcal(c, cw) : null;
+    const factor = partes ? cbFactorDia(c) : c.factorOverride !== '' && c.factorOverride != null && !isNaN(ov) ? ov : male ? ad.M : ad.F;
+    const get = geb != null ? Math.round(geb * factor + (partes ? entreno.dia : 0)) : null;
     const planKcal = c.formula === 'kcal/día (manual)' ? parseInt(c.manualKcal) || 0 : get != null ? get + (parseInt(c.adjustKcal) || 0) : 0;
     const gP = Math.round(planKcal * (c.pctP || 0) / 100 / 4);
     const gC = Math.round(planKcal * (c.pctC || 0) / 100 / 4);
@@ -738,6 +869,7 @@ function PlanEditor({
     return {
       geb,
       factor,
+      entreno,
       get,
       planKcal,
       gP,
@@ -1776,7 +1908,27 @@ function PlanEditor({
       manualKcal: e.target.value
     }),
     placeholder: "ej. 2200"
-  })) : /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("div", {
+  })) : /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("div", {
+    role: 'group',
+    'aria-label': 'Forma de calcular la actividad',
+    style: { display: 'flex', gap: 4, background: cbColors.zinc100, borderRadius: 12, padding: 4 }
+  }, [['partes', 'Vida diaria + entrenamiento'], ['', 'Nivel general']].map(o => {
+    const on = (calc.metodo || '') === o[0];
+    return /*#__PURE__*/React.createElement("button", {
+      key: o[0],
+      type: 'button',
+      'aria-pressed': on,
+      onClick: () => on || setCalc(o[0] ? { metodo: 'partes', dia: calc.dia || 'sentado', diaF: calc.diaF ?? CB_VIDA_DIARIA[0].f, acts: calc.acts || [] } : { metodo: '' }),
+      style: { flex: 1, minHeight: 44, border: 0, borderRadius: 9, padding: '6px 8px', fontFamily: 'inherit', fontSize: 12.5, fontWeight: 700, cursor: 'pointer', background: on ? cbColors.cardBg : 'transparent', color: on ? cbColors.emerald700 : cbColors.zinc500 }
+    }, o[1]);
+  })), calc.formula === 'Ten Haaf (atletas)' && cage && (cage < 18 || cage > 35) ? /*#__PURE__*/React.createElement("div", {
+    style: { background: cbColors.amber100, color: cbColors.amber700, borderRadius: 12, padding: '9px 12px', fontSize: 12.5 }
+  }, "Ten Haaf se hizo con personas de 18 a 35 a\xF1os. En esta edad t\xF3mala con cuidado.") : null, calc.metodo === 'partes' ? /*#__PURE__*/React.createElement(CalcPorPartes, {
+    calc: calc,
+    setCalc: setCalc,
+    kg: cw,
+    edad: cage
+  }) : /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("div", {
     style: {
       fontSize: 12,
       fontWeight: 600,
@@ -1828,7 +1980,7 @@ function PlanEditor({
       gridTemplateColumns: '1fr 1fr',
       gap: 12
     }
-  }, /*#__PURE__*/React.createElement(Field, {
+  }, calc.metodo === 'partes' ? null : /*#__PURE__*/React.createElement(Field, {
     label: "Factor personalizado"
   }, /*#__PURE__*/React.createElement(NumInput, {
     value: calc.factorOverride,
@@ -1853,7 +2005,8 @@ function PlanEditor({
       display: 'flex',
       flexDirection: 'column',
       justifyContent: 'center',
-      gap: 8
+      gap: 8,
+      ...(cc.entreno ? { alignSelf: 'start', position: 'sticky', top: 12 } : {})
     }
   }, calc.formula !== 'kcal/día (manual)' ? /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("div", {
     style: {
@@ -1875,7 +2028,17 @@ function PlanEditor({
     style: {
       color: cbColors.zinc500
     }
-  }, "Factor de actividad"), /*#__PURE__*/React.createElement("b", null, "\xD7", cc.factor)), /*#__PURE__*/React.createElement("div", {
+  }, cc.entreno ? "Vida diaria" : "Factor de actividad"), /*#__PURE__*/React.createElement("b", null, "\xD7", cc.factor)), cc.entreno ? /*#__PURE__*/React.createElement("div", {
+    style: {
+      display: 'flex',
+      justifyContent: 'space-between',
+      fontSize: 13
+    }
+  }, /*#__PURE__*/React.createElement("span", {
+    style: {
+      color: cbColors.zinc500
+    }
+  }, "Entrenamiento (promedio diario)"), /*#__PURE__*/React.createElement("b", null, cw ? '+' + Math.round(cc.entreno.dia).toLocaleString() + ' kcal' : '—')) : null, /*#__PURE__*/React.createElement("div", {
     style: {
       display: 'flex',
       justifyContent: 'space-between',
@@ -1913,7 +2076,21 @@ function PlanEditor({
       fontSize: 14,
       color: cbColors.zinc400
     }
-  }, " kcal"))))), /*#__PURE__*/React.createElement("div", {
+  }, " kcal"))), cc.planKcal > 0 && parseInt(p.kcal) > 0 && parseInt(p.kcal) !== cc.planKcal ? /*#__PURE__*/React.createElement("div", {
+    role: 'status',
+    style: { background: cbColors.amber100, color: cbColors.amber700, borderRadius: 12, padding: '10px 12px', fontSize: 12.5, lineHeight: 1.45 }
+  }, "Este plan tiene ", /*#__PURE__*/React.createElement("b", null, parseInt(p.kcal).toLocaleString(), " kcal"), " y la calculadora da ", /*#__PURE__*/React.createElement("b", null, cc.planKcal.toLocaleString()), ". Si mueves la calculadora, el plan toma ese resultado.", /*#__PURE__*/React.createElement("div", {
+    style: { display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 8 }
+  }, /*#__PURE__*/React.createElement(Btn, {
+    size: 'sm',
+    variant: 'outline',
+    onClick: () => setCalc({})
+  }, "Usar ", cc.planKcal.toLocaleString()), /*#__PURE__*/React.createElement(Btn, {
+    size: 'sm',
+    variant: 'outline',
+    // Guarda la diferencia como ajuste; no toca las kcal ni los macros del plan.
+    onClick: () => setP({ ...p, calc: cbCalcConKcal(calc, parseInt(p.kcal) - cc.planKcal) })
+  }, "Conservar ", parseInt(p.kcal).toLocaleString(), " como ajuste"))) : null)), /*#__PURE__*/React.createElement("div", {
     style: {
       marginTop: 14
     }
@@ -3356,6 +3533,8 @@ const SPLIT_TEMPLATES = {
   'Superior / Inferior': ['Superior A', 'Inferior A', 'Superior B', 'Inferior B', 'Superior C', 'Inferior C'],
   'Push / Pull / Legs': ['Empuje', 'Jalón', 'Pierna', 'Empuje B', 'Jalón B', 'Pierna B'],
   'Torso / Pierna': ['Torso A', 'Pierna A', 'Torso B', 'Pierna B', 'Torso C', 'Pierna C'],
+  'Anterior / Posterior': ['Anterior A', 'Posterior A', 'Anterior B', 'Posterior B', 'Anterior C', 'Posterior C'],
+  'Por prioridades': ['Prioridades A', 'Prioridades B', 'Prioridades C', 'Prioridades D', 'Prioridades E', 'Prioridades F'],
   'Por grupo (Bro split)': ['Pecho', 'Espalda', 'Pierna', 'Hombro', 'Brazo', 'Glúteo'],
   'Personalizado': ['Día 1', 'Día 2', 'Día 3', 'Día 4', 'Día 5', 'Día 6']
 };
@@ -6660,7 +6839,7 @@ function DTDosificacionSupa({
     size: "sm",
     variant: "outline",
     onClick: () => setFasesOpen(true)
-  }, "Volumen por fases"))), err ? /*#__PURE__*/React.createElement("div", {
+  }, "Prioridades y volumen"))), err ? /*#__PURE__*/React.createElement("div", {
     style: {
       marginBottom: 10,
       background: cbColors.red100,
@@ -7321,11 +7500,58 @@ function VolumenFasesModal({ program, coachId, groups, curWeek, targetOf, dayVal
     return out;
   });
   const set = (g, patch) => setRows({ ...rows, [g]: { ...rows[g], ...patch } });
+  // Asigna varias prioridades de una vez. Un músculo que ya la tenía conserva sus ajustes a mano.
+  const [undo, setUndo] = React.useState(null);
+  const [types, setTypes] = React.useState(() => names.map((n, i) => sport[i] ? 'deporte' : tipoDeDia(n)));
+  const [split, setSplit] = React.useState(false); // el coach ya eligió división: la app reparte los días
+  const [rename, setRename] = React.useState(false);
+  const [cap, setCapState] = React.useState(() => { try { return parseInt(localStorage.getItem('cb_tope_series_dia')) || 8; } catch (e) { return 8; } });
+  const setCap = v => { setCapState(v); try { if (v) localStorage.setItem('cb_tope_series_dia', v); } catch (e) {} };
+  const snapshot = () => setUndo({ rows, types, split });
+  // Reparte por tipo de día; un músculo que el coach movió a mano se queda donde lo puso.
+  const spread = (next, ty) => {
+    const peak = {};
+    groups.forEach(g => { peak[g] = Math.max(...seriesPorFase(fases, next[g], deload)); });
+    const d = diasPorDivision(ty, groups, g => next[g].priority, peak);
+    groups.forEach(g => { if (!next[g].manual) next[g] = { ...next[g], days: d[g] }; });
+    return next;
+  };
+  const assign = map => {
+    const next = { ...rows };
+    groups.forEach(g => { if (map[g] && map[g] !== rows[g].priority) next[g] = { ...rows[g], ...rowFor(g, map[g]) }; });
+    snapshot();
+    setRows(split ? spread(next, types) : next);
+  };
+  const chooseTypes = ty => {
+    const next = {};
+    groups.forEach(g => { next[g] = { ...rows[g], manual: false }; });
+    snapshot();
+    setTypes(ty);
+    setSplit(true);
+    setRows(spread(next, ty));
+  };
+  const setDays = (g, days) => set(g, { days: days.sort((a, b) => a - b), manual: true });
+  const [detail, setDetail] = React.useState(window.innerWidth >= 900);
+  const changed = groups.filter(g => rows[g].priority !== targetOf(g).priority);
+  const savePriorities = async () => {
+    const res = await Promise.all(changed.map(g => {
+      const pr = rows[g].priority;
+      return window.CBS.setVolumeTarget(program.id, program.patient_id, coachId, g, { priority: pr, min_sets: VOL_PRIORITY[pr].min, max_sets: VOL_PRIORITY[pr].max, target_sets: VOL_PRIORITY[pr].min });
+    }));
+    return res.find(r => r.error) || { error: null };
+  };
+  const onlyPriorities = async () => {
+    setBusy(true);
+    setErr('');
+    const res = await savePriorities();
+    setBusy(false);
+    if (res.error) setErr('No se guardó completo: ' + res.error + '. Puedes volver a intentarlo.');else onApplied();
+  };
   const plan = {};
   groups.forEach(g => { plan[g] = seriesPorFase(fases, rows[g], deload); });
   const active = groups.filter(g => rows[g].start > 0);
   const noDays = active.filter(g => !rows[g].days.length);
-  const heavy = active.filter(g => rows[g].days.length && Math.ceil(Math.max(...plan[g]) / rows[g].days.length) > 8);
+  const heavy = active.filter(g => rows[g].days.length && cap > 0 && Math.ceil(Math.max(...plan[g]) / rows[g].days.length) > cap);
   const future = program.weeks.map((w, i) => i).filter(i => program.weeks[i].week >= curWeek);
   const apply = async () => {
     setBusy(true);
@@ -7345,10 +7571,12 @@ function VolumenFasesModal({ program, coachId, groups, curWeek, targetOf, dayVal
       const rest = groups.filter(g => !active.includes(g)).reduce((a, g) => a + w.days.reduce((b, day, di) => b + dayVal(w.week, di, day, g), 0), 0);
       return { id: w.id, phase: fases[i], target_sets: rest + active.reduce((a, g) => a + plan[g][i], 0) };
     }));
-    for (const g of active) {
-      if (res.error) break;
-      const pr = rows[g].priority;
-      if (pr !== targetOf(g).priority) res = await window.CBS.setVolumeTarget(program.id, program.patient_id, coachId, g, { priority: pr, min_sets: VOL_PRIORITY[pr].min, max_sets: VOL_PRIORITY[pr].max, target_sets: VOL_PRIORITY[pr].min });
+    if (!res.error) res = await savePriorities();
+    if (!res.error && split && rename) {
+      const nn = nombresPorTipo(types);
+      const days = future.flatMap(i => program.weeks[i].days.map((day, di) => ({ day, name: nn[di] })).filter(x => !x.day.done && x.day.sessionType !== 'deporte' && x.name !== x.day.name));
+      const r = await Promise.all(days.map(x => window.CBS.setDayMeta(x.day.id, { name: x.name })));
+      res = r.find(x => x && x.error) || res;
     }
     setBusy(false);
     if (res.error) setErr('No se guardó completo: ' + res.error + '. Puedes volver a tocar Aplicar.');else onApplied();
@@ -7361,13 +7589,20 @@ function VolumenFasesModal({ program, coachId, groups, curWeek, targetOf, dayVal
   });
   const note = (text, bad) => h("div", { style: { fontSize: 13, lineHeight: 1.5, borderRadius: 10, padding: '9px 12px', marginTop: 10, background: bad ? cbColors.amber100 : cbColors.zinc50, color: bad ? cbColors.amber700 : cbColors.zinc600 } }, text);
   return h(Modal, {
-    title: 'Volumen por fases',
+    title: 'Prioridades y volumen',
     width: 1080,
     onClose,
-    footer: h(React.Fragment, null, h(Btn, { variant: 'outline', onClick: onClose }, 'Cancelar'), h(Btn, {
+    footer: h(React.Fragment, null, h(Btn, { variant: 'outline', onClick: onlyPriorities, disabled: busy || !changed.length }, 'Solo prioridades'), h(Btn, {
       onClick: apply, disabled: busy || !active.length || !!noDays.length || !future.length
     }, busy ? 'Guardando…' : 'Aplicar al plan'))
-  }, h("div", { style: { fontSize: 13.5, color: cbColors.zinc600, marginBottom: 12, lineHeight: 1.5 } }, "Elige la prioridad de cada músculo y revisa las series por semana. Todo se puede cambiar antes de aplicar."), h("label", { style: { fontSize: 13, fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: 8, marginBottom: 10 } }, "En descarga, bajar las series", h(Select, {
+  }, h("div", { style: { fontSize: 13.5, color: cbColors.zinc600, marginBottom: 12, lineHeight: 1.5 } }, "Toca una prioridad y luego todos los músculos que van en ella. Las series por semana se calculan solas."), h(PrioridadesEnGrupo, {
+    groups, rows, plan, fases, weeks: program.weeks, coachId, program, onAssign: assign, onUndo: undo ? () => { setRows(undo.rows); setTypes(undo.types); setSplit(undo.split); setUndo(null); } : null
+  }), h(RepartoPorDia, {
+    groups, rows, plan, fases, names, types, split, rename, cap, weeks: program.weeks, onTypes: chooseTypes, onRename: setRename, onCap: setCap, onDays: setDays
+  }), h("button", {
+    onClick: () => setDetail(!detail), 'aria-expanded': detail,
+    style: { display: 'block', minHeight: 44, margin: '14px 0 12px', padding: '0 14px', border: '1px solid ' + cbColors.zinc200, borderRadius: 10, background: cbColors.cardBg, color: cbColors.zinc700, fontFamily: 'inherit', fontSize: 14, fontWeight: 700, cursor: 'pointer' }
+  }, detail ? 'Ocultar el ajuste por músculo' : 'Ajustar series, días y fases a mano'), detail ? h(React.Fragment, null, h("label", { style: { fontSize: 13, fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: 8, marginBottom: 10 } }, "En descarga, bajar las series", h(Select, {
     value: deload, onChange: e => setDeload(parseInt(e.target.value)), options: [30, 40, 50, 60, 70].map(v => [v, v + '%']), style: { width: 90, padding: '6px 8px' }
   })), h("div", { style: { overflowX: 'auto' } }, h("table", { style: { borderCollapse: 'collapse', width: '100%', minWidth: 760 + 62 * fases.length } }, h("thead", null, h("tr", null, ['Músculo', 'Prioridad', 'Inicio', 'Sube/sem', 'Tope', 'Días'].map(t => h("th", { key: t, style: { ...td, fontSize: 12, color: cbColors.zinc500, textAlign: t === 'Músculo' ? 'left' : 'center' } }, t)), fases.map((f, i) => h("th", { key: i, style: { ...td, fontSize: 12, opacity: future.includes(i) ? 1 : 0.45 } }, h("div", null, "S", program.weeks[i].week), h("select", {
     value: f, 'aria-label': 'Fase de la semana ' + program.weeks[i].week, disabled: !future.includes(i),
@@ -7378,9 +7613,97 @@ function VolumenFasesModal({ program, coachId, groups, curWeek, targetOf, dayVal
     onChange: e => set(g, rowFor(g, e.target.value)), style: { width: 128, padding: '6px 8px', fontSize: 13 }
   })), h("td", { style: td }, num(g, 'start', 'Series al inicio')), h("td", { style: td }, num(g, 'step', 'Series que sube')), h("td", { style: td }, num(g, 'max', 'Tope')), h("td", { style: { ...td, whiteSpace: 'nowrap' } }, names.map((n, di) => h("button", {
     key: di, title: n, 'aria-label': g + ', ' + n, 'aria-pressed': rows[g].days.includes(di),
-    onClick: () => set(g, { days: rows[g].days.includes(di) ? rows[g].days.filter(x => x !== di) : [...rows[g].days, di].sort((a, b) => a - b) }),
+    onClick: () => setDays(g, rows[g].days.includes(di) ? rows[g].days.filter(x => x !== di) : [...rows[g].days, di]),
     style: { width: 28, height: 28, marginRight: 3, borderRadius: 8, cursor: 'pointer', fontFamily: 'inherit', fontSize: 12, fontWeight: 700, border: '1px solid ' + (rows[g].days.includes(di) ? cbColors.emerald600 : cbColors.zinc200), background: rows[g].days.includes(di) ? cbColors.emerald600 : cbColors.cardBg, color: rows[g].days.includes(di) ? '#fff' : cbColors.zinc500 }
-  }, di + 1))), plan[g].map((v, i) => h("td", { key: i, style: { ...td, fontWeight: 700, opacity: future.includes(i) ? 1 : 0.45 } }, v || '·'))))), h("tfoot", null, h("tr", null, h("td", { colSpan: 6, style: { ...td, textAlign: 'left', fontWeight: 700 } }, "Total, y RIR de la fase"), fases.map((f, i) => h("td", { key: i, style: { ...td, fontWeight: 700 } }, active.reduce((a, g) => a + plan[g][i], 0), h("div", { style: { fontSize: 11, color: cbColors.zinc500 } }, "RIR ", rirDeSemana(fases, i, program.level || 'I')))))))), h("div", { style: { fontSize: 12.5, color: cbColors.zinc500, marginTop: 8 } }, "Días: ", names.map((n, i) => i + 1 + ' ' + n).join(', ')), noDays.length ? note('Falta elegir en qué días va: ' + noDays.join(', ') + '.', true) : null, heavy.length ? note('Pasan de 8 series en una misma sesión en su semana más alta: ' + heavy.join(', ') + '. Puedes agregar otro día o bajar el tope.', true) : null, note((future.length < fases.length ? 'Las semanas que ya pasaron no cambian. ' : '') + 'Al aplicar se reemplazan las series planeadas, la fase y el objetivo semanal de Dosificación. Los ejercicios y lo que registró tu cliente no se tocan.'), err ? note(err, true) : null);
+  }, di + 1))), plan[g].map((v, i) => h("td", { key: i, style: { ...td, fontWeight: 700, opacity: future.includes(i) ? 1 : 0.45 } }, v || '·'))))), h("tfoot", null, h("tr", null, h("td", { colSpan: 6, style: { ...td, textAlign: 'left', fontWeight: 700 } }, "Total, y RIR de la fase"), fases.map((f, i) => h("td", { key: i, style: { ...td, fontWeight: 700 } }, active.reduce((a, g) => a + plan[g][i], 0), h("div", { style: { fontSize: 11, color: cbColors.zinc500 } }, "RIR ", rirDeSemana(fases, i, program.level || 'I')))))))), h("div", { style: { fontSize: 12.5, color: cbColors.zinc500, marginTop: 8 } }, "Días: ", names.map((n, i) => i + 1 + ' ' + n).join(', '))) : null, noDays.length ? note('Falta elegir en qué días va: ' + noDays.join(', ') + '.', true) : null, heavy.length ? note('Pasan de ' + cap + ' series en un mismo día en su semana más alta: ' + heavy.join(', ') + '. Puedes agregarles otro día o bajar sus series.', true) : null, groups.some(g => !rows[g].start && targetOf(g).priority !== '—') ? note('Los músculos que dejes sin prioridad conservan las series que ya tenían planeadas. Si quieres quitarlas, ponlas en 0 en la tabla.') : null, note((future.length < fases.length ? 'Las semanas que ya pasaron no cambian. ' : '') + 'Al aplicar se reemplazan las series planeadas, la fase y el objetivo semanal de Dosificación. Los ejercicios y lo que registró tu cliente no se tocan.'), err ? note(err, true) : null);
+}
+
+const PRIORIDAD_COLOR = { 'Máxima': '#B91C1C', 'Primaria': '#047857', 'Secundaria': '#0369A1', 'Terciaria': '#92400E', 'Mantenimiento': '#52525B' };
+/* Puntos de partida para repartir prioridades. PROPUESTA pendiente de validar por el coach; lo que no
+   aparece queda en Mantenimiento. */
+const PRIORIDAD_PLANTILLAS = {
+  'Glúteo y pierna': { Primaria: ['Glúteo', 'Cuádriceps', 'Isquiotibiales'], Secundaria: ['Espalda', 'Deltoide lateral'], Terciaria: ['Pantorrilla', 'Aductores', 'Abdomen'] },
+  'Torso': { Primaria: ['Pecho', 'Espalda', 'Deltoide lateral'], Secundaria: ['Bíceps', 'Tríceps', 'Deltoide posterior'], Terciaria: ['Cuádriceps', 'Isquiotibiales', 'Glúteo', 'Abdomen'] }
+};
+/* ── Prioridades en grupo: una prioridad activa y se tocan todos los músculos que van en ella. ── */
+function PrioridadesEnGrupo({ groups, rows, plan, fases, weeks, coachId, program, onAssign, onUndo }) {
+  const h = React.createElement;
+  const [brush, setBrush] = React.useState('Primaria');
+  const [saved, setSaved] = React.useState([]);
+  const [savedErr, setSavedErr] = React.useState(false);
+  React.useEffect(() => {
+    let alive = true;
+    Promise.all([window.CBS.listPrioridadesGuardadas(coachId, program.id), window.CBS.listPatients(coachId)]).then(([r, pats]) => {
+      if (!alive) return;
+      const names = {};
+      pats.forEach(x => { names[x.id] = x.name; });
+      setSavedErr(!!r.error);
+      setSaved(r.data.map(x => ({ ...x, own: x.patient_id === program.patient_id, label: (x.patient_id === program.patient_id ? 'Este cliente' : names[x.patient_id] || 'Otro cliente') + ': ' + (x.name || 'Programa sin nombre') })).sort((a, b) => b.own - a.own));
+    }).catch(() => alive && setSavedErr(true));
+    return () => { alive = false; };
+  }, [program.id]);
+  const keys = Object.keys(PRIORIDAD_COLOR);
+  const free = groups.filter(g => rows[g].priority === '—');
+  const all = (list, pr) => Object.fromEntries(list.map(g => [g, pr]));
+  const usePreset = map => onAssign({ ...all(groups, 'Mantenimiento'), ...Object.assign({}, ...Object.keys(map).map(pr => all(map[pr], pr))) });
+  const totals = fases.map((_, i) => groups.reduce((a, g) => a + plan[g][i], 0));
+  const top = Math.max(1, ...totals);
+  const small = { minHeight: 44, padding: '0 14px', borderRadius: 10, border: '1px solid ' + cbColors.zinc200, background: cbColors.cardBg, color: cbColors.zinc700, fontFamily: 'inherit', fontSize: 13.5, fontWeight: 600, cursor: 'pointer' };
+  const line = { display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' };
+  return h("div", { style: { display: 'flex', flexDirection: 'column', gap: 12 } }, h("div", { style: line }, Object.keys(PRIORIDAD_PLANTILLAS).map(k => h("button", { key: k, style: small, onClick: () => usePreset(PRIORIDAD_PLANTILLAS[k]) }, k)), saved.length ? h(Select, {
+    value: '', 'aria-label': 'Copiar prioridades de otro programa',
+    options: [['', 'Copiar de otro programa…'], ...saved.map(x => [x.id, x.label])],
+    onChange: e => { const src = saved.find(x => String(x.id) === e.target.value); if (src) onAssign({ ...all(groups, '—'), ...src.prioridades }); },
+    style: { width: 230, maxWidth: '100%', minHeight: 44, fontSize: 13.5 }
+  }) : null, onUndo ? h("button", { style: small, onClick: onUndo }, 'Deshacer') : null), savedErr ? h("div", { style: { fontSize: 13, color: cbColors.amber700 } }, 'No se pudieron cargar tus programas anteriores para copiar sus prioridades.') : null, h("div", null, h("div", { role: 'group', 'aria-label': 'Prioridad que vas a asignar', style: { ...line, gap: 6, position: 'sticky', top: 0, zIndex: 2, background: cbColors.cardBg, padding: '6px 0' } }, keys.map(k => h("button", {
+    key: k, 'aria-pressed': brush === k, onClick: () => setBrush(k),
+    style: { minHeight: 44, padding: '0 9px', borderRadius: 999, border: '2px solid ' + PRIORIDAD_COLOR[k], background: brush === k ? PRIORIDAD_COLOR[k] : cbColors.cardBg, color: brush === k ? '#fff' : cbColors.zinc700, fontFamily: 'inherit', fontSize: 13, fontWeight: 700, cursor: 'pointer' }
+  }, k, ' ', groups.filter(g => rows[g].priority === k).length))), h("div", { style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(140px, 1fr))', gap: 8 } }, groups.map(g => {
+    const pr = rows[g].priority;
+    const on = pr !== '—';
+    const vals = plan[g];
+    return h("button", {
+      key: g, 'aria-label': g + ', ' + (on ? pr : 'sin prioridad'), onClick: () => onAssign({ [g]: pr === brush ? '—' : brush }),
+      style: { minHeight: 64, padding: '9px 12px', textAlign: 'left', borderRadius: 12, border: on ? '2px solid ' + PRIORIDAD_COLOR[pr] : '2px dashed ' + cbColors.zinc200, background: on ? PRIORIDAD_COLOR[pr] : cbColors.cardBg, color: on ? '#fff' : cbColors.zinc700, fontFamily: 'inherit', cursor: 'pointer' }
+    }, h("div", { style: { fontSize: 14.5, fontWeight: 700 } }, g), h("div", { style: { fontSize: 12.5, marginTop: 2 } }, on ? pr + ', ' + (vals[0] === Math.max(...vals) ? vals[0] : vals[0] + ' a ' + Math.max(...vals)) : 'Sin prioridad'));
+  }))), free.length && free.length < groups.length ? h("button", { style: { ...small, alignSelf: 'flex-start' }, onClick: () => onAssign(all(free, brush)) }, (free.length === 1 ? 'Poner el que falta en ' : 'Poner los ' + free.length + ' que faltan en ') + brush) : null, h("div", null, h("div", { style: { fontSize: 13.5, fontWeight: 700, marginBottom: 6 } }, 'Series totales por semana'), h("div", { style: { display: 'flex', gap: 4, alignItems: 'flex-end' } }, totals.map((t, i) => h("div", { key: i, style: { flex: 1, minWidth: 0, textAlign: 'center' } }, h("div", { style: { fontSize: 13, fontWeight: 700 } }, t), h("div", { style: { height: Math.round(4 + 44 * t / top), borderRadius: 4, background: PHASE_COLOR[fases[i]] } }), h("div", { style: { fontSize: 11.5, color: cbColors.zinc500, marginTop: 3 } }, 'S' + weeks[i].week))))));
+}
+
+/* ── En qué días va cada músculo: división de la semana, o un tipo distinto para cada día. ── */
+function RepartoPorDia({ groups, rows, plan, fases, names, types, split, rename, cap, weeks, onTypes, onRename, onCap, onDays }) {
+  const h = React.createElement;
+  const totals = fases.map((_, i) => groups.reduce((a, g) => a + plan[g][i], 0));
+  const wi = totals.indexOf(Math.max(...totals));
+  const div = split ? Object.keys(DIVISIONES).find(k => {
+    let n = 0;
+    return types.every(t => t === 'deporte' || t === DIVISIONES[k][n++ % DIVISIONES[k].length]);
+  }) || 'mix' : '';
+  const choose = k => {
+    let n = 0;
+    onTypes(types.map(t => t === 'deporte' ? t : DIVISIONES[k][n++ % DIVISIONES[k].length]));
+  };
+  const inDay = di => groups.filter(g => rows[g].start > 0 && rows[g].days.includes(di)).map(g => [g, repartirSeries(plan[g][wi], rows[g].days.length)[rows[g].days.indexOf(di)]]);
+  const field = { minHeight: 44, fontSize: 14 };
+  return h("div", { style: { marginTop: 18 } }, h("div", { style: { fontSize: 15, fontWeight: 700, marginBottom: 8 } }, 'Cómo se reparte en la semana'), h("div", { style: { display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'center' } }, h(Select, {
+    value: div, 'aria-label': 'División de la semana',
+    options: [...(split ? [] : [['', 'Como está hoy']]), ...Object.keys(DIVISIONES).map(k => [k, k === 'Cuerpo completo' ? 'Full body' : k === 'Push / Pull / Legs' ? 'Push / Pull / Pierna' : k]), ...(div === 'mix' ? [['mix', 'Combinada']] : [])],
+    onChange: e => { if (DIVISIONES[e.target.value]) choose(e.target.value); }, style: { ...field, width: 230, maxWidth: '100%' }
+  }), h("label", { style: { fontSize: 13.5, display: 'inline-flex', alignItems: 'center', gap: 8 } }, 'Avisar si un músculo pasa de', h(NumInput, { value: cap || '', min: '1', 'aria-label': 'Tope de series por músculo en un día', onChange: e => onCap(Math.max(0, parseInt(e.target.value) || 0)), style: { width: 56, minHeight: 44, textAlign: 'center' } }), 'series al día')), h("div", { style: { fontSize: 13, color: cbColors.zinc500, margin: '10px 0' } }, 'Series de la semana más alta (S' + weeks[wi].week + '). Toca un músculo para quitarlo de ese día.'), h("div", { style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))', gap: 10 } }, names.map((n, di) => {
+    const list = inDay(di);
+    const total = list.reduce((a, x) => a + x[1], 0);
+    if (types[di] === 'deporte') return h("div", { key: di, style: { border: '1px solid ' + cbColors.zinc200, borderRadius: 12, padding: 12 } }, h("div", { style: { fontWeight: 700, fontSize: 14 } }, 'Día ' + (di + 1) + ': ' + n), h("div", { style: { fontSize: 13, color: cbColors.zinc500, marginTop: 4 } }, 'Día de deporte. No se le ponen series.'));
+    return h("div", { key: di, style: { border: '1px solid ' + cbColors.zinc200, borderRadius: 12, padding: 12 } }, h("div", { style: { display: 'flex', justifyContent: 'space-between', gap: 8, fontSize: 14, fontWeight: 700, marginBottom: 8 } }, h("span", null, /^d[ií]a \d/i.test(n) ? n : 'Día ' + (di + 1) + ': ' + n), h("span", { style: { whiteSpace: 'nowrap' } }, total + ' series')), h(Select, {
+      value: types[di], 'aria-label': 'Tipo del día ' + (di + 1), options: Object.keys(TIPO_DIA_LABEL).map(k => [k, TIPO_DIA_LABEL[k]]),
+      onChange: e => onTypes(types.map((t, i) => i === di ? e.target.value : t)), style: { ...field, width: '100%' }
+    }), h("div", { style: { display: 'flex', flexWrap: 'wrap', gap: 6, margin: '8px 0' } }, list.map(([g, s]) => h("button", {
+      key: g, 'aria-label': 'Quitar ' + g + ' del día ' + (di + 1), onClick: () => onDays(g, rows[g].days.filter(x => x !== di)),
+      style: { minHeight: 40, padding: '0 10px', borderRadius: 9, border: cap && s > cap ? '2px solid ' + cbColors.amber700 : '1px solid transparent', background: cap && s > cap ? cbColors.amber100 : cbColors.zinc100, color: cap && s > cap ? cbColors.amber700 : cbColors.zinc700, fontFamily: 'inherit', fontSize: 13, fontWeight: 600, cursor: 'pointer' }
+    }, g + ' ' + s))), h(Select, {
+      value: '', 'aria-label': 'Agregar músculo al día ' + (di + 1),
+      options: [['', 'Agregar músculo…'], ...groups.filter(g => rows[g].start > 0 && !rows[g].days.includes(di)).map(g => [g, g])],
+      onChange: e => { const g = e.target.value; if (g) onDays(g, [...rows[g].days, di]); }, style: { ...field, width: '100%' }
+    }));
+  })), split ? h("label", { style: { display: 'flex', alignItems: 'center', gap: 10, minHeight: 44, marginTop: 8, fontSize: 13.5 } }, h("input", { type: 'checkbox', checked: rename, onChange: e => onRename(e.target.checked), style: { width: 20, height: 20 } }), 'Cambiar también el nombre de los días: ' + nombresPorTipo(types).map((x, i) => types[i] === 'deporte' ? names[i] : x).join(', ')) : null);
 }
 
 /* ── Pasa las series planeadas a los ejercicios que YA están puestos. Solo cambia `sets` (y el RIR si
@@ -10047,6 +10370,65 @@ const rirDeSemana = (fases, i, level) => {
   const [lo, hi] = rg.split('-').map(Number);
   return fases[i] === 'mantenimiento' && fases[i + 1] !== 'mantenimiento' ? lo : hi;
 };
+/* Tipos de día del coach y los músculos que entran en cada uno. El reparto anterior/posterior es
+   PROPUESTA pendiente de validar por él. 'libre' no propone nada: el coach pone los músculos. */
+const MUSC_PUSH = ['Pecho', 'Deltoide anterior', 'Deltoide lateral', 'Tríceps'];
+const MUSC_PULL = ['Espalda', 'Deltoide posterior', 'Bíceps'];
+const MUSC_PIERNA = ['Cuádriceps', 'Isquiotibiales', 'Glúteo', 'Pantorrilla', 'Aductores', 'Abdomen'];
+const TIPO_DIA = {
+  prioridades: [...MUSC_PIERNA, ...MUSC_PUSH, ...MUSC_PULL],
+  full: [...MUSC_PIERNA, ...MUSC_PUSH, ...MUSC_PULL],
+  superior: [...MUSC_PUSH, ...MUSC_PULL],
+  inferior: MUSC_PIERNA,
+  push: MUSC_PUSH,
+  pull: MUSC_PULL,
+  pierna: MUSC_PIERNA,
+  anterior: ['Cuádriceps', 'Aductores', 'Pecho', 'Deltoide anterior', 'Deltoide lateral', 'Bíceps', 'Abdomen'],
+  posterior: ['Isquiotibiales', 'Glúteo', 'Pantorrilla', 'Espalda', 'Deltoide posterior', 'Tríceps'],
+  libre: []
+};
+const TIPO_DIA_LABEL = { prioridades: 'Prioridades', full: 'Full body', superior: 'Superior', inferior: 'Inferior', push: 'Push', pull: 'Pull', pierna: 'Pierna', anterior: 'Anterior', posterior: 'Posterior', libre: 'Libre' };
+const DIVISIONES = {
+  'Por prioridades': ['prioridades'],
+  'Superior / Inferior': ['superior', 'inferior'],
+  'Push / Pull / Legs': ['push', 'pull', 'pierna'],
+  'Anterior / Posterior': ['anterior', 'posterior'],
+  'Cuerpo completo': ['full']
+};
+const tipoDeDia = name => {
+  const n = (name || '').toLowerCase();
+  const rules = [[/prioridad/, 'prioridades'], [/^d[ií]a [a-f]$|completo|full/, 'full'], [/superior|torso/, 'superior'], [/inferior/, 'inferior'], [/empuje|push/, 'push'], [/jal[oó]n|pull/, 'pull'], [/pierna/, 'pierna'], [/^anterior/, 'anterior'], [/^posterior/, 'posterior']];
+  const r = rules.find(([re]) => re.test(n));
+  return r ? r[1] : 'libre';
+};
+// Superior, Inferior, Superior -> Superior A, Inferior, Superior B
+const nombresPorTipo = types => types.map((t, i) => {
+  const same = types.map((x, k) => x === t ? k : -1).filter(k => k >= 0);
+  return TIPO_DIA_LABEL[t] + (same.length > 1 ? ' ' + 'ABCDEFG'[same.indexOf(i)] : '');
+});
+// En qué días va cada músculo. Entra en los días de su tipo, con al menos 2 series por sesión; en días
+// "por prioridades" los de prioridad alta van en todos, la secundaria en 2 y el resto en 1. Cuando
+// sobran días escoge los menos cargados y más separados. peak = series de su semana más alta.
+const diasPorDivision = (types, groups, priorityOf, peak) => {
+  const order = ['Máxima', 'Primaria', 'Secundaria', 'Terciaria', 'Mantenimiento'];
+  const load = types.map(() => 0);
+  const out = {};
+  groups.slice().sort((a, b) => order.indexOf(priorityOf(a)) - order.indexOf(priorityOf(b))).forEach(g => {
+    const pr = priorityOf(g);
+    if (!peak[g]) { out[g] = []; return; }
+    const top = order.indexOf(pr) < 2;
+    const fit = types.map((t, i) => i).filter(i => (TIPO_DIA[types[i]] || []).includes(g));
+    const byPrio = fit.length > 0 && fit.every(i => types[i] === 'prioridades');
+    const n = Math.min(fit.length, Math.max(1, Math.floor(peak[g] / 2)), byPrio && !top ? pr === 'Secundaria' ? 2 : 1 : 99);
+    const days = [];
+    const gap = i => days.length ? Math.min(...days.map(d => Math.abs(d - i))) : 0;
+    while (days.length < n) days.push(fit.filter(i => !days.includes(i)).sort((a, b) => load[a] - load[b] || gap(b) - gap(a) || a - b)[0]);
+    days.sort((a, b) => a - b);
+    repartirSeries(peak[g], n || 1).forEach((s, k) => { if (days[k] != null) load[days[k]] += s; });
+    out[g] = days;
+  });
+  return out;
+};
 // Días donde suele ir cada grupo según el nombre de la sesión. Solo prellena; el coach lo cambia.
 const diasSugeridos = (group, names) => {
   const piernas = ['Cuádriceps', 'Isquiotibiales', 'Glúteo', 'Pantorrilla', 'Aductores'].includes(group);
@@ -10054,11 +10436,11 @@ const diasSugeridos = (group, names) => {
   const jalon = ['Espalda', 'Deltoide posterior', 'Bíceps'].includes(group);
   return names.map((raw, i) => {
     const n = (raw || '').toLowerCase();
-    const hit = /^d[ií]a [a-f]$/.test(n) || /completo|full/.test(n) || piernas && /pierna|inferior/.test(n) || group === 'Glúteo' && /gl[uú]teo/.test(n) || (empuje || jalon) && /torso|superior/.test(n) || empuje && /empuje|push/.test(n) || jalon && /jal[oó]n|pull/.test(n) || group === 'Pecho' && /pecho/.test(n) || group === 'Espalda' && /espalda/.test(n) || group.startsWith('Deltoide') && /hombro/.test(n) || (group === 'Bíceps' || group === 'Tríceps') && /brazo/.test(n) || group === 'Abdomen' && /pierna|inferior/.test(n);
+    const hit = /^d[ií]a [a-f]$/.test(n) || /completo|full/.test(n) || piernas && /pierna|inferior/.test(n) || group === 'Glúteo' && /gl[uú]teo/.test(n) || (empuje || jalon) && /torso|superior/.test(n) || empuje && /empuje|push/.test(n) || jalon && /jal[oó]n|pull/.test(n) || group === 'Pecho' && /pecho/.test(n) || group === 'Espalda' && /espalda/.test(n) || group.startsWith('Deltoide') && /hombro/.test(n) || (group === 'Bíceps' || group === 'Tríceps') && /brazo/.test(n) || group === 'Abdomen' && /pierna|inferior/.test(n) || /prioridad/.test(n) || TIPO_DIA[/^anterior/.test(n) ? 'anterior' : /^posterior/.test(n) ? 'posterior' : 'libre'].includes(group);
     return hit ? i : -1;
   }).filter(i => i >= 0);
 };
-window.CB_FASES = { fasesSugeridas, seriesPorFase, repartirSeries, ajustarSeries, rirDeSemana, diasSugeridos };
+window.CB_FASES = { fasesSugeridas, seriesPorFase, repartirSeries, ajustarSeries, rirDeSemana, diasSugeridos, tipoDeDia, nombresPorTipo, diasPorDivision };
 const PHASE_GUIDELINE = {
   competitivo: 'Semana de COMPETENCIA -- patrón real de microciclo competitivo: Recuperación (1-2 días, tras el último estímulo fuerte) → Carga (1-2 días, el estímulo más exigente de la semana, lo más lejos posible de la competencia) → Pre-afinamiento (1-2 días, bajando volumen mientras se mantiene la intensidad) → Competencia. Acomoda los días más exigentes lejos de la fecha real del evento (Calendario) y deja los últimos 1-2 días como pre-afinamiento.'
 };

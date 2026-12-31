@@ -1,0 +1,38 @@
+name: Prueba básica
+
+# Corre sola en cada pull request hacia main. Si sale en rojo, NO publicar.
+# Usa una base inventada: nunca toca Supabase ni datos de pacientes.
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Instalar el navegador de prueba
+        run: |
+          npm install --no-save --no-package-lock playwright@1.63.0
+          npx playwright install --with-deps chromium
+      - name: Abrir la app y probarla
+        run: |
+          APP="index.html sw.js supabase.js manifest.json bundle"
+          if git diff --quiet origin/main HEAD -- $APP; then
+            node pruebas/basica.js
+          else
+            # También como celular que ya tiene instalada la versión publicada
+            mkdir -p "$RUNNER_TEMP/publicada"
+            git archive origin/main | tar -x -C "$RUNNER_TEMP/publicada"
+            node pruebas/basica.js "$RUNNER_TEMP/publicada"
+          fi
