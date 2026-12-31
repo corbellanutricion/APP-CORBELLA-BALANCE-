@@ -135,10 +135,12 @@ function DTResumen({
     });
   });
   const weeks = Object.keys(byWeek).map(Number).sort((a, b) => a - b);
-  const lastW = weeks[weeks.length - 1],
-    prevW = weeks[weeks.length - 2];
+  const lastW = weeks[weeks.length - 1];
   const lastTon = lastW != null ? byWeek[lastW].tonnage : null;
-  const prevTon = prevW != null ? byWeek[prevW].tonnage : null;
+  // La semana a medias no se compara con una completa.
+  const [cmpW, cmpPrevW] = cbSemanasComparables(program, logs, weeks);
+  const cmpTon = cmpW != null ? byWeek[cmpW].tonnage : null;
+  const prevTon = cmpPrevW != null ? byWeek[cmpPrevW].tonnage : null;
   const tonnageData = weeks.map(w => ({
     x: 'S' + w,
     y: Math.round(byWeek[w].tonnage)
@@ -167,7 +169,7 @@ function DTResumen({
     icon: 'peso',
     value: lastTon != null ? (lastTon / 1000).toFixed(1) + ' t' : '—',
     label: "Tonelaje \xFAltima semana",
-    delta: lastTon != null && prevTon != null ? (lastTon >= prevTon ? '+' : '') + Math.round((lastTon - prevTon) / (prevTon || 1) * 100) + '%' : null
+    delta: cmpW === lastW && cmpTon != null && prevTon != null ? (cmpTon >= prevTon ? '+' : '') + Math.round((cmpTon - prevTon) / (prevTon || 1) * 100) + '%' : null
   }), /*#__PURE__*/React.createElement(Stat, {
     icon: 'persona',
     value: lastWeight ? lastWeight.weightKg + ' kg' : client.weightKg ? client.weightKg + ' kg' : '—',
@@ -4711,7 +4713,9 @@ function DTAnaliticaSupa({
   const [logs, setLogs] = React.useState(null);
   const [volTargets, setVolTargets] = React.useState([]);
   const [readiness, setReadiness] = React.useState([]);
+  const [previos, setPrevios] = React.useState([]);
   React.useEffect(() => {
+    window.CBS.listPreviousLoad(program).then(setPrevios);
     window.CBS.listWorkoutLogs(program.id).then(setLogs);
     window.CBS.listVolumeTargets(program.id).then(setVolTargets);
     window.CBS.listReadinessChecks(program.patient_id).then(setReadiness);
@@ -4765,9 +4769,6 @@ function DTAnaliticaSupa({
     title: "A\xFAn no hay sesiones registradas",
     sub: "En cuanto tu paciente registre entrenamientos, aqu\xED ver\xE1s tendencias reales de tonelaje, series y RIR por semana."
   }));
-  // ACWR (Acute:Chronic Workload Ratio) — carga sRPE (RPE sesión × duración min).
-  // Aguda = carga de la semana actual. Crónica = promedio de las últimas 4 semanas
-  // (incluida la actual), rellenando semanas sin sesiones con carga 0.
   const maxWeek = weeks[weeks.length - 1];
 
   // Balance muscular de la última semana registrada: series reales por grupo, vs. meta si existe.
@@ -4787,54 +4788,60 @@ function DTAnaliticaSupa({
     target: targetByMg[mg] != null ? targetByMg[mg] : null
   }));
 
-  const acwrData = [];
-  for (let w = 4; w <= maxWeek; w++) {
-    let sum = 0;
-    for (let k = w - 3; k <= w; k++) sum += (byWeek[k] && byWeek[k].load) || 0;
-    const chronic = sum / 4;
-    const acute = (byWeek[w] && byWeek[w].load) || 0;
-    if (chronic > 0) acwrData.push({
-      x: 'S' + w,
-      y: Math.round(acute / chronic * 100) / 100
-    });
-  }
-  // Zonas de ACWR (Gabbett 2016, Br J Sports Med 50(5):273-80;
-  // Blanch & Gabbett 2016, Br J Sports Med 50(8):471-5) -- función compartida
-  // para poder clasificar tanto carga sRPE como tonelaje con el mismo criterio.
+  // Aguda:crónica: carga de la semana entre el promedio de las últimas 4 (incluida). La regla
+  // completa está en cbCargaSemanas. Se lee como "cuánto cambió la carga": no predice lesiones en
+  // una persona (Impellizzeri 2020, 10.1123/ijspp.2019-0864; Dalen-Lorentsen 2021, 10.1136/bjsports-2020-103003).
+  // Los cortes 0.8, 1.3 y 1.5 son los que la app ya usaba.
+  const carga = cbCargaSemanas(program, logs, previos);
   const classifyAcwrZone = ratio => ratio < 0.8 ? {
-    label: 'Baja carga',
+    nivel: 0,
+    label: 'Bajó la carga',
     color: '#3B82F6',
-    text: 'La carga reciente es baja respecto al promedio — puede ser una semana de descarga planeada, o riesgo de destraining si no fue intencional.'
+    text: 'Hizo menos que su promedio de las últimas 4 semanas. Puede ser una descarga planeada o que entrenó menos.'
   } : ratio <= 1.3 ? {
-    label: 'Zona óptima',
+    nivel: 1,
+    label: 'Carga estable',
     color: cbColors.emerald600,
-    text: 'La carga está bien balanceada respecto al promedio de las últimas semanas — zona de menor riesgo de lesión según la literatura.'
+    text: 'La carga se parece a su promedio de las últimas 4 semanas.'
   } : ratio <= 1.5 ? {
-    label: 'Precaución',
+    nivel: 2,
+    label: 'Subió la carga',
     color: cbColors.amber,
     text: 'La carga subió más rápido de lo habitual. Vale la pena vigilar la recuperación antes de seguir subiendo volumen o intensidad.'
   } : {
-    label: 'Riesgo alto',
+    nivel: 3,
+    label: 'Subió mucho la carga',
     color: cbColors.red,
-    text: 'Pico de carga marcado respecto al promedio reciente — la evidencia asocia esta zona con mayor riesgo de lesión. Considera bajar volumen esta semana.'
+    text: 'La carga subió mucho frente a su promedio reciente. Revisa cómo se está recuperando antes de subir más.'
   };
-  const lastAcwr = acwrData.length ? acwrData[acwrData.length - 1].y : null;
+  const puntos = serie => serie.filter(p => p.valor != null).map(p => ({
+    x: 'S' + p.w,
+    y: p.valor
+  }));
+  const acwrData = puntos(carga.srpe);
+  const acwrActual = carga.srpeActual;
+  const lastAcwr = acwrActual ? acwrActual.valor : null;
   const acwrZone = lastAcwr == null ? null : classifyAcwrZone(lastAcwr);
-  // Mismo cálculo que arriba pero usando tonelaje (peso × reps) en vez de carga sRPE --
-  // dos señales independientes: carga interna (percibida) vs. carga externa (mecánica).
-  const tonnageAcwrData = [];
-  for (let w = 4; w <= maxWeek; w++) {
-    let sum = 0;
-    for (let k = w - 3; k <= w; k++) sum += (byWeek[k] && byWeek[k].tonnage) || 0;
-    const chronic = sum / 4;
-    const acute = (byWeek[w] && byWeek[w].tonnage) || 0;
-    if (chronic > 0) tonnageAcwrData.push({
-      x: 'S' + w,
-      y: Math.round(acute / chronic * 100) / 100
-    });
-  }
-  const lastTonnageAcwr = tonnageAcwrData.length ? tonnageAcwrData[tonnageAcwrData.length - 1].y : null;
+  // Sesiones que hizo pero sin RPE o sin minutos, en las semanas que usa el cálculo.
+  const huecos = Object.keys(carga.sem).map(Number).sort((a, b) => a - b).filter(w => w > maxWeek - 5 && carga.sem[w].olvidadas);
+  const textoHuecos = huecos.map(w => (w < 1 ? 'programa anterior' : 'semana ' + w) + ': ' + carga.sem[w].olvidadas).join(', ');
+  const cargaPorSemana = Object.keys(carga.sem).map(Number).sort((a, b) => a - b).filter(w => w > maxWeek - 5).map(w => (w < 1 ? 'antes ' + (1 - w) : 'S' + w) + ' ' + (carga.sem[w].faltan && !carga.sem[w].load ? 'sin dato' : (carga.sem[w].faltan ? 'al menos ' : '') + Math.round(carga.sem[w].load).toLocaleString('es-MX'))).join(' · ');
+  // Mismo cálculo con tonelaje (peso × reps): carga externa, no depende del RPE.
+  const tonnageAcwrData = puntos(carga.tonelaje);
+  const tonnageActual = carga.tonelajeActual;
+  const lastTonnageAcwr = tonnageActual ? tonnageActual.valor : null;
   const tonnageAcwrZone = lastTonnageAcwr == null ? null : classifyAcwrZone(lastTonnageAcwr);
+  const razonTexto = a => (a.alMenos ? '≥' : '') + a.valor.toFixed(2);
+  const razonSemana = a => 'Semana ' + a.w + (a.alMenos ? ', todavía incompleta' : a.w === maxWeek ? '' : ', la última completa') + '. ';
+  // Cardio registrado al terminar la sesión.
+  const cardioSem = {};
+  logs.forEach(l => {
+    if (l.week_number == null || !l.cardio_min) return;
+    const c = cardioSem[l.week_number] = cardioSem[l.week_number] || { min: 0, rpe: [] };
+    c.min += Number(l.cardio_min);
+    if (l.cardio_rpe != null) c.rpe.push(Number(l.cardio_rpe));
+  });
+  const cardioWeeks = Object.keys(cardioSem).map(Number).sort((a, b) => a - b);
   const tonnageData = weeks.map(w => ({
     x: 'S' + w,
     y: Math.round(byWeek[w].tonnage)
@@ -4905,10 +4912,12 @@ function DTAnaliticaSupa({
     label: 'Muy baja',
     color: cbColors.red
   };
-  const lastW = weeks[weeks.length - 1],
-    prevW = weeks[weeks.length - 2];
-  const lastTon = byWeek[lastW].tonnage,
-    prevTon = prevW != null ? byWeek[prevW].tonnage : null;
+  const lastW = weeks[weeks.length - 1];
+  const lastTon = byWeek[lastW].tonnage;
+  // La semana a medias no se compara con una completa.
+  const [cmpW, cmpPrevW] = cbSemanasComparables(program, logs, weeks);
+  const cmpTon = cmpW != null ? byWeek[cmpW].tonnage : null,
+    prevTon = cmpPrevW != null ? byWeek[cmpPrevW].tonnage : null;
   const plannedSessions = program.daysPerWeek * weeks.length;
   // ── Adherencia semanal: sesiones únicas registradas vs planeadas (se reutiliza abajo
   // tanto en su propia tarjeta como en el resumen de revisión) ──
@@ -4928,7 +4937,9 @@ function DTAnaliticaSupa({
       pct: Math.min(100, Math.round(done / planned * 100))
     });
   }
-  const avgAdherence = adherenceRows.length ? Math.round(adherenceRows.reduce((a, r) => a + r.pct, 0) / adherenceRows.length) : 0;
+  // El promedio usa semanas completas; la que va en curso se ve en su barra. En la primera semana aún no hay promedio.
+  const adherenceDone = adherenceRows.filter(r => cbSemanaCompleta(program, logs, r.w));
+  const avgAdherence = adherenceDone.length ? Math.round(adherenceDone.reduce((a, r) => a + r.pct, 0) / adherenceDone.length) : null;
   const adherenceColorOf = pct => pct >= 100 ? cbColors.emerald500 : pct >= 50 ? '#F59E0B' : '#EF4444';
   // ── Récords personales por ejercicio (mejor peso y mejor e1RM) -- igual, se reutiliza
   // tanto en su tarjeta como en el resumen ──
@@ -5090,7 +5101,7 @@ function DTAnaliticaSupa({
     tone: 'success',
     text: prThisWeek.length + ' récord' + (prThisWeek.length > 1 ? 'es' : '') + ' personal' + (prThisWeek.length > 1 ? 'es' : '') + ' esta semana: ' + prThisWeek.map(([name]) => name).join(', ')
   });
-  if (avgAdherence < 60) highlights.push({
+  if (avgAdherence != null && avgAdherence < 60) highlights.push({
     icon: 'alerta',
     tone: 'error',
     text: 'Adherencia baja: ' + avgAdherence + '% promedio de sesiones completadas vs. planeadas.'
@@ -5100,26 +5111,31 @@ function DTAnaliticaSupa({
     text: 'Buena adherencia: ' + avgAdherence + '% promedio de sesiones completadas.'
   });
   if (prevTon != null && prevTon > 0) {
-    const tonChangePct = Math.round((lastTon - prevTon) / prevTon * 100);
+    const tonChangePct = Math.round((cmpTon - prevTon) / prevTon * 100);
     if (tonChangePct <= -15) highlights.push({
       icon: 'progreso',
       tone: 'warning',
-      text: 'El tonelaje bajó ' + Math.abs(tonChangePct) + '% vs. la semana pasada.'
+      text: 'El tonelaje bajó ' + Math.abs(tonChangePct) + '% en la semana ' + cmpW + ' vs. la ' + cmpPrevW + '.'
     });else if (tonChangePct >= 15) highlights.push({
       icon: 'progreso',
       tone: 'success',
-      text: 'El tonelaje subió ' + tonChangePct + '% vs. la semana pasada.'
+      text: 'El tonelaje subió ' + tonChangePct + '% en la semana ' + cmpW + ' vs. la ' + cmpPrevW + '.'
     });
   }
-  if (acwrZone && (acwrZone.label.includes('Precaución') || acwrZone.label.includes('Riesgo alto'))) highlights.push({
+  if (acwrZone && acwrZone.nivel >= 2) highlights.push({
     icon: 'alerta',
-    tone: acwrZone.label.includes('Riesgo alto') ? 'error' : 'warning',
-    text: 'Carga aguda:crónica (sRPE) en ' + acwrZone.label + ' (' + lastAcwr.toFixed(2) + ').'
+    tone: acwrZone.nivel === 3 ? 'error' : 'warning',
+    text: acwrZone.label + ' por RPE (' + razonTexto(acwrActual) + ' veces su promedio, semana ' + acwrActual.w + ').'
   });
-  if (tonnageAcwrZone && (tonnageAcwrZone.label.includes('Precaución') || tonnageAcwrZone.label.includes('Riesgo alto'))) highlights.push({
+  if (tonnageAcwrZone && tonnageAcwrZone.nivel >= 2) highlights.push({
     icon: 'alerta',
-    tone: tonnageAcwrZone.label.includes('Riesgo alto') ? 'error' : 'warning',
-    text: 'Tonelaje aguda:crónica en ' + tonnageAcwrZone.label + ' (' + lastTonnageAcwr.toFixed(2) + ').'
+    tone: tonnageAcwrZone.nivel === 3 ? 'error' : 'warning',
+    text: tonnageAcwrZone.label + ' por tonelaje (' + razonTexto(tonnageActual) + ' veces su promedio, semana ' + tonnageActual.w + ').'
+  });
+  if (huecos.length) highlights.push({
+    icon: 'alerta',
+    tone: 'warning',
+    text: 'Sesiones sin RPE o sin minutos (' + textoHuecos + '). No cuentan como cero.'
   });
   if (readinessZone && (readinessZone.label.includes('Reducida') || readinessZone.label.includes('baja'))) highlights.push({
     icon: 'alerta',
@@ -5210,8 +5226,8 @@ function DTAnaliticaSupa({
         margin: 0
       }
     }, "Adherencia semanal"), /*#__PURE__*/React.createElement(Badge, {
-      tone: avgAdherence >= 85 ? 'success' : avgAdherence >= 60 ? 'warning' : 'error'
-    }, avgAdherence, "% promedio")), /*#__PURE__*/React.createElement("div", {
+      tone: avgAdherence == null ? 'neutral' : avgAdherence >= 85 ? 'success' : avgAdherence >= 60 ? 'warning' : 'error'
+    }, avgAdherence == null ? 'Primera semana en curso' : avgAdherence + '% promedio')), /*#__PURE__*/React.createElement("div", {
       style: {
         display: 'flex',
         flexDirection: 'column',
@@ -5476,7 +5492,7 @@ function DTAnaliticaSupa({
       margin: 0
     }
   }, "Tonelaje por semana"), prevTon != null ? /*#__PURE__*/React.createElement(Delta, {
-    now: lastTon,
+    now: cmpTon,
     prev: prevTon,
     unit: " kg"
   }) : null), /*#__PURE__*/React.createElement(BarChart, {
@@ -5517,7 +5533,47 @@ function DTAnaliticaSupa({
       color: cbColors.zinc500,
       marginTop: 6
     }
-  }, "Percepci\xF3n de esfuerzo promedio al terminar cada sesi\xF3n (1-10). Si sube de forma sostenida sin que cambie el volumen o tonelaje, puede ser se\xF1al de fatiga acumulada \u2014 vale la pena revisarlo antes de la siguiente semana.")) : null, acwrZone ? /*#__PURE__*/React.createElement(Card, {
+  }, "Percepci\xF3n de esfuerzo promedio al terminar cada sesi\xF3n (1-10). Si sube de forma sostenida sin que cambie el volumen o tonelaje, puede ser se\xF1al de fatiga acumulada \u2014 vale la pena revisarlo antes de la siguiente semana.")) : null, cardioWeeks.length ? /*#__PURE__*/React.createElement(Card, {
+    pad: 16
+  }, /*#__PURE__*/React.createElement(SectionTitle, null, "Cardio por semana"), /*#__PURE__*/React.createElement(BarChart, {
+    data: cardioWeeks.map(w => ({
+      x: 'S' + w,
+      y: cardioSem[w].min
+    })),
+    color: cbColors.blue,
+    yFmt: v => Math.round(v) + ' min'
+  }), /*#__PURE__*/React.createElement("div", {
+    style: {
+      fontSize: 11.5,
+      color: cbColors.zinc500,
+      marginTop: 6
+    }
+  }, "Minutos de cardio que anot\xF3 al terminar. ", cardioWeeks.some(w => cardioSem[w].rpe.length) ? 'Esfuerzo promedio: ' + cardioWeeks.filter(w => cardioSem[w].rpe.length).map(w => 'S' + w + ' ' + Math.round(cardioSem[w].rpe.reduce((a, b) => a + b, 0) / cardioSem[w].rpe.length * 10) / 10).join(' · ') + '. ' : '', "Se muestra aparte y no se suma a la carga de la sesi\xF3n, para no contarlo dos veces.")) : null, !acwrZone && acwrActual && acwrActual.motivo === 'faltan' ? /*#__PURE__*/React.createElement(Card, {
+    pad: 16
+  }, /*#__PURE__*/React.createElement(SectionTitle, null, "Carga aguda:cr\xF3nica (ACWR)"), /*#__PURE__*/React.createElement("div", {
+    style: {
+      fontWeight: 700,
+      fontSize: 15,
+      color: cbColors.zinc800
+    }
+  }, "Faltan datos"), /*#__PURE__*/React.createElement("div", {
+    style: {
+      fontSize: 13,
+      color: cbColors.zinc600,
+      marginTop: 4
+    }
+  }, "Hay sesiones sin RPE o sin minutos (", textoHuecos, "). Con ese hueco la comparaci\xF3n saldr\xEDa falsa, as\xED que no se calcula."), acwrData.length >= 2 ? /*#__PURE__*/React.createElement(LineChart, {
+    data: acwrData,
+    color: cbColors.zinc400,
+    goal: 1,
+    yFmt: v => v.toFixed(2)
+  }) : null, /*#__PURE__*/React.createElement("div", {
+    style: {
+      fontSize: 11.5,
+      color: cbColors.zinc500,
+      marginTop: 6
+    }
+  }, "Carga por semana: ", cargaPorSemana, ".")) : null, acwrZone ? /*#__PURE__*/React.createElement(Card, {
     pad: 16
   }, /*#__PURE__*/React.createElement(SectionTitle, null, "Carga aguda:cr\xF3nica (ACWR)"), /*#__PURE__*/React.createElement("div", {
     style: {
@@ -5532,7 +5588,7 @@ function DTAnaliticaSupa({
       fontWeight: 800,
       color: acwrZone.color
     }
-  }, lastAcwr.toFixed(2)), /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("div", {
+  }, razonTexto(acwrActual)), /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("div", {
     style: {
       fontWeight: 700,
       color: acwrZone.color,
@@ -5544,7 +5600,7 @@ function DTAnaliticaSupa({
       color: cbColors.zinc500,
       maxWidth: 380
     }
-  }, acwrZone.text))), acwrData.length >= 2 ? /*#__PURE__*/React.createElement(LineChart, {
+  }, razonSemana(acwrActual), acwrZone.text))), acwrData.length >= 2 ? /*#__PURE__*/React.createElement(LineChart, {
     data: acwrData,
     color: acwrZone.color,
     goal: 1,
@@ -5555,7 +5611,7 @@ function DTAnaliticaSupa({
       color: cbColors.zinc500,
       marginTop: 6
     }
-  }, "Carga = RPE de sesi\xF3n \xD7 duraci\xF3n (min). Aguda = semana actual. Cr\xF3nica = promedio de las \xFAltimas 4 semanas. La zona 0.8\u20131.3 (l\xEDnea punteada = 1.0) se asocia con menor riesgo de lesi\xF3n en la literatura deportiva.")) : null, tonnageAcwrZone ? /*#__PURE__*/React.createElement(Card, {
+  }, "Carga = RPE de sesi\xF3n \xD7 duraci\xF3n (min). Compara la semana con el promedio de las \xFAltimas 4, incluidas las del programa anterior. Dice cu\xE1nto cambi\xF3 la carga; no predice lesiones. Por semana: ", cargaPorSemana, ".")) : null, tonnageAcwrZone ? /*#__PURE__*/React.createElement(Card, {
     pad: 16
   }, /*#__PURE__*/React.createElement(SectionTitle, null, "Carga aguda:cr\xF3nica (Tonelaje)"), /*#__PURE__*/React.createElement("div", {
     style: {
@@ -5570,7 +5626,7 @@ function DTAnaliticaSupa({
       fontWeight: 800,
       color: tonnageAcwrZone.color
     }
-  }, lastTonnageAcwr.toFixed(2)), /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("div", {
+  }, razonTexto(tonnageActual)), /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("div", {
     style: {
       fontWeight: 700,
       color: tonnageAcwrZone.color,
@@ -5582,7 +5638,7 @@ function DTAnaliticaSupa({
       color: cbColors.zinc500,
       maxWidth: 380
     }
-  }, tonnageAcwrZone.text))), tonnageAcwrData.length >= 2 ? /*#__PURE__*/React.createElement(LineChart, {
+  }, razonSemana(tonnageActual), tonnageAcwrZone.text))), tonnageAcwrData.length >= 2 ? /*#__PURE__*/React.createElement(LineChart, {
     data: tonnageAcwrData,
     color: tonnageAcwrZone.color,
     goal: 1,
@@ -5593,7 +5649,7 @@ function DTAnaliticaSupa({
       color: cbColors.zinc500,
       marginTop: 6
     }
-  }, "Tonelaje = peso \xD7 reps sumado de todas las series. Aguda = semana actual. Cr\xF3nica = promedio de las \xFAltimas 4 semanas. Misma zona 0.8\u20131.3 que la carga sRPE (Gabbett 2016; Blanch & Gabbett 2016), pero mide carga externa (mec\xE1nica) en vez de percibida -- \xFAtil cuando difieren entre s\xED.")) : null, readinessZone ? /*#__PURE__*/React.createElement(Card, {
+  }, "Tonelaje = peso \xD7 reps sumado de todas las series, comparado con el promedio de las \xFAltimas 4 semanas. Mide la carga externa (mec\xE1nica) en vez de la percibida: \xFAtil cuando difieren entre s\xED. No predice lesiones.")) : null, readinessZone ? /*#__PURE__*/React.createElement(Card, {
     pad: 16
   }, /*#__PURE__*/React.createElement(SectionTitle, null, "Cuestionario de preparaci\xF3n (pre-sesi\xF3n)"), /*#__PURE__*/React.createElement("div", {
     style: {
@@ -5803,8 +5859,11 @@ function DTHistorialSupa({
   });
   const weekNums = Object.keys(tonByWeek).map(Number).sort((a, b) => a - b);
   const lastTon = weekNums.length ? tonByWeek[weekNums[weekNums.length - 1]] : null;
-  const prevTon = weekNums.length > 1 ? tonByWeek[weekNums[weekNums.length - 2]] : null;
-  const progPct = lastTon && prevTon ? Math.round((lastTon - prevTon) / prevTon * 100) : null;
+  // La semana a medias no se compara con una completa.
+  const [cmpW, cmpPrevW] = cbSemanasComparables(program, logs, weekNums);
+  const cmpTon = tonByWeek[cmpW];
+  const prevTon = tonByWeek[cmpPrevW];
+  const progPct = cmpTon && prevTon ? Math.round((cmpTon - prevTon) / prevTon * 100) : null;
   const progColor = progPct == null ? cbColors.zinc400 : progPct >= 5 ? cbColors.emerald600 : progPct >= 0 ? cbColors.amber : cbColors.red;
   const progLabel = progPct == null ? '—' : progPct > 0 ? '+' + progPct + '%' : progPct + '%';
   return /*#__PURE__*/React.createElement("div", {
@@ -8091,7 +8150,7 @@ function ProgramEditorSupa({
   // Aviso (no automático) de preparación pre-sesión -- si el último cuestionario
   // de wellness del paciente (readiness_checks) está reciente (≤3 días) y en
   // nivel reducido/muy bajo, se lo señalamos al coach aquí mismo, donde edita
-  // la sesión, para que decida si bajar RIR o quitar una serie. Nunca edita
+  // la sesión, para que decida si subir RIR o quitar una serie. Nunca edita
   // nada solo. Ver [[corbella_balance_project]] -- Larsen et al. 2021 (PeerJ,
   // autorregulación subjetiva) y Matos et al. 2019 (Front Physiol).
   const lastReadinessEntry = readiness.length ? readiness[readiness.length - 1] : null;
@@ -8132,7 +8191,7 @@ function ProgramEditorSupa({
         fontSize: 12,
         color: cbColors.zinc500
       }
-    }, "Considera bajar el RIR objetivo o quitar la \xFAltima serie accesoria de hoy. T\xFA decides -- esto no cambia nada solo."))));
+    }, "Considera subir el RIR objetivo (dejar m\xE1s repeticiones en reserva) o quitar la \xFAltima serie accesoria de hoy. T\xFA decides -- esto no cambia nada solo."))));
   })() : null;
   return /*#__PURE__*/React.createElement("div", null, readinessBanner, /*#__PURE__*/React.createElement("div", {
     style: {
