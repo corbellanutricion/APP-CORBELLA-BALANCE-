@@ -21,6 +21,7 @@ const casos = {
   'sin señal': { vence: -60, renovar: () => null, queda: true },
   'la base rechaza la llave y la renovación no llega': { vence: 3600, perfil: () => json(401, { code: 'PGRST303', message: 'JWT expired' }), renovar: () => null, queda: true },
   'la base rechaza aun con llave nueva': { vence: 3600, perfil: () => json(401, { code: 'PGRST301', message: 'JWT invalid' }), renovar: () => json(200, sesion(3600, 'nuevo')), queda: true },
+  'una lectura que nunca contesta se vuelve a pedir sola': { vence: 3600, colgada: 1, queda: true },
   'sesión anulada de verdad': { vence: -60, renovar: () => viejo('refresh_token_not_found', 'Invalid Refresh Token: Refresh Token Not Found'), queda: false },
   'cerrar sesión solo cierra este celular': { vence: 3600, cerrar: true, queda: false },
 };
@@ -31,7 +32,7 @@ const casos = {
   await Promise.all(Object.entries(casos).map(async ([nombre, c]) => {
     const ctx = await navegador.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
     ctx.setDefaultTimeout(45000);
-    let cierres = [];
+    let cierres = [], colgadas = 0, guardados = 0;
     await ctx.route('**/*', r => {
       const u = new URL(r.request().url());
       if (u.origin + '/' === APP) {
@@ -41,12 +42,15 @@ const casos = {
       if (!u.hostname.endsWith('.supabase.co')) return r.abort();
       if (r.request().method() === 'OPTIONS') return r.fulfill({ status: 204, headers: cors });
       let resp = json(200, []);
+      if (c.colgada && u.pathname === '/rest/v1/profiles' && r.request().method() === 'GET' && colgadas++ < c.colgada) return; // nunca contesta
+      if (c.colgada && r.request().method() === 'POST' && u.pathname === '/rest/v1/habit_logs') { guardados++; return new Promise(ok => setTimeout(ok, 2500)).then(() => r.fulfill(json(201, []))); }
       if (u.pathname === '/auth/v1/token') resp = c.renovar ? c.renovar() : json(500, {});
       else if (u.pathname === '/auth/v1/logout') { cierres.push(u.searchParams.get('scope')); resp = { status: 204, headers: cors }; }
       else if (u.pathname === '/auth/v1/user') resp = json(200, usuario);
       else if (u.pathname === '/rest/v1/profiles') resp = c.perfil ? c.perfil() : json(200, [{ full_name: 'Paciente Prueba', role: 'patient' }]);
       return resp ? r.fulfill(resp) : r.abort('internetdisconnected');
     });
+    if (c.colgada) await ctx.addInitScript(() => { window.CB_LIMITE_LECTURA = 700; });
     await ctx.addInitScript(([k, v]) => { if (!sessionStorage.puesta) { sessionStorage.puesta = 1; localStorage.setItem(k, v); localStorage.setItem('cb_last_role', 'patient'); } }, [LLAVE, JSON.stringify(sesion(c.vence, 'original'))]);
     const p = await ctx.newPage();
     p.on('dialog', d => d.accept());
@@ -57,6 +61,11 @@ const casos = {
       if (c.cerrar) {
         await p.getByRole('button', { name: 'Cerrar sesión' }).click();
         await login.waitFor();
+      }
+      if (c.colgada) {
+        // Un guardado lento no se corta ni se manda dos veces.
+        const e = await p.evaluate(async () => (await CB_SUPA.from('habit_logs').insert({ done: true })).error);
+        if (e || guardados !== 1 || colgadas < 2) throw new Error(`guardado: ${JSON.stringify(e)} × ${guardados}, lecturas: ${colgadas}`);
       }
       await p.waitForTimeout(300);
       const guardada = await p.evaluate(k => !!localStorage.getItem(k), LLAVE), pideEntrar = await login.isVisible();

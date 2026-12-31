@@ -1435,11 +1435,16 @@ function TextInput(props) {
   }));
 }
 function NumInput(props) {
+  // En una casilla angosta el margen normal más las flechitas de la computadora no dejaban lugar
+  // para el número ("30" se veía "3"): menos margen y sin flechitas (se escribe, o hay − y +).
+  const angosta = props.style && props.style.width < 80 && !props.style.padding;
   return /*#__PURE__*/React.createElement("input", _extends({
-    type: "number"
+    type: "number",
+    className: angosta ? 'cb-sin-flechas' : undefined
   }, props, {
     style: {
       ...getInputStyle(),
+      ...(angosta ? { padding: '9px 4px', textAlign: 'center' } : {}),
       ...props.style
     }
   }));
@@ -2179,6 +2184,70 @@ function topFoodsFor(nutrientKey, allFoods, n) {
   return (allFoods || []).filter(f => f.category !== 'otro' && f.micros && typeof f.micros[nutrientKey] === 'number' && f.micros[nutrientKey] > 0).sort((a, b) => b.micros[nutrientKey] - a.micros[nutrientKey]).slice(0, n || 2);
 }
 const MICRO_ALERT_THRESHOLD = 70;
+/* ── Catálogo de alimentos por partes ──
+   Primero llegan los de siempre y los que la pantalla ya usa (consultas ligeras: con eso ya se
+   trabaja) y después los más de 8,000. suyos = ya llegaron los de siempre. estado: 'cargando' |
+   'completo' | 'error'. Con 'error' se sigue con lo que sí llegó, y recargar() vuelve a pedir lo que
+   falta. Nunca espera sin fin. */
+const CB_ORDEN_ES = new Intl.Collator('es');
+function cbUnirAlimentos(antes, nuevos) {
+  const porId = new Map((antes || []).map(f => [f.id, f]));
+  nuevos.forEach(f => porId.set(f.id, f));
+  return [...porId.values()].sort((a, b) => CB_ORDEN_ES.compare(a.name || '', b.name || ''));
+}
+function useCatalogoAlimentos(ids, activo = true) {
+  const [foods, setFoods] = React.useState(null); // null = todavía no llega ninguno
+  const [estado, setEstado] = React.useState('cargando');
+  const [suyos, setSuyos] = React.useState(false);
+  const vivo = React.useRef(true);
+  const sumar = nuevos => {
+    if (vivo.current && nuevos && nuevos.length) setFoods(antes => cbUnirAlimentos(antes, nuevos));
+  };
+  const recargar = async () => {
+    setEstado('cargando');
+    // Si la lista completa se bajó hace poco se usa de inmediato; lo que llegue ahora la corrige.
+    const enMemoria = window.CBS.foodsEnMemoria();
+    if (enMemoria) {
+      sumar(enMemoria);
+      setSuyos(true);
+    }
+    const [base, usados] = await Promise.all([
+      window.CBS.loadBaseFoods().then(r => {
+        sumar(r.data);
+        if (vivo.current && !r.error) setSuyos(true);
+        return r;
+      }),
+      window.CBS.loadFoodsByIds(ids).then(r => { sumar(r.data); return r; })
+    ]);
+    const r = base.error && !enMemoria ? base : await window.CBS.loadFoods();
+    sumar([...r.data, ...base.data, ...usados.data]);
+    if (vivo.current) {
+      if (!r.error) setFoods(antes => antes || []); // catálogo vacío: ya no está cargando
+      setEstado(r.error ? 'error' : 'completo');
+    }
+    return r;
+  };
+  React.useEffect(() => {
+    vivo.current = true;
+    if (activo) recargar();
+    return () => { vivo.current = false; };
+  }, []);
+  return { foods, suyos, estado, sumar, recargar };
+}
+// Qué falta del catálogo, con botón para volver a pedirlo. Con todo cargado no se ve.
+function AvisoCatalogo({ catalogo, style }) {
+  const { suyos, estado, recargar } = catalogo;
+  if (estado === 'completo') return null;
+  const error = estado === 'error';
+  return React.createElement("div", {
+    role: 'status',
+    style: { display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', fontSize: 12.5, marginTop: 6, color: error ? cbColors.red700 : cbColors.zinc500, ...style }
+  }, React.createElement("span", null, error ? suyos ? 'Tus alimentos sí cargaron. Faltan los de la base USDA.' : 'No se pudo cargar tu catálogo. Puede ser la conexión.' : suyos ? 'Ya puedes usar tus alimentos. Los de la base USDA siguen cargando…' : 'Cargando tu catálogo…'), error ? React.createElement(Btn, {
+    size: 'sm',
+    variant: 'outline',
+    onClick: () => recargar()
+  }, "Reintentar") : null);
+}
 function MicroAlert({
   micros,
   targets,
