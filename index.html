@@ -273,6 +273,56 @@
           nutritionIds: new Set((n.data || []).map(r => r.patient_id)),
         };
       },
+      // Semana del paciente: lo de TODOS los pacientes en una consulta por tabla (no una por
+      // paciente). Si alguna falla se regresa { error }: "no se pudo leer" nunca debe verse
+      // como "el paciente no registró nada".
+      // Días con foto de progreso, solo las fechas. Aparte de getCoachWeek para que una falla aquí no tumbe la semana.
+      async listPhotoDates(patientIds, from) {
+        let out = [];
+        for (let start = 0; ; start += 1000) {
+          const { data, error } = await window.CB_SUPA.from('progress_photos').select('id, patient_id, date').in('patient_id', patientIds).gte('date', from).order('id').range(start, start + 999);
+          if (error) return { error: error.message, data: null };
+          out = out.concat(data || []);
+          if (!data || data.length < 1000) return { error: null, data: out };
+        }
+      },
+      async getCoachWeek(patientIds, from) {
+        const all = async (table, sel, order, tweak, key, ids) => {
+          const list = ids || patientIds;
+          let out = [];
+          for (let i = 0; i < list.length; i += 50) {
+            for (let start = 0; ; start += 1000) {
+              let q = window.CB_SUPA.from(table).select(sel).in(key || 'patient_id', list.slice(i, i + 50));
+              if (tweak) q = tweak(q);
+              order.forEach(k => { q = q.order(k); });
+              const { data, error } = await q.range(start, start + 999);
+              if (error) throw new Error(table + ': ' + error.message);
+              out = out.concat(data || []);
+              if (!data || data.length < 1000) break;
+            }
+          }
+          return out;
+        };
+        const since = k => q => q.gte(k, from);
+        const active = q => q.eq('status', 'active');
+        try {
+          const [programs, workouts, plans, meals, weights, habits, habitLogs, readiness, checkins] = await Promise.all([
+            all('programs', 'id, patient_id, days_per_week, weeks_total, start_date', ['id'], active),
+            all('workout_logs', 'id, patient_id, program_id, program_day_id, date, session_rpe, duration_min, notes, program_days(name), set_logs(weight_kg, reps)', ['id'], since('date')),
+            all('nutrition_plans', 'id, patient_id, start_date', ['id'], active),
+            all('nutrition_logs', 'id, patient_id, date, meal_name, plan_meal_id', ['id'], since('date')),
+            all('body_metrics', 'id, patient_id, date, value', ['id'], q => q.eq('type', 'weight').gte('date', from)),
+            all('habit_assignments', 'id, patient_id, habits(name, type, target)', ['id'], q => q.eq('active', true)),
+            all('habit_logs', 'habit_assignment_id, patient_id, date, value, done', ['habit_assignment_id', 'date'], since('date')),
+            all('readiness_checks', 'patient_id, date, total, sleep, energy, soreness, nutrition, mood', ['patient_id', 'date'], since('date')),
+            all('checkins', 'id, patient_id, week_number, week_date, status, weight, patient_difficult, patient_comment, checkin_answers(question_key, value)', ['id'], since('week_date')),
+          ]);
+          const planMeals = plans.length ? await all('plan_meals', 'id, nutrition_plan_id, name', ['id'], null, 'nutrition_plan_id', plans.map(p => p.id)) : [];
+          return { error: null, data: { programs, workouts, plans, planMeals, meals, weights, habits, habitLogs, readiness, checkins } };
+        } catch (e) {
+          return { error: (e && e.message) || 'Error de conexión', data: null };
+        }
+      },
       async countRecentSessions(coachId, sinceDateISO) {
         const { count, error } = await window.CB_SUPA.from('workout_logs').select('id', { count: 'exact', head: true }).eq('coach_id', coachId).gte('date', sinceDateISO);
         return error ? 0 : (count || 0);

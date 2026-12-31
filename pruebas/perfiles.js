@@ -115,6 +115,20 @@ const pruebas = {
     igual(await p.getByRole('tab', { name: 'Atleta' }).count(), 0, 'no se enciende para otra persona');
   },
 
+  async 'coach: híbrido trae velocidad, pruebas y competencias, sin la pestaña Atleta'(abrir) {
+    const p = await comoCoach(abrir, 'Mariana López');
+    await p.getByRole('tab', { name: 'Progreso' }).click(); await p.getByText('Batería de pruebas físicas').waitFor();
+    await entreno(p);
+    igual(await p.getByRole('tab', { name: 'Atleta' }).count(), 0, 'pestaña Atleta');
+    await editar(p); await p.getByText('Zona de velocidad (VBT)').waitFor();
+    igual(await p.getByRole('button', { name: 'Usar velocidad de barra (VBT)' }).count(), 0, 'sin enlace: ya está puesta');
+    await irA(p, 'Cancelar');
+    await sub(p, 'Calendario'); await p.getByText('Calendario deportivo').waitFor();
+    await sub(p, 'Dosificación'); await p.getByText(/Periodización macro/).waitFor();
+    await p.getByRole('button', { name: /^Perfil:/ }).click();
+    igual(await Promise.all(['Velocidad de barra', 'Competencias y fases', 'Pruebas físicas', 'Perfil del atleta'].map(n => guarda(p, n).getAttribute('aria-checked'))), ['true', 'true', 'true', 'false'], 'interruptores');
+  },
+
   async 'coach: lo que ya tiene datos se ve aunque el perfil no lo incluya'(abrir) {
     const p = await comoCoach(abrir, 'Diego Ramírez', "const T = __T; T.fitness_test_results.push({ id: 'r', patient_id: 'p2', test_id: 'cmj', test_date: '2026-01-05', value: 40 }); T.sport_events.push({ id: 's', patient_id: 'p2', name: 'Carrera', event_date: '2027-03-01', event_type: 'competencia', notes: '' }); T.athlete_profiles.push({ patient_id: 'p2', fuerza: 4 }); T.program_exercises.filter(e => e.program_day_id.startsWith('pr1') && e.exercise_id === 'e0').forEach(e => { e.velocity_zone = 'potencia'; });");
     await p.getByRole('tab', { name: 'Progreso' }).click(); await p.getByText('Batería de pruebas físicas').waitFor(); await p.getByText(/40 cm/).waitFor();

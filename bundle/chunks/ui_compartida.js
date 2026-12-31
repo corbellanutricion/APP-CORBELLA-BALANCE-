@@ -3108,8 +3108,8 @@ const avisosTecnica = ({ technique, fase, nivel, exerciseId, load }) => {
    dolencias, tonelaje) es de todos y no pasa por aquí. */
 const CB_PERFILES = {
   hipertrofia: { nombre: 'Hipertrofia y salud', que: 'Series por músculo, carga, RIR y RPE.', extras: [] },
-  hibrido: { nombre: 'Híbrido', que: 'Lo de hipertrofia, más preparación física, pruebas y competencias.', extras: ['pruebas', 'competencias'] },
-  rendimiento: { nombre: 'Alto rendimiento', que: 'Preparación física completa, con velocidad de barra y perfil del atleta.', extras: ['pruebas', 'competencias', 'velocidad', 'atleta'] }
+  hibrido: { nombre: 'Híbrido', que: 'Lo de hipertrofia, más preparación física, velocidad de barra, pruebas y competencias.', extras: ['pruebas', 'competencias', 'velocidad'] },
+  rendimiento: { nombre: 'Alto rendimiento', que: 'Preparación física todos los días, con todo lo anterior y el perfil del atleta.', extras: ['pruebas', 'competencias', 'velocidad', 'atleta'] }
 };
 const cbPerfil = goal => CB_PERFILES[goal] || CB_PERFILES.hipertrofia;
 const cbPerfilIncluye = (goal, extra) => cbPerfil(goal).extras.includes(extra);
