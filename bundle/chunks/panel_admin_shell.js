@@ -1164,12 +1164,13 @@ function AdmClientes({
 /* ── Constructor de menús (manual, desde alimentos) ── */
 function MenuBuilder({
   initial,
-  foods,
+  catalogo: delPadre,
   onClose,
   onSaved,
   planEq
 }) {
-  const [ownFoods, setOwnFoods] = React.useState(null);
+  const propio = useCatalogoAlimentos([], !delPadre);
+  const catalogo = delPadre || propio;
   const [m, setM] = React.useState(() => initial && initial.id ? {
     id: initial.id,
     name: initial.name,
@@ -1196,9 +1197,6 @@ function MenuBuilder({
   // de un jalón cada vez.
   const [itemFilters, setItemFilters] = React.useState({});
   const imgFileRef = React.useRef(null);
-  React.useEffect(() => {
-    if (!foods || !foods.length) window.CBS.listFoods().then(setOwnFoods);
-  }, []);
   const uploadImage = e => {
     const file = e.target.files && e.target.files[0];
     if (!file) return;
@@ -1228,7 +1226,8 @@ function MenuBuilder({
     img.src = URL.createObjectURL(file);
     e.target.value = '';
   };
-  const safefoods = (foods && foods.length ? foods : ownFoods) || [];
+  // Los alimentos que el menú ya trae se conocen desde antes, aunque el catálogo siga cargando.
+  const safefoods = React.useMemo(() => catalogo.suyos && catalogo.foods ? cbUnirAlimentos((initial && initial.items || []).filter(it => it.food).map(it => ({ ...it.food, id: it.foodId })), catalogo.foods) : [], [catalogo.foods, catalogo.suyos]);
   if (!safefoods.length) return /*#__PURE__*/React.createElement(Modal, {
     title: "Nuevo men\xFA",
     onClose: onClose,
@@ -1242,7 +1241,10 @@ function MenuBuilder({
       textAlign: 'center',
       color: cbColors.zinc400
     }
-  }, "Cargando alimentos\u2026"));
+  }, /*#__PURE__*/React.createElement(AvisoCatalogo, {
+    catalogo: catalogo,
+    style: { justifyContent: 'center', fontSize: 14 }
+  })));
   const foodMacro = (foodId, qty) => {
     const f = CB.byId(safefoods, foodId);
     if (!f) return {
@@ -1652,7 +1654,9 @@ function MenuBuilder({
     style: {
       marginTop: 10
     }
-  }, "+ A\xF1adir alimento"), /*#__PURE__*/React.createElement("div", {
+  }, "+ A\xF1adir alimento"), /*#__PURE__*/React.createElement(AvisoCatalogo, {
+    catalogo: catalogo
+  }), /*#__PURE__*/React.createElement("div", {
     style: {
       marginTop: 14,
       background: cbColors.emerald50,
@@ -1837,7 +1841,10 @@ function BulkMenuGenerator({
         };
         const newId = window.CBS._newId('f');
         const { error: foodErr } = await window.CB_SUPA.from('foods').insert({ id: newId, name: u.name, category: 'otro', kcal: per100.kcal, protein: per100.protein, carbs: per100.carbs, fat: per100.fat, base_unit: 'g' });
-        if (!foodErr) items.push({ foodId: newId, qty: u.qty_g });
+        if (!foodErr) {
+          items.push({ foodId: newId, qty: u.qty_g });
+          window.CBS.forgetFoods();
+        }
       }
       if (!items.length) {
         saved.push({ description: r.description, ok: false, error: 'Ningún ingrediente utilizable.' });
@@ -1936,7 +1943,8 @@ function AdmCatalogNutricion({
   refresh
 }) {
   const [tab, setTab] = React.useState('menus');
-  const [foods, setFoods] = React.useState(null);
+  const catalogo = useCatalogoAlimentos([]);
+  const foods = catalogo.foods;
   const [menus, setMenus] = React.useState(null);
   const [foodForm, setFoodForm] = React.useState(null);
   const [menuForm, setMenuForm] = React.useState(null);
@@ -1957,10 +1965,8 @@ function AdmCatalogNutricion({
     const matchSlot = menuSlot === 'todos' || m.slot === menuSlot;
     return matchSearch && matchSlot;
   });
-  const loadFoods = async () => setFoods(await window.CBS.listFoods());
   const loadMenus = async () => setMenus(await window.CBS.listMenus());
   React.useEffect(() => {
-    loadFoods();
     loadMenus();
   }, []);
   // Renombrar un menú sin abrir el editor completo -- reenvía TODOS sus campos
@@ -1993,15 +1999,17 @@ function AdmCatalogNutricion({
       setErr(res.error);
       return;
     }
+    if (foodForm.id) window.CBS.loadFoodsByIds([foodForm.id]).then(r => catalogo.sumar(r.data)); // se ve de inmediato
     setFoodForm(null);
-    loadFoods();
+    catalogo.recargar();
     refresh();
   };
   const menuSaved = () => {
     loadMenus();
     refresh();
   };
-  const loading = foods === null || menus === null;
+  // Cada pestaña espera solo lo suyo: antes los menús no salían hasta que bajaban los 8,000 alimentos.
+  const loading = tab === 'menus' ? menus === null : foods === null;
   return /*#__PURE__*/React.createElement("div", {
     "data-screen-label": "Admin \xB7 Nutrici\xF3n (cat\xE1logo)"
   }, /*#__PURE__*/React.createElement(PageHead, {
@@ -2021,7 +2029,7 @@ function AdmCatalogNutricion({
       label: 'Menús (' + (menus ? menus.length : '…') + ')'
     }, {
       id: 'alimentos',
-      label: 'Alimentos (' + (foods ? foods.length : '…') + ')'
+      label: 'Alimentos (' + (catalogo.estado === 'cargando' || !foods ? '…' : foods.length) + ')'
     }],
     active: tab,
     onChange: setTab,
@@ -2037,7 +2045,10 @@ function AdmCatalogNutricion({
       color: cbColors.zinc400,
       fontSize: 13.5
     }
-  }, "Cargando\u2026") : tab === 'menus' ? /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("div", {
+  }, tab === 'menus' ? "Cargando\u2026" : /*#__PURE__*/React.createElement(AvisoCatalogo, {
+    catalogo: catalogo,
+    style: { justifyContent: 'center', fontSize: 14 }
+  })) : tab === 'menus' ? /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("div", {
     style: {
       display: 'flex',
       gap: 10,
@@ -2206,7 +2217,10 @@ function AdmCatalogNutricion({
       fontSize: 12,
       color: cbColors.zinc400
     }
-  }, foodsFiltered.length, " alimentos")), /*#__PURE__*/React.createElement("div", {
+  }, foodsFiltered.length, " alimentos"), /*#__PURE__*/React.createElement(AvisoCatalogo, {
+    catalogo: catalogo,
+    style: { flexBasis: '100%', marginTop: 0 }
+  })), /*#__PURE__*/React.createElement("div", {
     style: {
       overflowX: 'auto'
     }
@@ -2410,12 +2424,15 @@ function AdmCatalogNutricion({
     }
   }, err) : null) : null, menuForm ? /*#__PURE__*/React.createElement(MenuBuilder, {
     initial: menuForm,
-    foods: foods,
+    catalogo: catalogo,
     onClose: () => setMenuForm(null),
     onSaved: menuSaved
   }) : null, bulkGen ? /*#__PURE__*/React.createElement(BulkMenuGenerator, {
     onClose: () => setBulkGen(false),
-    onDone: menuSaved
+    onDone: () => {
+      menuSaved();
+      catalogo.recargar(); // pudo crear alimentos nuevos
+    }
   }) : null);
 }
 

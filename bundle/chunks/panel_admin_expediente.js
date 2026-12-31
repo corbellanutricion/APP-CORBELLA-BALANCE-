@@ -800,7 +800,10 @@ function PlanEditor({
   const [addingTo, setAddingTo] = React.useState(null);
   const [adjustOpt, setAdjustOpt] = React.useState(null); // { mealIdx, optIdx, menu, customItems }
   const [showExclusions, setShowExclusions] = React.useState(false);
-  const [allFoods, setAllFoods] = React.useState(null); // catálogo completo, se carga solo al abrir "Ajustar"
+  // Lo que ya llegó del catálogo: primero los alimentos de siempre y los de este plan, luego todos.
+  const catalogo = useCatalogoAlimentos((plan.meals || []).flatMap(m => (m.options || []).flatMap(o => (o && o.customItems || []).map(ci => ci.foodId))));
+  const allFoods = catalogo.foods;
+  const [comboMeal, setComboMeal] = React.useState(null); // tiempo de comida que espera el catálogo para "Nueva combinación"
   // Filtro por grupo + búsqueda para "agregar cualquier alimento de tu catálogo" en
   // el panel de Ajustar -- mismo patrón que el selector de ejercicios y el de
   // MenuBuilder, para no mostrar los 204 alimentos de un jalón.
@@ -813,7 +816,6 @@ function PlanEditor({
   React.useEffect(() => {
     window.CBS.listMenus().then(setMenus);
     window.CBS.listMenuExclusions(client.id).then(setExclusions);
-    window.CBS.listFoods().then(setAllFoods);
     window.CBS.getClinicalRecord(client.id).then(rec => setAlergiasTxt((rec && rec.dieteticos && rec.dieteticos.alergias_alimentarias || '').trim())).catch(() => setAlergiasTxt(''));
     if (plan.id && plan.meals && plan.meals.length) {
       plan.meals.forEach(m => {
@@ -897,6 +899,19 @@ function PlanEditor({
   };
   const pctSum = (calc.pctP || 0) + (calc.pctC || 0) + (calc.pctF || 0);
   const menuById = id => menus.find(m => m.id === id);
+  // Alimentos agregados con "Ajustar" que todavía no llegan: sin ellos esas opciones salen con menos
+  // kcal, y no se pueden comparar con sus alergias.
+  const alimentosSinCargar = catalogo.estado === 'completo' ? 0 : (() => {
+    const faltan = new Set();
+    (p.meals || []).forEach(m => (m.options || []).forEach(o => {
+      const deReceta = o && (menuById(optId(o)) || {}).items || [];
+      (o && o.customItems || []).forEach(ci => {
+        if (!deReceta.some(it => it.foodId === ci.foodId)) faltan.add(ci.foodId);
+      });
+    }));
+    if (faltan.size) (allFoods || []).forEach(f => faltan.delete(f.id));
+    return faltan.size;
+  })();
   const choquesAlergia = alergiasTxt ? cbChoquesAlergia(alergiasTxt, p.meals, menus, allFoods) : [];
   const addMicros = (dst, food, factor) => {
     if (!food || !food.micros) return;
@@ -1034,10 +1049,14 @@ function PlanEditor({
     const eq = mealEq[mm.id] || mealEq[mm.name] || {};
     const requiredGroups = EQ_GROUPS.filter(g => parseFloat(eq[g.key]) > 0);
     if (!requiredGroups.length) return alert('Primero asígnale porciones a esta comida en "Equivalentes".');
+    // Esta sí elige entre TODOS los alimentos: si faltan, se esperan (con límite) o se avisa.
     let foodsCatalog = allFoods;
-    if (!foodsCatalog) {
-      foodsCatalog = await window.CBS.listFoods();
-      setAllFoods(foodsCatalog);
+    if (catalogo.estado !== 'completo') {
+      setComboMeal(mm.id || mealIdx);
+      const res = await catalogo.recargar();
+      setComboMeal(null);
+      if (res.error) return alert('No se pudo cargar todo tu catálogo y para armar una combinación nueva hace falta completo. Revisa tu conexión e intenta de nuevo.');
+      foodsCatalog = res.data;
     }
 
     // Misma lógica de "el mejor de los 3 más cercanos" que ya usa el generador automático —
@@ -1166,11 +1185,13 @@ function PlanEditor({
         };
         const addIt = window.confirm('"' + u.name + '" no está en tu catálogo. La IA estimó ' + per100.kcal + ' kcal / ' + per100.protein + 'g prot / ' + per100.carbs + 'g carb / ' + per100.fat + 'g grasa por 100g.\n\n¿Agregarlo al catálogo de alimentos para usarlo en este platillo?');
         if (!addIt) continue;
-        const newId = window.CBS._newId('f');
-        const { error } = await window.CB_SUPA.from('foods').insert({ id: newId, name: u.name, category: 'otro', kcal: per100.kcal, protein: per100.protein, carbs: per100.carbs, fat: per100.fat, base_unit: 'g' });
+        const nuevo = { id: window.CBS._newId('f'), name: u.name, category: 'otro', kcal: per100.kcal, protein: per100.protein, carbs: per100.carbs, fat: per100.fat, base_unit: 'g' };
+        const { error } = await window.CB_SUPA.from('foods').insert(nuevo);
         if (error) { alert('No se pudo agregar "' + u.name + '" al catálogo: ' + error.message); continue; }
-        items.push({ foodId: newId, qty: u.qty_g });
-        setAllFoods(null);
+        items.push({ foodId: nuevo.id, qty: u.qty_g });
+        // Antes aquí se vaciaba el catálogo y nada lo volvía a pedir: "Cargando catálogo…" para siempre.
+        window.CBS.forgetFoods();
+        catalogo.sumar([nuevo]);
       }
       if (!items.length) return alert('No se pudo componer ningún ingrediente utilizable.');
       const saveRes = await window.CBS.saveMenu({ name: description.trim(), slot, items });
@@ -1196,11 +1217,6 @@ function PlanEditor({
   };
   const regenerateOption = async (mealIdx, optIdx) => {
     if (!p.kcal) return;
-    let foodsCatalog = allFoods;
-    if (!foodsCatalog) {
-      foodsCatalog = await window.CBS.listFoods();
-      setAllFoods(foodsCatalog);
-    }
     const mm = p.meals[mealIdx];
     const slot = slotOf(mm.name);
     const round5 = v => Math.round(v / 5) * 5;
@@ -1254,7 +1270,6 @@ function PlanEditor({
       const missingHere = [];
       const customItemsMap = {};
       requiredGroups.forEach(g => {
-        const candidates = (foodsCatalog || []).filter(f => norm(f.category) === norm(g.key) && f.portion_g > 0);
         const portionsN = parseFloat(eq[g.key]) || 0;
         const targetGroupKcal = portionsN * g.kcal;
 
@@ -1322,14 +1337,8 @@ function PlanEditor({
     if (!p.kcal) return alert('Primero calcula las calorías del plan en el dietocálculo.');
     if (genBusy) return; // evita que un doble clic dispare dos generaciones a la vez
     setGenBusy(true);
-    // Si el catálogo completo aún no había cargado (ej. diste clic muy rápido al abrir el
-    // plan), lo esperamos aquí — sin esto, los grupos que la receta no trae de por sí
-    // (como la fruta) podían quedar vacíos en silencio por no tener de dónde tomarlos.
-    let foodsCatalog = allFoods;
-    if (!foodsCatalog) {
-      foodsCatalog = await window.CBS.listFoods();
-      setAllFoods(foodsCatalog);
-    }
+    // Los menús se arman solo con los alimentos que cada receta ya trae: no hay que esperar al
+    // catálogo (antes se esperaba, y si no llegaba el botón se quedaba en "Generando" sin fin).
     // Compara categorías sin importar mayúsculas/acentos — evita que una diferencia de
     // captura (ej. "Proteína" vs "proteina") rompa el emparejamiento en silencio.
     const norm = s => (s || '').toString().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
@@ -1374,14 +1383,6 @@ function PlanEditor({
       }).filter(Boolean).sort((a, b) => a.missingGroupsCount - b.missingGroupsCount || a.score - b.score).slice(0, 5);
       const requiredGroups = requiredGroupsEarly;
 
-      // Candidatos del catálogo por grupo — se calculan UNA sola vez por comida (no una
-      // vez por cada una de las 5 opciones), y son los MISMOS sin importar qué receta se
-      // esté personalizando. Simplifica la lógica anterior (que primero intentaba reusar
-      // un alimento de la receta original) — menos ramas, menos lugares donde algo falle.
-      const candidatesByGroup = {};
-      requiredGroups.forEach(g => {
-        candidatesByGroup[g.key] = (foodsCatalog || []).filter(f => norm(f.category) === norm(g.key) && f.portion_g > 0);
-      });
       const options = pool.map((x, xi) => {
         if (!requiredGroups.length) return {
           id: x.id,
@@ -1395,7 +1396,6 @@ function PlanEditor({
         const trace = [];
         const customItemsMap = {}; // foodId -> qty acumulada (defensivo por si dos grupos tocaran el mismo id)
         requiredGroups.forEach(g => {
-          const candidates = candidatesByGroup[g.key] || [];
           const portionsN = parseFloat(eq[g.key]) || 0;
           const targetGroupKcal = portionsN * g.kcal;
 
@@ -1482,7 +1482,7 @@ function PlanEditor({
     // Los avisos se retrasan un instante para que el navegador termine de pintar los
     // menús generados ANTES de congelarse con la ventana emergente — si el alert()
     // corre inmediato, puede interferir con el momento en que React guarda/muestra los datos.
-    const choquesNuevos = alergiasTxt ? cbChoquesAlergia(alergiasTxt, newMeals, menus, foodsCatalog) : [];
+    const choquesNuevos = alergiasTxt ? cbChoquesAlergia(alergiasTxt, newMeals, menus, allFoods) : [];
     setTimeout(() => {
       if (choquesNuevos.length) alert('Revisa antes de activar: el expediente dice "' + alergiasTxt + '" y estas opciones podrían chocar:\n\n' + choquesNuevos.map(c => '• ' + c).join('\n') + '\n\nNo se quitó ninguna; tú decides.');
       if (missingWarnings.length) {
@@ -1497,6 +1497,7 @@ function PlanEditor({
     }, 300);
   };
   const exportPDF = () => {
+    if (alimentosSinCargar && !window.confirm('Todavía no carga' + (alimentosSinCargar === 1 ? ' 1 alimento' : 'n ' + alimentosSinCargar + ' alimentos') + ' de este plan: el PDF saldría sin su nombre ni sus calorías.\n\n¿Exportarlo así de todos modos?')) return;
     const menuMacrosForExport = (menu, customItems) => {
       const t = {
         kcal: 0,
@@ -2272,7 +2273,7 @@ function PlanEditor({
   }, tot.kcal, " kcal"), " \xB7 P ", tot.protein, " \xB7 C ", tot.carbs, " \xB7 G ", tot.fat), /*#__PURE__*/React.createElement(MicroAlert, {
     micros: totMicros,
     targets: driTargetsFor(cage, male),
-    allFoods: allFoods
+    allFoods: catalogo.estado === 'completo' ? allFoods : null
   }), /*#__PURE__*/React.createElement(MicroPanel, {
     micros: totMicros,
     targets: driTargetsFor(cage, male),
@@ -2533,7 +2534,14 @@ function PlanEditor({
         }]
       })
     }, "+ A\xF1adir comida"))
-  }, "Comidas del d\xEDa"), alergiasTxt === null ? null : cbE("div", {
+  }, "Comidas del d\xEDa"), alimentosSinCargar && catalogo.estado === 'error' ? cbE("div", {
+    role: 'alert',
+    style: { display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', fontSize: 13, padding: '9px 13px', borderRadius: 12, marginBottom: 12, background: cbColors.amber100, color: cbColors.amber700 }
+  }, cbE("span", { style: { flex: 1, minWidth: 200 } }, alimentosSinCargar === 1 ? 'No cargó 1 alimento de este plan: sus calorías no están sumadas.' : 'No cargaron ' + alimentosSinCargar + ' alimentos de este plan: sus calorías no están sumadas.'), cbE(Btn, {
+    size: 'sm',
+    variant: 'outline',
+    onClick: () => catalogo.recargar()
+  }, "Reintentar")) : null, alergiasTxt === null ? null : cbE("div", {
     role: 'status',
     style: {
       fontSize: 13,
@@ -2549,7 +2557,7 @@ function PlanEditor({
     style: { marginTop: 6 }
   }, cbE("b", null, "Revisa estas opciones:"), choquesAlergia.map((c, i) => cbE("div", { key: i }, "• " + c))) : null, cbE("div", {
     style: { marginTop: 6, fontSize: 12 }
-  }, (choquesAlergia.length ? "" : "No encontré coincidencias. ") + "La app solo compara nombres y puede faltar alguna: revisa siempre los ingredientes.")) : "Alergias: no hay nada escrito en el expediente o no se pudo leer. Confírmalo con el paciente."), /*#__PURE__*/React.createElement("div", {
+  }, (alimentosSinCargar ? "Faltan alimentos de este plan por cargar: todavía no los comparo todos. " : choquesAlergia.length ? "" : "No encontré coincidencias. ") + "La app solo compara nombres y puede faltar alguna: revisa siempre los ingredientes.")) : "Alergias: no hay nada escrito en el expediente o no se pudo leer. Confírmalo con el paciente."), /*#__PURE__*/React.createElement("div", {
     style: {
       display: 'flex',
       flexDirection: 'column',
@@ -2824,6 +2832,7 @@ function PlanEditor({
     }
   }, "+ Opci\xF3n"), /*#__PURE__*/React.createElement("button", {
     onClick: () => createComboMenu(mi),
+    disabled: comboMeal === (m.id || mi),
     title: "Arma una combinaci\xF3n nueva desde cero, directo de las porciones \u2014 sin partir de ninguna receta existente",
     style: {
       border: '1.5px dashed ' + cbColors.emerald300,
@@ -2836,7 +2845,7 @@ function PlanEditor({
       cursor: 'pointer',
       fontFamily: 'inherit'
     }
-  }, "Nueva combinaci\xF3n"), /*#__PURE__*/React.createElement("button", {
+  }, comboMeal === (m.id || mi) ? 'Cargando tu catálogo…' : "Nueva combinaci\xF3n"), /*#__PURE__*/React.createElement("button", {
     onClick: () => composeMealWithAI(mi),
     disabled: composingMeal === (m.id || mi),
     title: "Describe el plat\xEDllo (ej. \"chilaquiles con crema\") y la IA lo arma cuadrado a este tiempo de comida",
@@ -3006,6 +3015,7 @@ function PlanEditor({
       onClick: () => saveEq(m.id, client.id)
     }, "Guardar") : null) : null);
   })())))), menuBuilder ? /*#__PURE__*/React.createElement(MenuBuilder, {
+    catalogo: catalogo,
     planEq: mealEq,
     onClose: () => {
       setMenuBuilder(false);
@@ -3025,7 +3035,7 @@ function PlanEditor({
     (allFoods || []).forEach(f => {
       if (!byId[f.id]) byId[f.id] = f;
     }); // catálogo completo, para poder agregar cualquier alimento
-    const catalogToAdd = (allFoods || []).filter(f => !usedIds.has(f.id)).sort((a, b) => (a.category || '').localeCompare(b.category || '') || a.name.localeCompare(b.name));
+    const catalogToAdd = (allFoods || []).filter(f => !usedIds.has(f.id)); // ya vienen por nombre
     const CAT_LABELS = {
       carbohidrato: 'Carbohidrato',
       proteina: 'Proteína',
@@ -3067,10 +3077,10 @@ function PlanEditor({
     };
     const catalogByGroup = catalogToAdd
       .filter(f => !catalogFilter.category || f.category === catalogFilter.category);
-    const catalogCurated = catalogByGroup.filter(f => f.usda_fdc_id == null);
+    const catalogCurated = catalogByGroup.filter(f => f.usda_fdc_id == null).sort((a, b) => (a.category || '').localeCompare(b.category || ''));
     const catalogMatched = catalogByGroup
       .filter(f => !catalogQl || f.name.toLowerCase().includes(catalogQl));
-    const catalogExtraUsda = !catalogQl ? catalogByGroup.length - catalogCurated.length : 0;
+    const catalogExtraUsda = !catalogQl && catalogo.estado === 'completo' ? catalogByGroup.length - catalogCurated.length : 0;
     const catalogFiltered = catalogQl
       ? [...catalogMatched].sort((a, b) => catalogMatchRank(a.name) - catalogMatchRank(b.name) || a.name.localeCompare(b.name)).slice(0, CATALOG_OPTIONS_CAP)
       : catalogCurated;
@@ -3233,7 +3243,8 @@ function PlanEditor({
         borderRadius: 10,
         padding: '8px 12px',
         fontSize: 13.5,
-        fontFamily: 'inherit'
+        fontFamily: 'inherit',
+        boxSizing: 'border-box'
       }
     })), /*#__PURE__*/React.createElement("div", {
       style: {
@@ -3243,7 +3254,27 @@ function PlanEditor({
       }
     }, items.map(it => {
       const f = byId[it.foodId];
-      if (!f) return null;
+      // Un alimento que todavía no llega se ve como pendiente. Antes no salía en la lista, y
+      // parecía que la comida llevaba menos de lo que lleva.
+      if (!f) return /*#__PURE__*/React.createElement("div", {
+        key: it.foodId,
+        style: {
+          display: 'flex',
+          alignItems: 'center',
+          gap: 8,
+          background: cbColors.zinc50,
+          borderRadius: 10,
+          padding: '8px 10px',
+          fontSize: 13,
+          color: cbColors.zinc500
+        }
+      }, /*#__PURE__*/React.createElement("span", {
+        style: { flex: 1 }
+      }, catalogo.estado === 'cargando' ? 'Cargando alimento…' : catalogo.estado === 'error' ? 'Alimento sin cargar: sus calorías no están sumadas' : 'Este alimento ya no está en tu catálogo', " \xB7 ", it.qty, " g"), catalogo.estado === 'completo' ? /*#__PURE__*/React.createElement("button", {
+        onClick: () => removeRow(it.foodId),
+        'aria-label': 'Quitar',
+        style: { border: 'none', background: 'none', cursor: 'pointer', color: cbColors.zinc400, fontSize: 13 }
+      }, "\u2715") : null);
       const k = (parseFloat(it.qty) || 0) / 100;
       const measure = foodMeasureText(f, it.qty);
       return /*#__PURE__*/React.createElement("div", {
@@ -3366,7 +3397,7 @@ function PlanEditor({
       style: {
         marginTop: 8
       }
-    }, allFoods ? /*#__PURE__*/React.createElement("div", {
+    }, catalogo.suyos ? /*#__PURE__*/React.createElement("div", {
       style: {
         display: 'flex',
         gap: 6,
@@ -3387,13 +3418,15 @@ function PlanEditor({
       onChange: e => {
         if (e.target.value) addRow(e.target.value);
       },
-      options: [['', !allFoods ? 'Cargando catálogo…' : '+ agregar cualquier alimento de tu catálogo…'], ...catalogFiltered.map(f => [f.id, (CAT_LABELS[f.category] ? CAT_LABELS[f.category] + ' · ' : '') + f.name])],
+      options: [['', !catalogo.suyos ? catalogo.estado === 'error' ? 'Catálogo sin cargar' : 'Cargando catálogo…' : catalogQl && !catalogFiltered.length ? 'Sin resultados para "' + catalogFilter.q.trim() + '"' : '+ agregar cualquier alimento de tu catálogo…'], ...(catalogo.suyos ? catalogFiltered : []).map(f => [f.id, (CAT_LABELS[f.category] ? CAT_LABELS[f.category] + ' · ' : '') + f.name])],
       style: {
         fontSize: 13,
         width: '100%'
       },
-      disabled: !allFoods
-    }), /*#__PURE__*/React.createElement("div", {
+      disabled: !catalogo.suyos
+    }), catalogo.suyos || catalogo.estado === 'error' ? /*#__PURE__*/React.createElement(AvisoCatalogo, {
+      catalogo: catalogo
+    }) : null, /*#__PURE__*/React.createElement("div", {
       style: {
         fontSize: 11,
         color: cbColors.zinc400,
