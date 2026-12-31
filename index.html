@@ -83,9 +83,37 @@
   </noscript>
 </head>
 <body>
-<!-- Va ANTES que supabase.js: si ese archivo tarda, se ve "Cargando" y no una pantalla en blanco. -->
-<div id="root"><div class="boot" style="min-height:100vh;display:flex;align-items:center;justify-content:center;color:#71717A;font:14px -apple-system,BlinkMacSystemFont,sans-serif">Cargando Corbella Balance…</div></div>
+<!-- Va ANTES que supabase.js: si ese archivo tarda, se ve la C y no una pantalla en blanco.
+     Todo va aquí adentro (sin imágenes ni letras de fuera) para que salga desde el primer instante.
+     data-c="B" = difuminada con brillo; data-c="A" = solo líneas. Con cambiar esa letra basta. -->
+<style>
+  .cb-splash { min-height: 100vh; min-height: 100dvh; box-sizing: border-box; padding: 24px; display: flex; flex-direction: column; align-items: center; justify-content: center; background: #064E3B; color: #fff; text-align: center; font-family: 'DM Sans', -apple-system, BlinkMacSystemFont, sans-serif; }
+  .cb-splash b { font-size: 32px; line-height: 1.1; font-weight: 800; letter-spacing: -0.03em; }
+  .cb-splash i { font-style: normal; font-size: 15px; line-height: 1.4; color: #A7F3D0; margin-top: 8px; }
+  .cb-splash .cb-aviso { min-height: 20px; margin-top: 22px; font-size: 14px; color: #A7F3D0; }
+  .cb-c { width: 260px; height: 260px; max-width: 70vw; display: block; }
+  .cb-splash .cb-c { animation: cbLatido 2.4s ease-in-out infinite; }
+  .cb-c[data-c="A"] .cb-brillo { display: none; }
+  .cb-c[data-c="A"] .cb-lineas { stroke: #D1FAE5; }
+  .cb-c-chica .cb-c { width: 100%; height: 100%; }
+  .cb-entrada { flex: 1; width: 100%; max-width: 480px; display: flex; flex-direction: column; }
+  .cb-entrada-marca { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; }
+  .cb-entrada-hoja { background: #fff; color: #18181B; border-radius: 30px 30px 0 0; padding: 26px 20px calc(26px + env(safe-area-inset-bottom, 0px)); }
+  @media (min-width: 640px) {
+    .cb-entrada { flex: none; padding: 20px 0; }
+    .cb-entrada-hoja { border-radius: 26px; padding: 28px; }
+  }
+  @keyframes cbLatido { 50% { opacity: .62; } }
+  @media (prefers-reduced-motion: reduce) { .cb-splash .cb-c { animation: none; } }
+</style>
+<div id="root"><div class="boot cb-splash" role="status" aria-label="Cargando Corbella Balance"><svg class="cb-c" data-c="B" viewBox="-20 -20 140 140" fill="none" stroke-linecap="round" aria-hidden="true"><defs><linearGradient id="cbCg" gradientUnits="userSpaceOnUse" x1="0" y1="20" x2="100" y2="80"><stop stop-color="#ECFDF5"/><stop offset=".5" stop-color="#6EE7B7"/><stop offset="1" stop-color="#6EE7B7" stop-opacity=".12"/></linearGradient><filter id="cbCf" x="-40%" y="-40%" width="180%" height="180%"><feGaussianBlur stdDeviation="6"/></filter></defs><path class="cb-brillo" d="M28.2 5H67.4M20 10H74M14.3 15H78.6M10 20H82M6.7 25H33.4M66.6 25H93.3M4.2 30H27.6M72.4 30H94M2.3 35H24M76 35H94M1 40H21.7M0.3 45H20.4M0 50H20M0.3 55H20.4M1 60H21.7M2.3 65H24M76 65H94M4.2 70H27.6M72.4 70H94M6.7 75H33.4M66.6 75H93.3M10 80H82M14.3 85H78.6M20 90H74M28.2 95H67.4" stroke="#10B981" stroke-width="5" filter="url(#cbCf)" opacity=".85"/><path class="cb-lineas" d="M28.2 5H67.4M20 10H74M14.3 15H78.6M10 20H82M6.7 25H33.4M66.6 25H93.3M4.2 30H27.6M72.4 30H94M2.3 35H24M76 35H94M1 40H21.7M0.3 45H20.4M0 50H20M0.3 55H20.4M1 60H21.7M2.3 65H24M76 65H94M4.2 70H27.6M72.4 70H94M6.7 75H33.4M66.6 75H93.3M10 80H82M14.3 85H78.6M20 90H74M28.2 95H67.4" stroke="url(#cbCg)" stroke-width="2.6"/></svg><b>Corbella Balance</b><i>Coaching de nutrición y entrenamiento</i><div class="cb-aviso"></div></div></div>
   <script>
+    // La misma C se usa después en "Cargando tu perfil…" y en el inicio de sesión (login_enrutamiento.js).
+    window.CB_C_SVG = document.querySelector('#root .cb-c').outerHTML;
+    // Entrar con un código al correo, sin contraseña. APAGADO: antes de poner true, la plantilla
+    // "Magic link or OTP" de Supabase debe incluir {{ .Token }} y el envío no debe ser el de prueba
+    // (2 correos por hora). Para probarlo sin encenderlo a todos: abrir la app con ?codigo=1
+    window.CB_ENTRAR_CON_CODIGO = false || /[?&]codigo=1(&|$)/.test(location.search);
     // Si un archivo se queda COLGADO (no falla, solo nunca termina de llegar), el navegador lo
     // espera sin límite y la app se quedaba en "Cargando" para siempre. A los 20 segundos se
     // muestra un aviso con botón. No cancela nada: si el archivo llega después, la app abre sola.
@@ -93,7 +121,7 @@
       var boot = document.querySelector('#root .boot');
       if (!boot) return; // la app ya abrió
       var d = document.createElement('div');
-      d.style.cssText = 'max-width:320px;padding:0 20px;text-align:center;font:15px/1.5 -apple-system,BlinkMacSystemFont,sans-serif;color:#333;';
+      d.style.cssText = 'max-width:320px;padding:0 20px;text-align:center;font:15px/1.5 -apple-system,BlinkMacSystemFont,sans-serif;color:#fff;';
       d.textContent = text;
       var b = document.createElement('button');
       b.textContent = 'Reintentar';
@@ -1815,7 +1843,6 @@
   ::-webkit-scrollbar { width: 10px; height: 10px; }
   ::-webkit-scrollbar-thumb { background: #D4D4D8; border-radius: 9999px; border: 2px solid #FAFAFA; }
   #root { min-height: 100vh; }
-  .boot { min-height: 100vh; display: flex; align-items: center; justify-content: center; color: #71717A; font-size: 14px; }
 
   /* Identidades visuales opcionales (Pulso / Constelación) — el paciente las
      elige desde el botón junto al de modo claro/oscuro. Solo tienen efecto

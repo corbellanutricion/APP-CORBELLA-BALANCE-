@@ -87,6 +87,9 @@ let activa=new URLSearchParams(location.search).get('login')?null:session;const 
 const entrar=async({email,password})=>{const u=T.profiles.find(x=>x.email===email);if(!u||password!=='prueba123')return{data:{session:null},error:{message:'Invalid login credentials',status:400}};
  activa={user:{id:u.id,email},access_token:'x'};oyentes.forEach(f=>f('SIGNED_IN',activa));return{data:{session:activa},error:null}};
 window.supabase={createClient:()=>({from:t=>new Q(t),rpc:async(n)=>({data:n==='cb_broadcast_announcement'?6:null,error:null}),channel:()=>ch,removeChannel(){},
- auth:{signInWithPassword:entrar,getSession:async()=>({data:{session:activa},error:null}),getUser:async()=>({data:{user:activa&&activa.user}}),onAuthStateChange(cb){oyentes.push(cb);if(activa)setTimeout(()=>cb('SIGNED_IN',activa),5);return{data:{subscription:{unsubscribe(){}}}}},signOut:async()=>({error:null}),refreshSession:async()=>({data:{session}})},
+ auth:{signInWithPassword:entrar,
+  // Código al correo: el de prueba siempre es 123456, y solo sirve a un correo con cuenta.
+  signInWithOtp:async p=>{(window.__otp=window.__otp||[]).push(p);return T.profiles.some(x=>x.email===p.email)?{data:{},error:null}:{data:{},error:{message:'Signups not allowed for otp',status:422}}},
+  verifyOtp:async({email,token})=>token==='123456'?entrar({email,password:'prueba123'}):{data:{session:null},error:{message:'Token has expired or is invalid',status:403}},getSession:async()=>({data:{session:activa},error:null}),getUser:async()=>({data:{user:activa&&activa.user}}),onAuthStateChange(cb){oyentes.push(cb);if(activa)setTimeout(()=>cb('SIGNED_IN',activa),5);return{data:{subscription:{unsubscribe(){}}}}},signOut:async()=>({error:null}),refreshSession:async()=>({data:{session}})},
  storage:{from:()=>({upload:async()=>({error:null}),createSignedUrl:async()=>({data:null,error:{message:'x'}}),createSignedUrls:async()=>({data:[],error:null}),list:async()=>({data:[],error:null}),getPublicUrl:()=>({data:{publicUrl:''}}),remove:async()=>({error:null})})},functions:{invoke:async()=>({data:null,error:{message:'Sin conexión en la muestra'}})}})};
 })();
