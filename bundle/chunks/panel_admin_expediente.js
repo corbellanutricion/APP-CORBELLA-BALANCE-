@@ -6191,6 +6191,8 @@ function DTDosificacionSupa({
   const [confirmClone, setConfirmClone] = React.useState(false); // modal propio en vez de window.confirm -- Chrome puede suprimir confirms nativos repetidos sin avisar
   const [fasesOpen, setFasesOpen] = React.useState(false); // propuesta de volumen por fases
   const [genOpen, setGenOpen] = React.useState(false); // armar las sesiones con la receta
+  const [receta, setReceta] = React.useState(leerReceta);
+  const toggleFrac = () => { const r = { ...leerReceta(), verFrac: !receta.verFrac }; setReceta(r); try { localStorage.setItem('cb_receta_sesion', JSON.stringify(r)); } catch (e) {} };
   const [passOpen, setPassOpen] = React.useState(false); // pasar las series del plan a los ejercicios
   React.useEffect(() => {
     window.CBS.getDosificacionData(program.id).then(setData);
@@ -6484,6 +6486,7 @@ function DTDosificacionSupa({
     });
   };
   const wk = program.weeks.find(x => x.week === week) || program.weeks[0];
+  const indWeek = receta.verFrac ? seriesIndirectas(wk.days.flatMap(d => d.exercises.filter(dx => dx.section !== 'calentamiento' && dx.section !== 'enfriamiento').map(dx => ({ id: dx.exerciseId, sets: dx.sets }))), receta.indirecta) : {};
   const matrix = {};
   const dayTotalLegacy = {};
   wk.days.forEach(day => {
@@ -6905,7 +6908,11 @@ function DTDosificacionSupa({
     variant: "outline",
     onClick: () => setPassOpen(true),
     disabled: busy
-  }, 'Pasar series a los ejercicios')), err ? /*#__PURE__*/React.createElement("div", {
+  }, 'Pasar series a los ejercicios'), program.goal === 'rendimiento' ? null : /*#__PURE__*/React.createElement("label", {
+    style: { display: 'inline-flex', alignItems: 'center', gap: 8, minHeight: 44, fontSize: 13.5, fontWeight: 600, cursor: 'pointer' }
+  }, /*#__PURE__*/React.createElement("input", { type: 'checkbox', checked: receta.verFrac, onChange: toggleFrac, style: { width: 20, height: 20 } }), 'Ver series fraccionadas')), receta.verFrac && program.goal !== 'rendimiento' ? /*#__PURE__*/React.createElement("div", {
+    style: { fontSize: 13, lineHeight: 1.5, color: cbColors.zinc600, background: cbColors.zinc50, borderRadius: 10, padding: '9px 12px' }
+  }, 'En "Prog." ves directas más indirectas. Las indirectas salen de los ejercicios ya puestos en la semana ' + week + ' y cuentan ' + ({ 1: 'completas', 0.5: 'a la mitad', 0: 'nada' }[receta.indirecta] || 'x' + receta.indirecta) + '. Tus rangos y "En rango" siguen comparando solo las directas; la eficiencia usa el total.') : null, err ? /*#__PURE__*/React.createElement("div", {
     style: {
       background: cbColors.red100,
       color: cbColors.red700,
@@ -6964,6 +6971,7 @@ function DTDosificacionSupa({
   }), th('Estado'))), /*#__PURE__*/React.createElement("tbody", null, groups.map(g => {
     const t = targetOf(g);
     const prog = wk.days.reduce((a, day, di) => a + dayPlanVal(di, day, g), 0);
+    const indG = receta.verFrac ? indWeek[g] || 0 : 0;
     const rng = VOL_PRIORITY[t.priority] || {
       min: 0,
       max: 0
@@ -7018,7 +7026,7 @@ function DTDosificacionSupa({
         fontWeight: 600
       }
     }, "ref. ", VOL_PRIORITY[t.priority].min, "\u2013", VOL_PRIORITY[t.priority].max) : null, (() => {
-      const et = efficiencyTier(prog);
+      const et = efficiencyTier(prog + indG);
       return et ? /*#__PURE__*/React.createElement("div", {
         title: et.label,
         style: {
@@ -7059,7 +7067,7 @@ function DTDosificacionSupa({
         borderBottom: '1px solid ' + cbColors.zinc100,
         fontWeight: 800
       }
-    }, prog), /*#__PURE__*/React.createElement("td", {
+    }, prog, indG ? /*#__PURE__*/React.createElement("div", { style: { fontSize: 12, fontWeight: 600, color: cbColors.zinc500, whiteSpace: 'nowrap' } }, '+ ' + indG + ' = ' + (prog + indG)) : null), /*#__PURE__*/React.createElement("td", {
       style: {
         textAlign: 'center',
         padding: '7px 12px',
@@ -7401,9 +7409,13 @@ function DTDosificacionSupa({
     }
   }) : null, genOpen ? /*#__PURE__*/React.createElement(GenerarSesionesModal, {
     program, coachId, groups, week, dayPlan: data.dayPlan, priorityOf: g => targetOf(g).priority,
-    onClose: () => setGenOpen(false),
+    onClose: () => {
+      setGenOpen(false);
+      setReceta(leerReceta());
+    },
     onApplied: () => {
       setGenOpen(false);
+      setReceta(leerReceta());
       onChanged();
     }
   }) : null, passOpen ? /*#__PURE__*/React.createElement(PasarSeriesModal, {
@@ -7718,13 +7730,9 @@ function GenerarSesionesModal({ program, coachId, groups, week, dayPlan, priorit
     return { day, di, list, m: n('M'), a: n('A'), alta: [...main, ...list.map(k => fx(k, showI))].filter(x => fatigaDe(x, receta) === 'alta').length, nc: all.filter(c => !c).length };
   });
   const direct = {};
-  const indirect = {};
-  days.forEach(d => {
-    [...d.day.exercises.map(dx => ({ id: dx.exerciseId, g: dx.group, sets: dx.sets || 0 })), ...d.list.map(k => ({ id: k.ex.id, g: k.g, sets: k.sets }))].forEach(x => {
-      direct[x.g] = (direct[x.g] || 0) + x.sets;
-      ((EJ_CLASE[x.id] || {}).indirecto || []).forEach(g => { indirect[g] = (indirect[g] || 0) + x.sets * receta.indirecta; });
-    });
-  });
+  const weekExs = days.flatMap(d => [...d.day.exercises.filter(dx => dx.section !== 'calentamiento' && dx.section !== 'enfriamiento').map(dx => ({ id: dx.exerciseId, g: dx.group, sets: dx.sets || 0 })), ...d.list.map(k => ({ id: k.ex.id, g: k.g, sets: k.sets }))]);
+  weekExs.forEach(x => { direct[x.g] = (direct[x.g] || 0) + x.sets; });
+  const indirect = seriesIndirectas(weekExs, receta.indirecta);
   const save = async () => {
     setBusy(true);
     setErr('');
@@ -10464,7 +10472,15 @@ const EJ_CLASE = {};
 rangoIds('1-191').forEach(id => { EJ_CLASE[id] = { tipo: 'A', indirecto: [] }; });
 rangoIds(EJ_MULTI).forEach(id => { EJ_CLASE[id].tipo = 'M'; });
 EJ_INDIRECTO.forEach(([ids, gs]) => rangoIds(ids).forEach(id => { EJ_CLASE[id].indirecto = gs; }));
-const RECETA_DEFAULT = { multiMin: 2, multiMax: 3, aisMin: 2, aisMax: 3, maxAlta: 2, indirecta: 0.5, modo: 'carga', altaHasta: 9, mediaHasta: 14 };
+const RECETA_DEFAULT = { multiMin: 2, multiMax: 3, aisMin: 2, aisMax: 3, maxAlta: 2, indirecta: 0.5, modo: 'carga', altaHasta: 9, mediaHasta: 14, verFrac: false };
+/* Series fraccionadas: cada serie suma completa a su músculo principal y una fracción a los secundarios.
+   exs = [{ id, sets }]. Los rangos por prioridad se comparan siempre con las directas; solo la etiqueta
+   de eficiencia usa el total, porque su fuente (Pelland 2026) cuenta así. */
+const seriesIndirectas = (exs, peso) => {
+  const out = {};
+  exs.forEach(x => ((EJ_CLASE[x.id] || {}).indirecto || []).forEach(g => { out[g] = (out[g] || 0) + (x.sets || 0) * peso; }));
+  return out;
+};
 /* Escoge los ejercicios de un día. need = [{ g, sets }] en orden de prioridad, con las series de la
    semana más alta. Los multiarticulares van a los músculos de mayor prioridad hasta el máximo de la
    receta; el resto se cubre con aislados. Las series por músculo nunca se cambian por la receta. */
@@ -10501,7 +10517,7 @@ const armarDia = ({ need, byGroup, receta, used, clase = EJ_CLASE, yaMulti = 0, 
   const rank = k => { const c = clase[k.ex.id]; return !c ? 9 : (c.tipo === 'M' ? 0 : 4) + { alta: 0, media: 1, baja: 2 }[fatigaDe(k.ex, receta)]; };
   return picks.map((k, i) => ({ ...k, i })).sort((a, b) => rank(a) - rank(b) || a.i - b.i);
 };
-window.CB_RECETA = { leerReceta, EJ_CLASE, fatigaDe, armarDia, RECETA_DEFAULT };
+window.CB_RECETA = { seriesIndirectas, leerReceta, EJ_CLASE, fatigaDe, armarDia, RECETA_DEFAULT };
 /* Tipos de día del coach y los músculos que entran en cada uno. El reparto anterior/posterior es
    PROPUESTA pendiente de validar por él. 'libre' no propone nada: el coach pone los músculos. */
 const MUSC_PUSH = ['Pecho', 'Deltoide anterior', 'Deltoide lateral', 'Tríceps'];
