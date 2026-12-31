@@ -1541,6 +1541,96 @@
       },
     };
   </script>
+  <script>
+    // ====== Mudanza a corbellabalance.com/app ======
+    // Para el celular, la dirección nueva es otra app: no ve nada de lo guardado en esta. Por eso el
+    // aviso primero manda lo pendiente y solo entonces lleva a la nueva. Esta app sigue funcionando igual.
+    (function() {
+      var NUEVA = 'https://corbellabalance.com/app/';
+      // Lo que solo vive en el celular y no está en la base: agua de hoy, menú elegido y lista del súper.
+      var SOLO_LOCAL = /^(water_\d{4}-\d{2}-\d{2}(_antes)?|cb_mymenu_[\w-]+|cb_shoplist_checked_[\w-]+)$/;
+
+      // Lado nuevo: recibe eso en el enlace (después del #, no viaja a ningún servidor). Nunca pisa lo que ya haya.
+      var m = /^#cbmudanza=(.+)$/.exec(location.hash);
+      if (m) {
+        try {
+          var datos = JSON.parse(decodeURIComponent(m[1]));
+          Object.keys(datos).forEach(function(k) {
+            if (SOLO_LOCAL.test(k) && typeof datos[k] === 'string' && localStorage.getItem(k) === null) localStorage.setItem(k, datos[k]);
+          });
+        } catch (e) {}
+        history.replaceState(null, '', location.pathname + location.search);
+      }
+
+      // Lado viejo: solo en la dirección de GitHub.
+      if (location.hostname !== 'corbellanutricion.github.io') return;
+      // La app instalada desde Play Store se muda con su propia actualización, no con este aviso.
+      try {
+        if (/^android-app:/.test(document.referrer)) sessionStorage.setItem('cb_desde_play', '1');
+        if (sessionStorage.getItem('cb_desde_play') || sessionStorage.getItem('cb_mudanza_luego')) return;
+      } catch (e) {}
+
+      function pendientes() { return CBS.pendingWorkoutSessionsCount() + CBS.pendingMealLogsCount(); }
+      async function enviarPendientes() {
+        // Si ya había un envío en curso, se espera a que termine en vez de contar a medias.
+        for (var i = 0; i < 20 && pendientes(); i++) {
+          await CBS.syncPendingWorkoutSessions();
+          await CBS.syncPendingMealLogs();
+          var s = CBS._syncing || {};
+          if (!s.cb_pending_workout_sessions && !s.cb_pending_meal_logs) break;
+          await new Promise(function(r) { setTimeout(r, 500); });
+        }
+        return pendientes();
+      }
+      function entrenoAbierto() {
+        for (var i = 0; i < localStorage.length; i++) {
+          var k = localStorage.key(i);
+          if (k.indexOf('cb_active_session_') !== 0) continue;
+          try { if (Date.now() - JSON.parse(localStorage.getItem(k)).savedAt < 3 * 60 * 60 * 1000) return true; } catch (e) {}
+        }
+        return false;
+      }
+      function enlace() {
+        var hoy = window.CB && CB.TODAY, d = {};
+        for (var i = 0; i < localStorage.length; i++) {
+          var k = localStorage.key(i);
+          if (SOLO_LOCAL.test(k) && (k.indexOf('water_') !== 0 || k.indexOf('water_' + hoy) === 0)) d[k] = localStorage.getItem(k);
+        }
+        return NUEVA + (Object.keys(d).length ? '#cbmudanza=' + encodeURIComponent(JSON.stringify(d)) : '');
+      }
+
+      window.addEventListener('load', function() {
+        var espera = setInterval(function() {
+          if (!window.CBS || document.querySelector('#root .boot')) return;
+          clearInterval(espera);
+          var caja = document.createElement('div');
+          caja.id = 'cb-mudanza';
+          caja.setAttribute('role', 'region');
+          caja.setAttribute('aria-label', 'La app cambió de dirección');
+          caja.style.cssText = 'position:fixed;left:12px;right:12px;bottom:calc(84px + env(safe-area-inset-bottom));z-index:9000;max-width:406px;margin:0 auto;background:#064E3B;color:#fff;border-radius:16px;padding:16px;box-shadow:0 10px 30px rgba(0,0,0,.3);font:15px/1.4 "DM Sans",-apple-system,sans-serif';
+          caja.innerHTML = '<b style="font-size:16px">La app tiene dirección nueva</b>' +
+            '<div id="cb-mud-txt" aria-live="polite" style="margin:4px 0 12px">Es la misma app, con tus datos de siempre. Entra con tu mismo correo y contraseña.</div>' +
+            '<div style="display:flex;gap:8px"><button id="cb-mud-ir" style="flex:1;min-height:44px;border:0;border-radius:10px;background:#fff;color:#064E3B;font:inherit;font-weight:700">Ir a la nueva</button>' +
+            '<button id="cb-mud-no" style="min-height:44px;padding:0 14px;border:0;border-radius:10px;background:transparent;color:#fff;font:inherit">Después</button></div>';
+          document.body.appendChild(caja);
+          var txt = caja.querySelector('#cb-mud-txt'), ir = caja.querySelector('#cb-mud-ir');
+          caja.querySelector('#cb-mud-no').onclick = function() {
+            try { sessionStorage.setItem('cb_mudanza_luego', '1'); } catch (e) {}
+            caja.remove();
+          };
+          ir.onclick = async function() {
+            if (entrenoAbierto()) { txt.textContent = 'Tienes un entrenamiento abierto. Termínalo y guárdalo aquí primero, para que no se pierda nada.'; return; }
+            ir.disabled = true; ir.textContent = 'Enviando…';
+            var faltan;
+            try { faltan = await enviarPendientes(); } catch (e) { faltan = 1; }
+            ir.disabled = false; ir.textContent = 'Ir a la nueva';
+            if (faltan) { txt.textContent = 'Hay registros en este celular que aún no se envían. Revisa tu señal e inténtalo otra vez; aquí siguen guardados.'; return; }
+            location.href = enlace();
+          };
+        }, 500);
+      });
+    })();
+  </script>
 <style>/* latin-ext */
 @font-face {
   font-family: 'DM Sans';
