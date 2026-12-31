@@ -110,10 +110,16 @@
   <script>
     // La misma C se usa después en "Cargando tu perfil…" y en el inicio de sesión (login_enrutamiento.js).
     window.CB_C_SVG = document.querySelector('#root .cb-c').outerHTML;
-    // Entrar con un código al correo, sin contraseña. APAGADO: antes de poner true, la plantilla
-    // "Magic link or OTP" de Supabase debe incluir {{ .Token }} y el envío no debe ser el de prueba
-    // (2 correos por hora). Para probarlo sin encenderlo a todos: abrir la app con ?codigo=1
+    // "¿Olvidaste tu contraseña?" manda un correo con un ENLACE para entrar. En true, además pide un
+    // código de 6 números (mejor en iPhone: el enlace abre Safari y no la app instalada). Antes de poner
+    // true, la plantilla "Magic link or OTP" de Supabase debe incluir {{ .Token }}, sin quitar el enlace.
+    // Para probarlo sin encenderlo a todos: abrir la app con ?codigo=1
     window.CB_ENTRAR_CON_CODIGO = false || /[?&]codigo=1(&|$)/.test(location.search);
+    // El registro sigue funcionando, pero ya no se ofrece en la pantalla de inicio de sesión.
+    // A quien deba registrarse se le manda la app con ?registro=1 al final.
+    window.CB_REGISTRO_VISIBLE = false || /[?&]registro=1(&|$)/.test(location.search);
+    // Se abrió un enlace de correo que ya venció o ya se usó (se lee antes de que supabase.js limpie la dirección).
+    window.CB_ENLACE_VENCIDO = /[#&]error(_code|_description)?=/.test(location.hash);
     // Si un archivo se queda COLGADO (no falla, solo nunca termina de llegar), el navegador lo
     // espera sin límite y la app se quedaba en "Cargando" para siempre. A los 20 segundos se
     // muestra un aviso con botón. No cancela nada: si el archivo llega después, la app abre sola.

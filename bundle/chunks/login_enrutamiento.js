@@ -19,11 +19,15 @@ const CbMarca = React.memo(function CbMarca({
 function LoginScreen({
   onLogin
 }) {
-  const [mode, setMode] = React.useState('login'); // 'login' | 'signup' | 'signup_sent' | 'codigo' | 'codigo_enviado'
-  const [signupIntent, setSignupIntent] = React.useState('self_managed'); // 'self_managed' | 'coached_pending'
+  // Con un enlace vencido se abre directo donde se pide otro: el de registro o invitación conserva
+  // su tipo (?signup=...), y cualquier otro va a "¿Olvidaste tu contraseña?".
+  const vencido = window.CB_ENLACE_VENCIDO;
+  const tipoEnlace = vencido ? new URLSearchParams(window.location.search).get('signup') : null;
+  const [mode, setMode] = React.useState(!vencido ? 'login' : tipoEnlace ? 'signup' : 'codigo'); // 'login' | 'signup' | 'signup_sent' | 'codigo' | 'codigo_enviado'
+  const [signupIntent, setSignupIntent] = React.useState(tipoEnlace === 'coached' ? 'coached_pending' : 'self_managed'); // 'self_managed' | 'coached_pending'
   const [email, setEmail] = React.useState('');
   const [pass, setPass] = React.useState('');
-  const [err, setErr] = React.useState('');
+  const [err, setErr] = React.useState(vencido ? 'Ese enlace ya venció o ya se usó. Pide otro aquí.' : '');
   const [loading, setLoading] = React.useState(false);
   const tryLogin = async () => {
     setErr('');
@@ -130,6 +134,7 @@ function LoginScreen({
       opacity: apagado ? 0.7 : 1
     }
   }, texto);
+  const conCodigo = window.CB_ENTRAR_CON_CODIGO;
   const pantallaCodigo = () => mode === 'codigo' ? React.createElement(React.Fragment, {
     key: "codigo"
   }, React.createElement("p", {
@@ -138,7 +143,7 @@ function LoginScreen({
       fontSize: 15,
       lineHeight: 1.45
     }
-  }, "Te mandamos un código para entrar sin contraseña. Tu contraseña no cambia."), React.createElement(Field, {
+  }, conCodigo ? "Te mandamos un código para entrar sin contraseña. Tu contraseña no cambia." : "Te mandamos un correo con un enlace para entrar sin contraseña. Tu contraseña no cambia."), React.createElement(Field, {
     label: "Correo electrónico"
   }, React.createElement(TextInput, {
     type: "email",
@@ -147,7 +152,7 @@ function LoginScreen({
     placeholder: "tu@correo.com",
     autoComplete: "username",
     onKeyDown: e => e.key === 'Enter' && !loading && pedirCodigo()
-  })), avisoError(), botonAncho(pedirCodigo, loading || espera > 0, loading ? 'Enviando…' : espera > 0 ? `Espera ${espera} s` : 'Enviarme el código')) : React.createElement(React.Fragment, {
+  })), avisoError(), botonAncho(pedirCodigo, loading || espera > 0, loading ? 'Enviando…' : espera > 0 ? `Espera ${espera} s` : conCodigo ? 'Enviarme el código' : 'Enviarme el correo')) : React.createElement(React.Fragment, {
     key: "codigo_enviado"
   }, React.createElement("p", {
     style: {
@@ -156,7 +161,7 @@ function LoginScreen({
       lineHeight: 1.45,
       overflowWrap: 'anywhere'
     }
-  }, "Si ", React.createElement("b", null, email.trim()), " tiene cuenta, el código te llega en un momento. Revisa también tu correo no deseado."), React.createElement(Field, {
+  }, "Si ", React.createElement("b", null, email.trim()), conCodigo ? " tiene cuenta, el código te llega en un momento. Revisa también tu correo no deseado." : " tiene cuenta, te llega un correo en un momento. Ábrelo en este celular y toca el enlace para entrar. Revisa también tu correo no deseado."), conCodigo ? React.createElement(Field, {
     label: "Código"
   }, React.createElement(TextInput, {
     value: codigo,
@@ -170,7 +175,7 @@ function LoginScreen({
       letterSpacing: '0.2em',
       textAlign: 'center'
     }
-  })), avisoError(), botonAncho(entrarConCodigo, loading, loading ? 'Entrando…' : 'Entrar'), React.createElement("button", {
+  })) : null, avisoError(), conCodigo ? botonAncho(entrarConCodigo, loading, loading ? 'Entrando…' : 'Entrar') : null, React.createElement("button", {
     onClick: pedirCodigo,
     disabled: loading || espera > 0,
     style: {
@@ -184,7 +189,7 @@ function LoginScreen({
       fontWeight: 600,
       color: espera > 0 ? '#56605B' : '#04603F'
     }
-  }, espera > 0 ? `Pedir otro en ${espera} s` : 'Pedir otro código'));
+  }, espera > 0 ? `Pedir otro en ${espera} s` : conCodigo ? 'Pedir otro código' : 'Pedir otro correo'));
   if (mode === 'signup_sent') {
     return /*#__PURE__*/React.createElement("div", {
       "data-screen-label": "Registro enviado",
@@ -297,19 +302,24 @@ function LoginScreen({
       justifyContent: 'center',
       opacity: loading ? 0.7 : 1
     }
-  }, loading ? 'Entrando…' : 'Iniciar sesión')), window.CB_ENTRAR_CON_CODIGO ? /*#__PURE__*/React.createElement(Btn, {
-    size: "lg",
-    variant: "secondary",
+  }, loading ? 'Entrando…' : 'Iniciar sesión')), /*#__PURE__*/React.createElement("button", {
     onClick: () => {
       setMode('codigo');
       setErr('');
     },
     style: {
-      width: '100%',
-      justifyContent: 'center',
-      marginTop: 10
+      display: 'block',
+      margin: '12px auto 0',
+      padding: '10px 14px',
+      background: 'none',
+      border: 'none',
+      color: '#04603F',
+      cursor: 'pointer',
+      fontSize: 15,
+      fontWeight: 600,
+      fontFamily: 'inherit'
     }
-  }, "Entrar con un código a mi correo") : null) : /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement(Field, {
+  }, "¿Olvidaste tu contraseña?")) : /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement(Field, {
     label: "Correo electr\xF3nico"
   }, /*#__PURE__*/React.createElement(TextInput, {
     value: email,
@@ -344,9 +354,10 @@ function LoginScreen({
       textAlign: 'center',
       marginTop: 18,
       fontSize: 14,
-      color: '#04603F'
+      color: '#04603F',
+      display: mode === 'login' && !window.CB_REGISTRO_VISIBLE ? 'none' : 'block'
     }
-  }, mode === 'login' ? /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("div", {
+  }, mode === 'login' ? !window.CB_REGISTRO_VISIBLE ? null : /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("div", {
     style: {
       marginBottom: 8
     }
