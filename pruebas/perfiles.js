@@ -88,24 +88,31 @@ const pruebas = {
     igual(await saca('p4', 'Luis'), [false, true, true, true, true, true, true], 'solo entrenamiento');
   },
 
-  async 'coach: hipertrofia sin secciones de atleta; las enciende para una persona y se quedan'(abrir) {
+  async 'coach: hipertrofia sin nada de preparación física; se enciende en Perfil para una persona y se queda'(abrir) {
     const p = await comoCoach(abrir, 'Diego Ramírez');
     const antes = await foto(p); await p.evaluate(() => { __writes.length = 0; });
     await p.getByRole('tab', { name: 'Progreso' }).click(); await p.getByRole('button', { name: 'Registrar pruebas físicas' }).waitFor();
     await entreno(p);
     igual(await p.getByRole('tab', { name: 'Atleta' }).count(), 0, 'pestaña Atleta');
     await editar(p);
-    igual(await p.getByText('Zona de velocidad (VBT)').count(), 0, 'velocidad oculta');
-    igual(await p.getByText(/Atletas de combate/).count(), 0, 'guía de combate oculta');
+    const nada = async (donde, ...textos) => { for (const t of textos) igual(await p.getByText(t).count(), 0, donde + ', sobra ' + t); };
+    await nada('Editar ejercicio', /Zona de velocidad|velocidad de barra/, /Atletas de combate/, /^Pilar$/, /Calculadora de periodización/);
     for (const t of ['Series', 'Reps objetivo', 'RIR objetivo', 'RPE objetivo (opcional)', 'Carga']) igual(await p.getByText(t, { exact: true }).count() > 0, true, 'la base sigue: ' + t);
-    await irA(p, 'Usar velocidad de barra (VBT)'); await p.getByText('Zona de velocidad (VBT)').waitFor();
+    await irA(p, 'Más opciones: tipo de ejercicio y % de 1RM'); await p.getByText(/^Pilar$/).waitFor(); await p.getByText(/Calculadora de periodización/).waitFor();
     await irA(p, 'Cancelar');
-    await sub(p, 'Calendario'); await irA(p, 'Agregar competencia o evaluación'); await p.getByText('Calendario deportivo').waitFor();
-    await sub(p, 'Dosificación'); await p.getByText(/Periodización macro/).waitFor();
+    await sub(p, 'Calendario'); await p.getByText(/Asigna cada sesión a un día/).waitFor(); await nada('Calendario', 'Calendario deportivo', /Agregar competencia/);
+    await sub(p, 'Dosificación'); await p.getByText('Periodización del mesociclo').waitFor(); await nada('Dosificación', /Periodización macro/, /fases de competencia/);
+    const SECCIONES = ['Velocidad de barra', 'Competencias y fases', 'Pruebas físicas', 'Perfil del atleta'];
     await p.getByRole('button', { name: /^Perfil:/ }).click();
-    igual(await Promise.all(['Velocidad de barra', 'Competencias y fases', 'Pruebas físicas', 'Perfil del atleta'].map(n => guarda(p, n).getAttribute('aria-checked'))), ['true', 'true', 'false', 'false'], 'interruptores');
-    await guarda(p, 'Perfil del atleta').click(); await guarda(p, 'Velocidad de barra').click(); await irA(p, 'Guardar');
+    igual(await Promise.all(SECCIONES.map(n => guarda(p, n).getAttribute('aria-checked'))), ['false', 'false', 'false', 'false'], 'interruptores apagados');
+    for (const n of ['Velocidad de barra', 'Competencias y fases', 'Perfil del atleta']) await guarda(p, n).click();
+    await irA(p, 'Guardar'); await p.getByText(/Periodización macro/).waitFor();
+    await sub(p, 'Calendario'); await p.getByText('Calendario deportivo').waitFor();
+    await sub(p, 'Programa'); await editar(p); await p.getByText('Zona de velocidad (VBT)').waitFor(); await irA(p, 'Cancelar');
     await sub(p, 'Atleta'); await p.getByText(/Cualidades físicas/).waitFor();
+    await p.getByRole('button', { name: /^Perfil:/ }).click();
+    igual(await Promise.all(SECCIONES.map(n => guarda(p, n).getAttribute('aria-checked'))), ['true', 'true', 'false', 'true'], 'interruptores encendidos');
+    await guarda(p, 'Velocidad de barra').click(); await irA(p, 'Guardar');
     igual([await foto(p) === antes, await p.evaluate(() => __writes.length)], [true, 0], 'encender secciones no escribe nada en la base');
     // Al volver a abrir la app sigue encendido solo para él
     await p.reload(); await irA(p, 'Clientes'); await p.getByText('Diego Ramírez').first().click(); await entreno(p);
@@ -121,7 +128,8 @@ const pruebas = {
     await entreno(p);
     igual(await p.getByRole('tab', { name: 'Atleta' }).count(), 0, 'pestaña Atleta');
     await editar(p); await p.getByText('Zona de velocidad (VBT)').waitFor();
-    igual(await p.getByRole('button', { name: 'Usar velocidad de barra (VBT)' }).count(), 0, 'sin enlace: ya está puesta');
+    await p.getByText(/^Pilar$/).waitFor(); await p.getByText(/Calculadora de periodización/).waitFor();
+    igual(await p.getByRole('button', { name: /Más opciones/ }).count(), 0, 'todo a la vista en híbrido');
     await irA(p, 'Cancelar');
     await sub(p, 'Calendario'); await p.getByText('Calendario deportivo').waitFor();
     await sub(p, 'Dosificación'); await p.getByText(/Periodización macro/).waitFor();
@@ -137,6 +145,12 @@ const pruebas = {
     await sub(p, 'Calendario'); await p.getByText('Carrera').waitFor();
     await p.getByRole('button', { name: /^Perfil:/ }).click();
     igual(await Promise.all(['Velocidad de barra', 'Competencias y fases', 'Pruebas físicas', 'Perfil del atleta'].map(n => guarda(p, n).isDisabled())), [true, true, true, true], 'con datos no se puede esconder');
+  },
+
+  async 'coach: en hipertrofia se ven las fases ya asignadas y el tipo de un ejercicio que no es de pesas'(abrir) {
+    const p = await comoCoach(abrir, 'Luis Herrera', "const T = __T, pr = T.programs.find(x => x.patient_id === 'p4'); pr.goal = 'hipertrofia'; T.program_weeks.find(w => w.program_id === pr.id && w.week_number === 1).macro_fase = 'capacidad'; T.program_exercises.filter(e => e.program_day_id.startsWith(pr.id) && e.exercise_id === 'e0').forEach(e => { e.pillar = 'sistemas_energeticos'; });");
+    await entreno(p); await sub(p, 'Dosificación'); await p.getByText(/Periodización macro/).waitFor();
+    await sub(p, 'Programa'); await editar(p); await p.getByText(/^Pilar$/).waitFor(); await p.getByText('Sistema energético', { exact: true }).waitFor();
   },
 
   async 'coach: cambiar de perfil solo cambia la modalidad, y regresar deja todo igual'(abrir) {

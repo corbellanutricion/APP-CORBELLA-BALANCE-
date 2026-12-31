@@ -3971,8 +3971,7 @@ function DTCalendarioSupa({
   program,
   coachId,
   onChanged,
-  verCompetencias,
-  onVerCompetencias
+  verCompetencias
 }) {
   const [week, setWeek] = React.useState(1);
   const [busyId, setBusyId] = React.useState(null);
@@ -4246,7 +4245,7 @@ function DTCalendarioSupa({
   }, /*#__PURE__*/React.createElement(SectionTitle, null, "Sin d\xEDa de la semana asignado"), unassigned.map(renderDayCard)) : null, verCompetencias ? /*#__PURE__*/React.createElement(SportEventsCard, {
     patientId: program.patient_id,
     coachId: coachId
-  }) : React.createElement(EnlaceExtra, { onClick: onVerCompetencias }, 'Agregar competencia o evaluación'));
+  }) : null);
 }
 
 /* ── Calendario deportivo del atleta: competencias/evaluaciones con fecha --
@@ -4703,7 +4702,6 @@ function DTEntreno({
     setConDatos({});
     verDatos();
   }, [client.id]);
-  const encender = id => setExtras(guardarExtras(client.id, [...extras, id]));
   const [guia, setGuia] = React.useState(null); // id del programa que se está armando paso a paso
   const onCreated = async armar => {
     await load();
@@ -4886,21 +4884,18 @@ function DTEntreno({
     client: client,
     coachId: coachId,
     onChanged: load,
-    verVelocidad: ver('velocidad'),
-    onVerVelocidad: () => encender('velocidad')
+    verVelocidad: ver('velocidad')
   }) : null, vista === 'calendario' ? /*#__PURE__*/React.createElement(DTCalendarioSupa, {
     program: program,
     coachId: coachId,
     onChanged: load,
-    verCompetencias: ver('competencias'),
-    onVerCompetencias: () => encender('competencias')
+    verCompetencias: ver('competencias')
   }) : null, vista === 'dosificacion' ? /*#__PURE__*/React.createElement(DTDosificacionSupa, {
     key: program.id,
     program: program,
     coachId: coachId,
     onChanged: load,
     verCompetencias: ver('competencias'),
-    onVerCompetencias: () => encender('competencias'),
     guia: guia === program.id,
     onListo: () => {
       setGuia(null);
@@ -6457,8 +6452,7 @@ function DTDosificacionSupa({
   onChanged,
   guia,
   onListo,
-  verCompetencias,
-  onVerCompetencias
+  verCompetencias
 }) {
   const [data, setData] = React.useState(null); // { volumeTargets, dayPlan, weekTargets }
   const curWeek = Math.min(Math.max(1, Math.floor((new Date(CB.TODAY) - new Date(program.startDate)) / 6048e5) + 1), program.weeksTotal);
@@ -7144,7 +7138,7 @@ function DTDosificacionSupa({
     macroFaseOf: macroFaseOf,
     setMacroFase: setMacroFase,
     onChanged: onChanged
-  }) : React.createElement(EnlaceExtra, { onClick: onVerCompetencias }, 'Usar fases de competencia'), view === 'dia' ? /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("div", {
+  }) : null, view === 'dia' ? /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("div", {
     style: {
       display: 'flex',
       justifyContent: 'space-between',
@@ -8528,8 +8522,7 @@ function ProgramEditorSupa({
   client,
   coachId,
   onChanged,
-  verVelocidad,
-  onVerVelocidad
+  verVelocidad
 }) {
   const [week, setWeek] = React.useState(Math.min(Math.max(1, Math.floor((new Date(CB.TODAY) - new Date(program.startDate)) / 6048e5) + 1), program.weeksTotal));
   const [editEx, setEditEx] = React.useState(null); // { dayId, dx }
@@ -9186,6 +9179,9 @@ function ProgramEditorSupa({
       }
     }, "Considera subir el RIR objetivo (dejar m\xE1s repeticiones en reserva) o quitar la \xFAltima serie accesoria de hoy. T\xFA decides -- esto no cambia nada solo."))));
   })() : null;
+  // En hipertrofia y salud el editor va directo a lo que se usa: el pilar y la calculadora con % de 1RM quedan en
+  // "Más opciones". Si el ejercicio es cardio, movilidad u otro tipo, su pilar se ve siempre.
+  const verTipo = !editEx || showsPerfTools(program) || !!editEx.mas || !['hipertrofia', 'fuerza', 'accesorios'].includes(editEx.dx.pillar || 'hipertrofia');
   return /*#__PURE__*/React.createElement("div", null, readinessBanner, /*#__PURE__*/React.createElement("div", {
     style: {
       display: 'flex',
@@ -9995,7 +9991,7 @@ function ProgramEditorSupa({
     }
   }, "Mostrando solo ", plannedGroupsFor({
     dayIndex: editEx.dayIndex
-  }).join(', '), " (lo planeado en Dosificaci\xF3n para este d\xEDa).") : null), /*#__PURE__*/React.createElement(Field, {
+  }).join(', '), " (lo planeado en Dosificaci\xF3n para este d\xEDa).") : null), !verTipo ? React.createElement(EnlaceExtra, { onClick: () => setEditEx({ ...editEx, mas: true }), style: { gridColumn: '1/-1' } }, 'Más opciones: tipo de ejercicio y % de 1RM') : /*#__PURE__*/React.createElement(Field, {
     label: "Pilar",
     style: {
       gridColumn: '1/-1'
@@ -10004,6 +10000,7 @@ function ProgramEditorSupa({
     value: editEx.dx.pillar || 'hipertrofia',
     onChange: e => setEditEx({
       ...editEx,
+      mas: true,
       dx: {
         ...editEx.dx,
         pillar: e.target.value
@@ -10175,7 +10172,7 @@ function ProgramEditorSupa({
       color: cbColors.zinc400,
       marginTop: -4
     }
-  }, "Si lo dejas vac\xEDo (Vueltas, Trabajo y Descanso), el paciente no ver\xE1 bot\xF3n de timer para este ejercicio -- solo texto. La descripci\xF3n libre (variante, se\xF1as, etc.) va en Notas, abajo.")) : null, CB.byId(catalog, editEx.dx.exerciseId) && CB.byId(catalog, editEx.dx.exerciseId).velocity_category ? !verVelocidad && !editEx.dx.velocityZone ? React.createElement(EnlaceExtra, { onClick: onVerVelocidad, style: { gridColumn: '1/-1' } }, 'Usar velocidad de barra (VBT)') : /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement(Field, {
+  }, "Si lo dejas vac\xEDo (Vueltas, Trabajo y Descanso), el paciente no ver\xE1 bot\xF3n de timer para este ejercicio -- solo texto. La descripci\xF3n libre (variante, se\xF1as, etc.) va en Notas, abajo.")) : null, CB.byId(catalog, editEx.dx.exerciseId) && CB.byId(catalog, editEx.dx.exerciseId).velocity_category && (verVelocidad || editEx.dx.velocityZone) ? /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement(Field, {
     label: "Zona de velocidad (VBT)",
     style: {
       gridColumn: '1/-1'
@@ -10306,7 +10303,7 @@ function ProgramEditorSupa({
         marginBottom: -4
       }
     }, "Taper -- faltan " + daysToNextEvent + " días: reducir a " + taperSets + " series (-" + Math.round(pct * 100) + "%)");
-  })() : null, PERIODIZATION_PILLARS.includes(editEx.dx.pillar) ? (() => {
+  })() : null, verTipo && PERIODIZATION_PILLARS.includes(editEx.dx.pillar) ? (() => {
     const modelKey = editEx.periodModel || '';
     const model = PERIODIZATION_MODELS[modelKey];
     const weekIdx = wk.week - 1;
