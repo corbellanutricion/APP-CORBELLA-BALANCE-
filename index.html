@@ -118,7 +118,28 @@
     window.CB_SUPABASE_URL = 'https://uzldrfsejsaqtjmkyyff.supabase.co';
     // 2) Clave "Publishable key" (NUNCA la "Secret key")
     window.CB_SUPABASE_KEY = 'sb_publishable_bwTysOo-bqllO5O8yseHfQ_VgUguBlJ';
-    window.CB_SUPA = window.supabase.createClient(window.CB_SUPABASE_URL, window.CB_SUPABASE_KEY);
+    // La sesión solo se cierra si la persona la cierra, o si Supabase dice claramente que ya no
+    // existe. La librería borra la sesión del celular con CUALQUIER otra respuesta rara al renovar
+    // (por ejemplo "demasiados intentos"): aquí esas se convierten en un 503, que ella toma como
+    // falla pasajera, y entonces conserva la sesión y lo vuelve a intentar.
+    const CB_SESSION_GONE = /refresh_token_not_found|refresh_token_already_used|session_not_found|session_expired|user_not_found|user_banned|invalid refresh token/i;
+    async function cbFetch(input, init) {
+      const resp = await fetch(input, init);
+      const url = String((input && input.url) || input);
+      if (!url.includes('/auth/v1/token?grant_type=refresh_token')) return resp;
+      const body = await resp.clone().text();
+      if (resp.ok ? body.includes('"access_token"') : CB_SESSION_GONE.test(body)) return resp;
+      return new Response('{"message":"renovación pendiente"}', { status: 503, headers: { 'Content-Type': 'application/json' } });
+    }
+    window.CB_SUPA = window.supabase.createClient(window.CB_SUPABASE_URL, window.CB_SUPABASE_KEY, { global: { fetch: cbFetch } });
+
+    // Le pide al celular no borrar los datos de la app instalada cuando le falta espacio (ahí
+    // viven la sesión y lo pendiente de enviar). Solo instalada: en el navegador puede preguntar.
+    try {
+      if (navigator.storage && navigator.storage.persist && matchMedia('(display-mode: standalone)').matches) {
+        navigator.storage.persist().catch(() => {});
+      }
+    } catch (e) {}
 
     // Si el paciente registró un entrenamiento sin señal, queda guardado en su teléfono
     // (CBS.saveWorkoutSession) y se manda solo en cuanto haya conexión otra vez — sin que
