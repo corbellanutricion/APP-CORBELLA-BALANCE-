@@ -562,6 +562,98 @@ const FORMULAS = {
   'Schofield (pediátrica)': (w, h, age, male) => bmrSchofield(w, age, male),
   'kcal/día (manual)': null
 };
+/* ── Lectura de los ajustes del check-in ──
+   Antes se tomaba el primer número del texto: "bajar 200" sumaba 200 kcal y "10,000"
+   pasos se leía como 10. Ahora, si el texto no es claro, no se aplica nada y se avisa. */
+const cbTextoPlano = s => (s || '').toString().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+function cbNumerosDe(txt) {
+  const t = cbTextoPlano(txt).replace(/[\u2212\u2013\u2014]/g, '-')
+    .replace(/\d{1,3}(?:[.,]\d{3})+(?![\d.,]*\d)/g, m => m.replace(/[.,]/g, ''))
+    .replace(/(\d+(?:[.,]\d+)?)\s*(?:mil|k)\b/g, (m, n) => String(Math.round(parseFloat(n.replace(',', '.')) * 1000)));
+  const nums = [];
+  const re = /\d+(?:[.,]\d+)?/g;
+  let m;
+  while (m = re.exec(t)) nums.push({ n: parseFloat(m[0].replace(',', '.')), antes: t.slice(0, m.index), despues: t.slice(m.index + m[0].length) });
+  return nums;
+}
+// Regresa { delta } (0 si no hay ningún número) o { error } si no queda claro cuánto subir o bajar.
+function cbLeerAjusteKcal(txt) {
+  const error = { error: 'No me queda claro el ajuste de calorías. Escribe cuánto subir o bajar, por ejemplo: -200 o +150 kcal.' };
+  const todos = cbNumerosDe(txt);
+  if (!todos.length) return { delta: 0 };
+  const conUnidad = todos.filter(x => /^\s*(?:k?cals?\b|(?:kilo)?calorias?\b)/.test(x.despues));
+  const usar = conUnidad.length ? conUnidad : todos;
+  if (usar.length !== 1) return error;
+  const x = usar[0];
+  const resto = x.despues.replace(/^\s*(?:k?cals?\b|(?:kilo)?calorias?\b)/, '');
+  // Sin "kcal" solo se acepta el número solo o con "más"/"menos": "30 g de proteína" no son calorías.
+  if (!conUnidad.length && !/^\s*(?:mas|menos)?\s*(?:$|[.;])/.test(resto)) return error;
+  // "bajar a 1800" es una meta, no un cambio.
+  if (/\b(?:a|en|hasta|de|entre)\s*$/.test(x.antes) || !Number.isInteger(x.n)) return error;
+  const signo = (x.antes.match(/([+-])\s*$/) || [])[1];
+  const frase = x.antes.split(/[,.;\n]/).pop() + ' ' + (resto.match(/^\s*(?:mas|menos)\b/) || [''])[0];
+  const baja = signo === '-' || /\b(?:baj|reduc|reduz|quit|rest|disminu|recort|menos)/.test(frase);
+  const sube = signo === '+' || /\b(?:sub|aument|agreg|sum|anad|increment|mas\b)/.test(frase);
+  if (baja && sube) return error;
+  return { delta: baja ? -x.n : x.n };
+}
+// Los pasos son el total del día, no un cambio. Regresa { pasos } (null si no hay número) o { error }.
+function cbLeerPasos(txt) {
+  const error = { error: 'No me quedan claros los pasos. Escribe solo el total por día, por ejemplo: 10000.' };
+  const nums = cbNumerosDe(txt);
+  if (!nums.length) return { pasos: null };
+  if (nums.length !== 1) return error;
+  const x = nums[0];
+  if (!Number.isInteger(x.n) || x.n <= 0) return error;
+  if (!/^\s*(?:pasos?\b)?\s*(?:(?:al|por|x|\/)\s*dia\b|diarios?\b)?\s*[.;]?\s*$/.test(x.despues)) return error;
+  if (/[+-]\s*$/.test(x.antes)) return error;
+  if (!/\b(?:a|en)\s*$/.test(x.antes) && /\b(?:baj|reduc|reduz|quit|rest|menos|sub|aument|agreg|sum|anad|increment|mas\b)/.test(x.antes)) return error;
+  return { pasos: x.n };
+}
+/* ── Aviso de alergias en los menús ──
+   Compara por NOMBRE lo escrito en el expediente con los alimentos de cada opción. Solo
+   avisa: no quita ni cambia menús. Puede faltar alguna coincidencia, por eso siempre se
+   muestra también el texto del expediente tal cual. */
+const CB_ALERGIA_FAMILIAS = [
+  { si: 'lacteo lactosa leche caseina queso', alimentos: 'leche queso yogur yogurt yoghurt crema mantequilla requeson panela jocoque nata cottage kefir helado whey suero caseina parmesano mozzarella manchego ricotta quesadilla' },
+  { si: 'gluten trigo celiaco celiaca celiaquia', alimentos: 'trigo pan pasta espagueti spaghetti harina galleta avena cebada centeno seitan bolillo telera hotcake cereal sandwich torta cuscus salvado granola baguette bagel pita fideo macarron pizza crouton' },
+  { si: 'huevo clara yema', alimentos: 'huevo clara yema mayonesa omelette omelet hotcake' },
+  { si: 'marisco crustaceo molusco camaron', alimentos: 'marisco camaron pulpo calamar jaiba cangrejo langosta langostino ostion almeja mejillon callo surimi' },
+  { si: 'pescado', alimentos: 'pescado atun salmon tilapia sardina mojarra bacalao trucha robalo huachinango basa merluza surimi ceviche' },
+  { si: 'nuez nueces almendra oleaginosa', frase: /frutos? secos?/, alimentos: 'nuez nueces almendra pistache pistacho avellana maranon anacardo macadamia pinon granola' },
+  { si: 'cacahuate cacahuete mani', alimentos: 'cacahuate cacahuete mani mazapan' },
+  { si: 'soya soja', alimentos: 'soya soja tofu edamame tempeh' }
+];
+const CB_ALERGIA_IGNORAR = new Set('alergia alergico alergica intolerancia intolerante ninguna ninguno niega nada conocida leve severa grave alimento alimentaria comida desayuno cena colacion producto derivado fruto seco con sin por del los las una uno que para muy poco poca mucho mucha cuando come comer tomar the'.split(' '));
+const cbPalabras = s => cbTextoPlano(s).split(/[^a-z]+/).filter(w => w.length >= 3)
+  .map(w => w.length > 4 && /[lnr]es$/.test(w) ? w.slice(0, -2) : w.replace(/s$/, ''));
+function cbTerminosAlergia(txt) {
+  const palabras = cbPalabras(txt);
+  const terminos = new Set(palabras.filter(w => !CB_ALERGIA_IGNORAR.has(w)));
+  CB_ALERGIA_FAMILIAS.forEach(f => {
+    if (cbPalabras(f.si).some(w => palabras.includes(w)) || f.frase && f.frase.test(cbTextoPlano(txt))) cbPalabras(f.alimentos).forEach(w => terminos.add(w));
+  });
+  return terminos;
+}
+function cbChoquesAlergia(txt, meals, menus, foods) {
+  const terminos = cbTerminosAlergia(txt);
+  if (!terminos.size) return [];
+  const choca = nombre => cbPalabras(nombre).some(w => terminos.has(w));
+  const foodById = new Map((foods || []).map(f => [f.id, f]));
+  const out = [];
+  (meals || []).forEach(m => (m.options || []).forEach((o, i) => {
+    if (!o) return;
+    const menu = (menus || []).find(x => x.id === (typeof o === 'string' ? o : o.id));
+    if (!menu) return;
+    const propios = new Map((menu.items || []).map(it => [it.foodId, it.food]));
+    const custom = typeof o === 'object' && o.customItems && o.customItems.length ? o.customItems : null;
+    const nombres = (custom || menu.items || []).map(it => (propios.get(it.foodId) || foodById.get(it.foodId) || {}).name).filter(Boolean);
+    const malos = [...new Set(nombres.filter(choca))];
+    // El nombre del menú también cuenta: puede traer algo que no se capturó como ingrediente.
+    if (malos.length || choca(menu.name)) out.push(m.name + ' · Opción ' + (i + 1) + ' "' + menu.name + '"' + (malos.length ? ': ' + malos.join(', ') : ''));
+  }));
+  return out;
+}
 function PlanEditor({
   plan,
   client,
@@ -585,6 +677,7 @@ function PlanEditor({
   // el panel de Ajustar -- mismo patrón que el selector de ejercicios y el de
   // MenuBuilder, para no mostrar los 204 alimentos de un jalón.
   const [catalogFilter, setCatalogFilter] = React.useState({ category: '', q: '' });
+  const [alergiasTxt, setAlergiasTxt] = React.useState(null); // null = cargando
 
   // Normaliza una opción que puede ser string (legacy) u objeto {id, scale}
   const optId = o => typeof o === 'string' ? o : o.id;
@@ -593,6 +686,7 @@ function PlanEditor({
     window.CBS.listMenus().then(setMenus);
     window.CBS.listMenuExclusions(client.id).then(setExclusions);
     window.CBS.listFoods().then(setAllFoods);
+    window.CBS.getClinicalRecord(client.id).then(rec => setAlergiasTxt((rec && rec.dieteticos && rec.dieteticos.alergias_alimentarias || '').trim())).catch(() => setAlergiasTxt(''));
     if (plan.id && plan.meals && plan.meals.length) {
       plan.meals.forEach(m => {
         if (m.id) {
@@ -669,6 +763,7 @@ function PlanEditor({
   };
   const pctSum = (calc.pctP || 0) + (calc.pctC || 0) + (calc.pctF || 0);
   const menuById = id => menus.find(m => m.id === id);
+  const choquesAlergia = alergiasTxt ? cbChoquesAlergia(alergiasTxt, p.meals, menus, allFoods) : [];
   const addMicros = (dst, food, factor) => {
     if (!food || !food.micros) return;
     Object.keys(food.micros).forEach(k => {
@@ -1253,7 +1348,9 @@ function PlanEditor({
     // Los avisos se retrasan un instante para que el navegador termine de pintar los
     // menús generados ANTES de congelarse con la ventana emergente — si el alert()
     // corre inmediato, puede interferir con el momento en que React guarda/muestra los datos.
+    const choquesNuevos = alergiasTxt ? cbChoquesAlergia(alergiasTxt, newMeals, menus, foodsCatalog) : [];
     setTimeout(() => {
+      if (choquesNuevos.length) alert('Revisa antes de activar: el expediente dice "' + alergiasTxt + '" y estas opciones podrían chocar:\n\n' + choquesNuevos.map(c => '• ' + c).join('\n') + '\n\nNo se quitó ninguna; tú decides.');
       if (missingWarnings.length) {
         const lines = [...new Set(missingWarnings.map(w => `• ${w.groupLabel} en ${w.mealName}`))].join('\n');
         alert('Generé los menús, pero para estos grupos ninguna receta de tu catálogo (para ese tiempo de comida) trae ese tipo de alimento, así que se quedaron incompletos en vez de agregarles algo que no venía en la receta:\n\n' + lines + '\n\nSi quieres que cuadren, puedes: (a) agregar una receta a tu catálogo que sí incluya ese grupo para esa comida, o (b) completarlo tú manualmente en cada opción con el botón "Ajustar".');
@@ -2257,7 +2354,23 @@ function PlanEditor({
         }]
       })
     }, "+ A\xF1adir comida"))
-  }, "Comidas del d\xEDa"), /*#__PURE__*/React.createElement("div", {
+  }, "Comidas del d\xEDa"), alergiasTxt === null ? null : cbE("div", {
+    role: 'status',
+    style: {
+      fontSize: 13,
+      lineHeight: 1.45,
+      borderRadius: 10,
+      padding: '10px 12px',
+      marginBottom: 12,
+      overflowWrap: 'anywhere',
+      background: choquesAlergia.length ? cbColors.red100 : alergiasTxt ? cbColors.amber100 : cbColors.zinc50,
+      color: choquesAlergia.length ? cbColors.red700 : alergiasTxt ? cbColors.amber700 : cbColors.zinc500
+    }
+  }, alergiasTxt ? cbE(React.Fragment, null, cbE("b", null, "Alergias o intolerancias en el expediente: "), alergiasTxt, choquesAlergia.length ? cbE("div", {
+    style: { marginTop: 6 }
+  }, cbE("b", null, "Revisa estas opciones:"), choquesAlergia.map((c, i) => cbE("div", { key: i }, "• " + c))) : null, cbE("div", {
+    style: { marginTop: 6, fontSize: 12 }
+  }, (choquesAlergia.length ? "" : "No encontré coincidencias. ") + "La app solo compara nombres y puede faltar alguna: revisa siempre los ingredientes.")) : "Alergias: no hay nada escrito en el expediente o no se pudo leer. Confírmalo con el paciente."), /*#__PURE__*/React.createElement("div", {
     style: {
       display: 'flex',
       flexDirection: 'column',
@@ -11906,11 +12019,22 @@ function DTSeguimiento({
       onClick: async () => {
         const calStr = a.cal ?? c.coach_adj_nutrition ?? '';
         const pasosStr = a.pasos ?? c.coach_adj_steps ?? '';
-        const mKcal = String(calStr).match(/([+-]?\s*\d+)/);
-        const kcalDelta = mKcal ? parseInt(mKcal[1].replace(/\s/g, '')) : 0;
-        const mPasos = String(pasosStr).match(/\d+/);
-        const newSteps = mPasos ? parseInt(mPasos[0]) : null;
+        const kcalLeidas = cbLeerAjusteKcal(calStr);
+        const pasosLeidos = cbLeerPasos(pasosStr);
+        const errores = [kcalLeidas.error, pasosLeidos.error].filter(Boolean);
+        if (errores.length) return alert(errores.join('\n\n') + '\n\nNo se cambió nada en el plan.');
+        const kcalDelta = kcalLeidas.delta;
+        const newSteps = pasosLeidos.pasos;
         if (!kcalDelta && !newSteps) return alert('Escribe primero el ajuste de calorías o pasos antes de aplicar.');
+        const planActivo = await window.CBS.getActiveNutritionPlan(client.id);
+        if (!planActivo) return alert('No encontré un plan nutricional activo para este paciente, o no se pudo leer. No se cambió nada.');
+        // Mismo cálculo que applyCheckinToPlan, para enseñar el resultado antes de guardarlo.
+        const kcalAntes = planActivo.kcal || 2000;
+        const kcalDespues = Math.max(1000, kcalAntes + kcalDelta);
+        const cambios = [];
+        if (kcalDelta) cambios.push('Calorías: ' + kcalAntes + ' → ' + kcalDespues + ' kcal (' + (kcalDespues >= kcalAntes ? '+' : '') + (kcalDespues - kcalAntes) + ')' + (kcalAntes + kcalDelta < 1000 ? '. La app no baja de 1000.' : ''));
+        if (newSteps) cambios.push('Pasos: ' + (planActivo.steps || 'sin meta') + ' → ' + newSteps + ' al día');
+        if (!window.confirm('¿Aplicar esto al plan activo?\n\n' + cambios.join('\n') + (kcalDelta ? '\n\nCambia la meta de calorías y macros. Las porciones de los menús no cambian: ajústalas en Nutrición.' : ''))) return;
         const res = await window.CBS.applyCheckinToPlan(client.id, kcalDelta, newSteps);
         if (res.error) {
           alert('Error: ' + res.error);
