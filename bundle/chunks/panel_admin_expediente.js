@@ -4404,7 +4404,8 @@ function DTEntreno({
       display: 'flex',
       gap: 10,
       alignItems: 'center',
-      flexWrap: 'wrap'
+      flexWrap: 'wrap',
+      maxWidth: '100%' // sin esto las pestañas ensanchan la página en el celular ("Armar") y la barra de abajo se sale
     }
   }, /*#__PURE__*/React.createElement(Tabs, {
     tabs: [{
