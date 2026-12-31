@@ -10457,21 +10457,7 @@ const fatigaDe = (x, r = leerReceta()) => {
   }
   return FATIGA_POR_CARGA[x && x.load || 'moderada'];
 };
-/* Multiarticular o aislado, por ejercicio del catálogo base (ids e1 a e191). PROPUESTA pendiente de
-   validar por el coach. Vive en el código: la base de datos no se toca. Un ejercicio que no aparece
-   aquí sale como "sin clasificar" y la receta solo lo usa si no hay otro. */
-const rangoIds = txt => txt.split(',').flatMap(x => { const [a, b] = x.split('-').map(Number); return Array.from({ length: (b || a) - a + 1 }, (_, i) => 'e' + (a + i)); });
-const EJ_MULTI = '1-21,25-32,37,38,50-59,71-76,81-97,102,112,118-134,137-139,143-145,165,170,171,175';
-// Músculos que también trabajan sin ser el principal
-const EJ_INDIRECTO = [
-  ['1-17,20,21,25,26', ['Glúteo']], ['18,19,137', ['Glúteo', 'Isquiotibiales']], ['27-32', ['Isquiotibiales']], ['37,38', ['Cuádriceps']],
-  ['50-59', ['Glúteo']], ['71-76,81-92', ['Tríceps', 'Deltoide anterior']], ['93-97', ['Tríceps', 'Deltoide lateral']], ['102', ['Tríceps', 'Pecho']],
-  ['118-134,138,139,143-145', ['Bíceps', 'Deltoide posterior']], ['165,170,171,175', ['Pecho']]
-];
-const EJ_CLASE = {};
-rangoIds('1-191').forEach(id => { EJ_CLASE[id] = { tipo: 'A', indirecto: [] }; });
-rangoIds(EJ_MULTI).forEach(id => { EJ_CLASE[id].tipo = 'M'; });
-EJ_INDIRECTO.forEach(([ids, gs]) => rangoIds(ids).forEach(id => { EJ_CLASE[id].indirecto = gs; }));
+// EJ_CLASE, EJ_MULTI, EJ_INDIRECTO y rangoIds viven en ui_compartida.js: también los usa el paciente.
 const RECETA_DEFAULT = { multiMin: 2, multiMax: 3, aisMin: 2, aisMax: 3, maxAlta: 2, indirecta: 0.5, modo: 'carga', altaHasta: 9, mediaHasta: 14, verFrac: false };
 /* Series fraccionadas: cada serie suma completa a su músculo principal y una fracción a los secundarios.
    exs = [{ id, sets }]. Los rangos por prioridad se comparan siempre con las directas; solo la etiqueta
