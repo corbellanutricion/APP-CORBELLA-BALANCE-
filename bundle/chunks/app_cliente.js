@@ -4343,13 +4343,64 @@ function IntervalTimerModal({
 }
 
 /* ── Registro real de la sesión (Supabase: workout_logs + set_logs) ── */
+/* Ayuda opcional en un ejercicio: aparato ocupado (dos opciones del mismo movimiento, solo por hoy) o falta de
+   tiempo. No cambia el programa: lo que se hizo queda en el registro y una línea en las notas avisa al coach. */
+const EQUIPO_CB = /m[aá]quina|smith|polea|mancuerna|barra|liga|cuerda|hack|landmine|ladmine|contractor|peso corporal/i;
+const opcionesOcupado = (catalog, excluded, day, dx) => {
+  const yo = { id: dx.exerciseId, name: dx.name, muscle_group: dx.group };
+  const mov = patronDe(yo), pieza = piezaDe(dx.group, mov);
+  const eq = n => ((n || '').match(EQUIPO_CB) || [''])[0].toLowerCase();
+  const enDia = day.exercises.filter(e => e.id !== dx.id && e.section === dx.section).map(e => patronDe({ id: e.exerciseId, name: e.name, muscle_group: e.group })).filter(Boolean);
+  const pts = x => { const m = patronDe(x); return (m === mov ? 8 : piezaDe(dx.group, m) === pieza && pieza ? 5 : 0) + ((EJ_CLASE[x.id] || {}).tipo === (EJ_CLASE[dx.exerciseId] || {}).tipo ? 2 : 0) + (eq(x.name) !== eq(dx.name) ? 1.5 : 0) + (x.load === dx.load ? 0.5 : 0) - (m !== mov && enDia.includes(m) ? 9 : 0); };
+  if (!mov) return [];
+  return catalog.filter(x => x.muscle_group === dx.group && x.id !== dx.exerciseId && patronDe(x) && !esPotencia(x) && !excluded.includes(x.id) && !day.exercises.some(e => e.exerciseId === x.id)).map(x => [pts(x), x]).filter(z => z[0] > 1).sort((a, b) => b[0] - a[0]).map(z => z[1]).filter((x, i, l) => i === 0 || eq(x.name) !== eq(l[0].name)).slice(0, 2);
+};
+const lineaOcupado = (hizo, tocaba) => 'Ocupado: hizo ' + hizo + ' en lugar de ' + tocaba + '.';
+const conLinea = (notes, linea) => (notes || '').includes(linea) ? notes : (notes ? notes.replace(/\s+$/, '') + '\n' : '') + linea;
+const sinLinea = (notes, linea) => (notes || '').split('\n').filter(l => l.trim() !== linea).join('\n');
+function AyudaEjercicio({ dx, day, client, cambio, hechas, faltan, puedeRP, onCambiar, onVolver, onTiempo }) {
+  const h = React.createElement;
+  const [ver, setVer] = React.useState(null); // null | 'menu' | 'ocupado' | 'tiempo'
+  const [ops, setOps] = React.useState(null);
+  const [listo, setListo] = React.useState(false);
+  const btn = { minHeight: 48, padding: '0 16px', borderRadius: 12, border: '1px solid ' + cbColors.zinc200, background: cbColors.cardBg, color: cbColors.zinc900, fontFamily: 'inherit', fontSize: 15, fontWeight: 600, cursor: 'pointer' };
+  const link = { border: 'none', background: 'none', padding: 0, minHeight: 44, fontFamily: 'inherit', fontSize: 13, fontWeight: 700, color: cbColors.emerald700, cursor: 'pointer' };
+  const ocupado = () => {
+    setVer('ocupado');
+    if (ops) return;
+    Promise.all([window.CBS.listExercises(), window.CBS.getExcludedExercises(client.id)]).then(([all, ex]) => setOps(opcionesOcupado(all, ex || [], day, dx))).catch(() => setOps([]));
+  };
+  if (cambio) return h("div", { style: { marginTop: 6, fontSize: 14, color: cbColors.zinc600, lineHeight: 1.5 } }, 'Solo por hoy, en lugar de ' + cambio.nombreDe + '. ', hechas ? null : h("button", { type: 'button', style: link, onClick: onVolver }, 'Volver al original'));
+  if (!faltan) return null;
+  if (!ver) return h("button", { type: 'button', style: link, onClick: () => setVer('menu') }, '¿Necesitas un cambio?');
+  const rp = puedeRP && faltan >= 2;
+  const n = Math.min(4, Math.max(2, faltan - 1));
+  return h("div", { style: { marginTop: 8, background: cbColors.zinc50, borderRadius: 14, padding: 14, fontSize: 15, lineHeight: 1.5 } }, ver === 'menu' ? h("div", { style: { display: 'flex', flexWrap: 'wrap', gap: 8 } }, hechas ? null : h("button", { type: 'button', style: btn, onClick: ocupado }, 'Está ocupado'), h("button", { type: 'button', style: btn, onClick: () => setVer('tiempo') }, 'Me falta tiempo')) : ver === 'ocupado' ? h(React.Fragment, null, h("div", { style: { marginBottom: 10 } }, 'Cámbialo solo si de verdad está ocupado. Si se libera pronto, mejor espera.'), !ops ? 'Buscando…' : ops.length ? h("div", { style: { display: 'grid', gap: 8 } }, ops.map(x => h("button", { key: x.id, type: 'button', style: { ...btn, textAlign: 'left', padding: '10px 16px' }, onClick: () => { setVer(null); onCambiar(x); } }, x.name))) : h("div", null, 'No encontré uno parecido. Sigue con el que viene y regresa a este después.')) : listo ? h("div", null, 'Listo, tu coach lo verá.') : h(React.Fragment, null, h("div", null, rp ? 'Haz 1 serie normal. Descansa 15 segundos y sigue con el mismo peso. Repítelo ' + n + ' veces, con 5 repeticiones o más. Con eso cierras este ejercicio. Anota solo las repeticiones de la serie normal.' : 'Haz las series que alcances y marca solo esas. No te apures ni recortes el descanso.'), h("button", { type: 'button', style: { ...btn, marginTop: 10 }, onClick: () => { onTiempo('Falta de tiempo: ' + dx.name + (rp ? ', 1 serie con pausas cortas en lugar de ' + faltan + '.' : ', no alcanzó a hacer todas las series.')); setListo(true); } }, rp ? 'Hacerlo así' : 'Avisar a mi coach')), h("button", { type: 'button', style: { ...link, display: 'block', marginTop: 4 }, onClick: () => { setVer(null); setListo(false); } }, 'Cerrar'));
+}
+// Lo que el coach marcó para este ejercicio, dicho en corto y sin pasos que llenar
+function IndicacionesEjercicio({ dx, descarga }) {
+  const h = React.createElement;
+  const t = dx.technique && TECNICAS[dx.technique];
+  const lineas = [descarga ? 'Semana de descarga: usa ' + descarga + '% menos de peso.' : '', t && tieneNota(dx.notes, NOTA_ULTIMA) ? t.label + ' solo en la última serie.' : '', tieneNota(dx.notes, NOTA_PARCIALES) ? 'Termina con parciales en estiramiento.' : ''].filter(Boolean);
+  const como = [t ? t.como({ pausa: dx.techniquePauseSec, rondas: dx.techniqueRounds, baja: dx.techniqueDropPct }) : '', tieneNota(dx.notes, NOTA_PARCIALES) ? PARCIALES_INFO.como : ''].filter(Boolean);
+  if (!lineas.length && !como.length) return null;
+  return h("div", { style: { fontSize: 14, lineHeight: 1.5, color: cbColors.zinc700, marginBottom: 6 } }, lineas.map(l => h("div", { key: l, style: { fontWeight: 600 } }, l)), como.length ? h("details", null, h("summary", { style: { minHeight: 44, padding: '11px 0', cursor: 'pointer', color: cbColors.emerald700, fontWeight: 700, fontSize: 13 } }, '¿Cómo se hace?'), como.map(l => h("p", { key: l, style: { margin: '0 0 8px' } }, l))) : null);
+}
 function SessionLoggerSupa({
   client,
   program,
   week,
-  day,
+  day: dayBase,
   onBack
 }) {
+  // Ejercicios cambiados solo por hoy porque el aparato estaba ocupado: { [program_exercise_id]: {de, nombreDe, id, name, video, prev} }
+  const CAMBIO_KEY = 'cb_cambio_' + client.id + '_' + dayBase.id + '_' + week;
+  const [cambios, setCambios] = React.useState(() => { try { return JSON.parse(localStorage.getItem(CAMBIO_KEY) || '{}') || {}; } catch (e) { return {}; } });
+  const guardarCambios = c => { setCambios(c); try { localStorage.setItem(CAMBIO_KEY, JSON.stringify(c)); } catch (e) {} };
+  const conCambios = c => dayBase.exercises.map(dx => c[dx.id] && c[dx.id].de === dx.exerciseId ? { ...dx, exerciseId: c[dx.id].id, name: c[dx.id].name, video: c[dx.id].video || null, weightRef: null } : dx);
+  const day = { ...dayBase, exercises: conCambios(cambios) };
+  const faseSemana = ((program.weeks || []).find(w => w.week === week) || {}).phase || '';
+  const descargaDe = dx => faseSemana === 'descarga' && !esAsistido(dx.name) ? pctDescarga(dx.notes) : 0;
   const [loading, setLoading] = React.useState(true);
   const [sessionRpe, setSessionRpe] = React.useState('');
   const [durationMin, setDurationMin] = React.useState(day.estDurationMin || '');
@@ -4379,7 +4430,8 @@ function SessionLoggerSupa({
     durationMin,
     notes,
     cardioMin,
-    cardioRpe
+    cardioRpe,
+    exercises: day.exercises
   };
   const timer = React.useRef(null);
   // Borrador local: lo tecleado sobrevive si el celular recarga la app
@@ -4456,7 +4508,19 @@ function SessionLoggerSupa({
         setCardioRpeState(log.cardio_rpe ?? '');
         const used = new Set();
         const timesSeen = {}; // el mismo ejercicio puede venir dos veces en el día
-        day.exercises.forEach(dx => {
+        // Otro celular: el cambio por aparato ocupado se reconoce por la línea que quedó en las notas
+        const cam = { ...cambios };
+        const lineas = [...(log.notes || '').matchAll(/^Ocupado: hizo (.+) en lugar de (.+)\.$/gm)];
+        if (lineas.some(m => dayBase.exercises.some(dx => dx.name === m[2] && !cam[dx.id]))) {
+          const all = await window.CBS.listExercises().catch(() => []);
+          lineas.forEach(m => {
+            const dx = dayBase.exercises.find(e => e.name === m[2] && !cam[e.id] && init[e.id]);
+            const x = all.find(e => e.name === m[1]);
+            if (dx && x && log.sets.some(z => z.exercise_id === x.id)) cam[dx.id] = { de: dx.exerciseId, nombreDe: dx.name, id: x.id, name: x.name, video: x.video_url || null };
+          });
+          guardarCambios(cam);
+        }
+        conCambios(cam).forEach(dx => {
           if (!init[dx.id]) return;
           const nth = timesSeen[dx.exerciseId] || 0;
           timesSeen[dx.exerciseId] = nth + 1;
@@ -4534,9 +4598,10 @@ function SessionLoggerSupa({
                 init[dx.id] = init[dx.id].map(r => {
                   if (r.weightKg !== '' && r.weightKg != null) return r;
                   const hit = best[dx.exerciseId + '_' + r.setNumber] || best[dx.exerciseId + '_any'];
+                  // En descarga se sugiere ya con la rebaja que pidió el coach
                   return hit ? {
                     ...r,
-                    weightKg: hit.w
+                    weightKg: descargaDe(dx) ? Math.round(hit.w * (100 - descargaDe(dx)) / 50) / 2 : hit.w
                   } : r;
                 });
               });
@@ -4576,7 +4641,7 @@ function SessionLoggerSupa({
     }
     dirty.current = false; // lo que se teclee durante el envío lo vuelve a marcar
     const sets = [];
-    day.exercises.filter(dx => dx.section !== 'calentamiento' && dx.section !== 'enfriamiento').forEach(dx => (snap.rows[dx.id] || []).filter(r => r.done || r.typed).forEach(r => sets.push({
+    snap.exercises.filter(dx => dx.section !== 'calentamiento' && dx.section !== 'enfriamiento').forEach(dx => (snap.rows[dx.id] || []).filter(r => r.done || r.typed).forEach(r => sets.push({
       exerciseId: dx.exerciseId,
       setNumber: r.setNumber,
       weightKg: r.weightKg,
@@ -4662,6 +4727,26 @@ function SessionLoggerSupa({
         typed: field === 'done' ? false : field === 'reps' && value === '' ? !!r.otro : value !== '' || !!r.typed
       } : r)
     });
+    dirty.current = true;
+  };
+  const cambiarHoy = (dx, x) => {
+    guardarCambios({ ...cambios, [dx.id]: { de: dx.exerciseId, nombreDe: dx.name, id: x.id, name: x.name, video: x.video_url || null, prev: rows[dx.id] } });
+    // El peso sugerido era del otro ejercicio
+    setRows({ ...rows, [dx.id]: rows[dx.id].map(r => ({ ...r, weightKg: '', reps: '', velocityMs: '', done: false, typed: false, otro: false })) });
+    setNotes(conLinea(notes, lineaOcupado(x.name, dx.name)));
+    dirty.current = true;
+  };
+  const volverAlOriginal = dx => {
+    const c = cambios[dx.id];
+    const next = { ...cambios };
+    delete next[dx.id];
+    guardarCambios(next);
+    if (c.prev) setRows({ ...rows, [dx.id]: c.prev });
+    setNotes(sinLinea(notes, lineaOcupado(c.name, c.nombreDe)));
+    dirty.current = true;
+  };
+  const avisarTiempo = linea => {
+    setNotes(conLinea(notes, linea));
     dirty.current = true;
   };
   // Intervalos (sistemas energéticos): no tienen renglones que llenar, se marcan completos.
@@ -5669,7 +5754,7 @@ function SessionLoggerSupa({
     style: {
       marginBottom: 6
     }
-  }), dx.pillar !== 'sistemas_energeticos' ? /*#__PURE__*/React.createElement("div", {
+  }), /*#__PURE__*/React.createElement(IndicacionesEjercicio, { dx, descarga: descargaDe(dx) }), dx.pillar !== 'sistemas_energeticos' ? /*#__PURE__*/React.createElement("div", {
     style: {
       display: 'grid',
       gridTemplateColumns: dx.velocityZone ? '22px 1fr 1fr 1fr 1fr 44px' : '26px 1fr 1fr 1fr 44px',
@@ -5774,7 +5859,12 @@ function SessionLoggerSupa({
       color: cbColors.zinc600,
       marginTop: 6
     }
-  }, velocityTargetLine(dx)) : null) : blockDoneButton(dx, false), /*#__PURE__*/React.createElement("div", {
+  }, velocityTargetLine(dx)) : null) : blockDoneButton(dx, false), dx.pillar !== 'sistemas_energeticos' && !dx.velocityZone ? /*#__PURE__*/React.createElement(AyudaEjercicio, {
+    dx, day, client, cambio: cambios[dx.id] && cambios[dx.id].id === dx.exerciseId ? cambios[dx.id] : null,
+    hechas: (rows[dx.id] || []).filter(r => r.done || r.typed).length, faltan: (rows[dx.id] || []).filter(r => !r.done).length,
+    puedeRP: (EJ_CLASE[dx.exerciseId] || {}).tipo === 'A' && !dx.technique && program.level !== 'P' && !['introduccion', 'descarga', 'competitivo'].includes(faseSemana),
+    onCambiar: x => cambiarHoy(dx, x), onVolver: () => volverAlOriginal(dx), onTiempo: avisarTiempo
+  }) : null, /*#__PURE__*/React.createElement("div", {
     style: {
       display: 'flex',
       gap: 10,
