@@ -1501,6 +1501,29 @@
         }
         return { error: null };
       },
+      // Cambia, agrega y quita ejercicios de una vez y regresa la operación contraria, para "Deshacer".
+      // Primero agrega y al final borra: si algo falla a la mitad no se pierde lo que ya estaba.
+      async editarEjercicios({ patches = [], deleteIds = [], insertRows = [] }) {
+        const T = () => window.CB_SUPA.from('program_exercises');
+        const undo = { patches: [], deleteIds: [], insertRows: [] };
+        const ids = [...patches.map(x => x.id), ...deleteIds];
+        const old = {};
+        for (let i = 0; i < ids.length; i += 100) { const { data, error } = await T().select('*').in('id', ids.slice(i, i + 100)); if (error) return { error: error.message, undo }; data.forEach(r => { old[r.id] = { ...r }; }); }
+        if (ids.some(id => !old[id])) return { error: 'Este programa cambió en otra pantalla. Vuelve a abrirlo.', undo };
+        for (let i = 0; i < insertRows.length; i += 200) { const { data, error } = await T().insert(insertRows.slice(i, i + 200)).select('id'); if (error) return { error: error.message, undo }; undo.deleteIds.push(...data.map(r => r.id)); }
+        for (let i = 0; i < patches.length; i += 20) {
+          const part = patches.slice(i, i + 20);
+          const res = await Promise.all(part.map(c => T().update(c.patch).eq('id', c.id)));
+          part.forEach((c, k) => { if (!res[k].error) undo.patches.push({ id: c.id, patch: Object.fromEntries(Object.keys(c.patch).map(f => [f, old[c.id][f]])) }); });
+          const bad = res.find(r => r.error); if (bad) return { error: bad.error.message, undo };
+        }
+        for (let i = 0; i < deleteIds.length; i += 100) { const part = deleteIds.slice(i, i + 100); const { error } = await T().delete().in('id', part); if (error) return { error: error.message, undo }; undo.insertRows.push(...part.map(id => old[id])); }
+        return { error: null, undo };
+      },
+      async listProgramasDelCoach(coachId) {
+        const { data, error } = await window.CB_SUPA.from('programs').select('id, name, patient_id, days_per_week, split, goal, level, created_at').eq('coach_id', coachId).order('created_at', { ascending: false }).limit(100);
+        return { data: data || [], error: error ? error.message : null };
+      },
       async propagateProgramExercises(targetDayIds, rows) {
         // Copia el programa de ejercicios de una semana hacia otras: reemplaza (borra + inserta) en las semanas destino.
         if (targetDayIds.length) { const { error: delErr } = await window.CB_SUPA.from('program_exercises').delete().in('program_day_id', targetDayIds); if (delErr) return { error: delErr.message }; }
