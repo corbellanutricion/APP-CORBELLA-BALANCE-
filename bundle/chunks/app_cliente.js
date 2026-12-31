@@ -2604,10 +2604,25 @@ function CNutrition({
       localStorage.setItem('cb_shoplist_checked_' + client.id, JSON.stringify(shopChecked));
     } catch (e) {}
   }, [shopChecked]);
-  const [allFoods, setAllFoods] = React.useState(null); // catálogo completo — necesario si el coach personalizó un menú con algo fuera de la receta original
+  // Alimentos que el coach puso al personalizar un menú y que no vienen en la receta. null = todavía no
+  // llegan. Antes se bajaba el catálogo entero (más de 8,000) en cada apertura solo para estos.
+  const [allFoods, setAllFoods] = React.useState(null);
+  const agregados = React.useRef({ vivo: true });
   React.useEffect(() => {
-    window.CBS.listFoods().then(setAllFoods);
+    agregados.current.vivo = true;
+    return () => { agregados.current.vivo = false; clearTimeout(agregados.current.reloj); };
   }, []);
+  const cargarAgregados = p => {
+    const a = agregados.current;
+    clearTimeout(a.reloj);
+    const ids = (p.meals || []).flatMap(m => (m.options || []).flatMap(o => (o && o.customItems || []).map(ci => ci.foodId)));
+    window.CBS.loadFoodsByIds(ids).then(r => {
+      if (!a.vivo) return;
+      if (!r.error) return setAllFoods(r.data);
+      clearTimeout(a.reloj);
+      a.reloj = setTimeout(() => cargarAgregados(p), 8000); // no llegaron: se vuelven a pedir solos
+    });
+  };
   const EQ_GROUPS = [{
     key: 'carbohidrato',
     label: 'Carbohidrato',
@@ -2669,6 +2684,7 @@ function CNutrition({
     window.CBS.getActiveNutritionPlan(client.id).then(p => {
       setPlan(p);
       if (p) {
+        cargarAgregados(p);
         window.CBS.listMenus().then(setMenus);
         window.CBS.getNutritionLogs(client.id, CB.TODAY).then(setLogs);
         (p.meals || []).forEach(m => {
@@ -2837,12 +2853,13 @@ function CNutrition({
       const o = (m.options || [])[optIdx];
       const menu = o ? menuById(optId(o)) : null;
       const custom = o && typeof o === 'object' && o.customItems || [];
-      const missingFood = menu && custom.some(ci => !(menu.items || []).some(it => it.foodId === ci.foodId)) && !(allFoods && allFoods.length);
+      const missingFood = menu && custom.some(ci => !(menu.items || []).some(it => it.foodId === ci.foodId)) && !allFoods;
       if (o && (!menus.length || missingFood)) {
         // El menú (o un alimento que el coach agregó) todavía no termina de cargar: guardar
         // ahora registraría la comida con 0 kcal o con menos de las que son.
         setLogError('Tu menú todavía está cargando. Espera unos segundos e intenta de nuevo.');
         setLogging(null);
+        if (missingFood) cargarAgregados(plan); // por si la primera vez no llegó
         return;
       }
       const macros = menu ? menuMacros(menu, optScale(o), typeof o === 'object' && o.customItems || null) : {
@@ -3088,7 +3105,7 @@ function CNutrition({
     }, "Opci\xF3n ", i + 1))) : null, menu ? /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("div", {
       style: { display: 'flex', flexDirection: 'column' }
     }, rowItems.map((it, i) => {
-      const fname = it.food ? it.food.name : '—';
+      const fname = it.food ? it.food.name : allFoods ? '—' : 'Cargando…';
       const funit = it.food ? it.food.base_unit : 'g';
       const qty = it.qty;
       const measure = it.food ? foodMeasureText(it.food, qty) : null;
@@ -3127,7 +3144,7 @@ function CNutrition({
       }, qty, " ", funit) : null));
     })), mm ? /*#__PURE__*/React.createElement("div", {
       style: { borderTop: '1px solid ' + cbColors.zinc100, paddingTop: 11, fontSize: 14, color: cbColors.zinc600 }
-    }, /*#__PURE__*/React.createElement("b", { style: { color: cbColors.zinc900 } }, mm.kcal, " kcal"), ", ", mm.protein, " g de proteína, ", mm.carbs, " g de carbs, ", mm.fat, " g de grasa") : null) : hasEq ? null : /*#__PURE__*/React.createElement("div", {
+    }, !allFoods && rowItems.some(it => !it.food) ? "Calculando calorías…" : /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("b", { style: { color: cbColors.zinc900 } }, mm.kcal, " kcal"), ", ", mm.protein, " g de proteína, ", mm.carbs, " g de carbs, ", mm.fat, " g de grasa")) : null) : hasEq ? null : /*#__PURE__*/React.createElement("div", {
       style: { fontSize: 14, color: cbColors.zinc600 }
     }, "Tu coach a\xFAn no asigna un men\xFA para esta comida."), eqData[m.id] && eqData[m.id].length > 0 ? /*#__PURE__*/React.createElement("div", {
       style: {

@@ -151,8 +151,25 @@
     // (por ejemplo "demasiados intentos"): aquí esas se convierten en un 503, que ella toma como
     // falla pasajera, y entonces conserva la sesión y lo vuelve a intentar.
     const CB_SESSION_GONE = /refresh_token_not_found|refresh_token_already_used|session_not_found|session_expired|user_not_found|user_banned|invalid refresh token/i;
+    // El navegador no le pone límite a una petición: si el servidor nunca contestaba una LECTURA, la
+    // pantalla se quedaba en "Cargando…" para siempre. Si en 25 segundos no empieza a contestar se
+    // corta con el mismo error que da la mala señal, y la librería la vuelve a pedir sola (3 veces).
+    // Solo lecturas: un guardado nunca se corta ni se repite. Una descarga lenta tampoco se corta.
+    window.CB_LIMITE_LECTURA = window.CB_LIMITE_LECTURA || 25000;
+    async function cbFetchConLimite(input, init) {
+      if (!init || !/^(GET|HEAD)$/.test(init.method) || !String(input).includes('/rest/v1/')) return fetch(input, init);
+      const ctrl = new AbortController(), pedida = init.signal;
+      if (pedida) { if (pedida.aborted) ctrl.abort(); else pedida.addEventListener('abort', () => ctrl.abort()); }
+      let vencio = false;
+      const reloj = setTimeout(() => { vencio = true; ctrl.abort(); }, window.CB_LIMITE_LECTURA);
+      try {
+        return await fetch(input, { ...init, signal: ctrl.signal });
+      } catch (e) {
+        throw vencio && !(pedida && pedida.aborted) ? new TypeError('Failed to fetch (sin respuesta)') : e;
+      } finally { clearTimeout(reloj); }
+    }
     async function cbFetch(input, init) {
-      const resp = await fetch(input, init);
+      const resp = await cbFetchConLimite(input, init);
       const url = String((input && input.url) || input);
       if (!url.includes('/auth/v1/token?grant_type=refresh_token')) return resp;
       const body = await resp.clone().text();
@@ -272,6 +289,56 @@
           checkinIds: new Set((c.data || []).map(r => r.patient_id)),
           nutritionIds: new Set((n.data || []).map(r => r.patient_id)),
         };
+      },
+      // Semana del paciente: lo de TODOS los pacientes en una consulta por tabla (no una por
+      // paciente). Si alguna falla se regresa { error }: "no se pudo leer" nunca debe verse
+      // como "el paciente no registró nada".
+      // Días con foto de progreso, solo las fechas. Aparte de getCoachWeek para que una falla aquí no tumbe la semana.
+      async listPhotoDates(patientIds, from) {
+        let out = [];
+        for (let start = 0; ; start += 1000) {
+          const { data, error } = await window.CB_SUPA.from('progress_photos').select('id, patient_id, date').in('patient_id', patientIds).gte('date', from).order('id').range(start, start + 999);
+          if (error) return { error: error.message, data: null };
+          out = out.concat(data || []);
+          if (!data || data.length < 1000) return { error: null, data: out };
+        }
+      },
+      async getCoachWeek(patientIds, from) {
+        const all = async (table, sel, order, tweak, key, ids) => {
+          const list = ids || patientIds;
+          let out = [];
+          for (let i = 0; i < list.length; i += 50) {
+            for (let start = 0; ; start += 1000) {
+              let q = window.CB_SUPA.from(table).select(sel).in(key || 'patient_id', list.slice(i, i + 50));
+              if (tweak) q = tweak(q);
+              order.forEach(k => { q = q.order(k); });
+              const { data, error } = await q.range(start, start + 999);
+              if (error) throw new Error(table + ': ' + error.message);
+              out = out.concat(data || []);
+              if (!data || data.length < 1000) break;
+            }
+          }
+          return out;
+        };
+        const since = k => q => q.gte(k, from);
+        const active = q => q.eq('status', 'active');
+        try {
+          const [programs, workouts, plans, meals, weights, habits, habitLogs, readiness, checkins] = await Promise.all([
+            all('programs', 'id, patient_id, days_per_week, weeks_total, start_date', ['id'], active),
+            all('workout_logs', 'id, patient_id, program_id, program_day_id, date, session_rpe, duration_min, notes, program_days(name), set_logs(weight_kg, reps)', ['id'], since('date')),
+            all('nutrition_plans', 'id, patient_id, start_date', ['id'], active),
+            all('nutrition_logs', 'id, patient_id, date, meal_name, plan_meal_id', ['id'], since('date')),
+            all('body_metrics', 'id, patient_id, date, value', ['id'], q => q.eq('type', 'weight').gte('date', from)),
+            all('habit_assignments', 'id, patient_id, habits(name, type, target)', ['id'], q => q.eq('active', true)),
+            all('habit_logs', 'habit_assignment_id, patient_id, date, value, done', ['habit_assignment_id', 'date'], since('date')),
+            all('readiness_checks', 'patient_id, date, total, sleep, energy, soreness, nutrition, mood', ['patient_id', 'date'], since('date')),
+            all('checkins', 'id, patient_id, week_number, week_date, status, weight, patient_difficult, patient_comment, checkin_answers(question_key, value)', ['id'], since('week_date')),
+          ]);
+          const planMeals = plans.length ? await all('plan_meals', 'id, nutrition_plan_id, name', ['id'], null, 'nutrition_plan_id', plans.map(p => p.id)) : [];
+          return { error: null, data: { programs, workouts, plans, planMeals, meals, weights, habits, habitLogs, readiness, checkins } };
+        } catch (e) {
+          return { error: (e && e.message) || 'Error de conexión', data: null };
+        }
       },
       async countRecentSessions(coachId, sinceDateISO) {
         const { count, error } = await window.CB_SUPA.from('workout_logs').select('id', { count: 'exact', head: true }).eq('coach_id', coachId).gte('date', sinceDateISO);
@@ -436,30 +503,83 @@
         const { error } = await window.CB_SUPA.from('program_exercises').insert(rows);
         return { error: error ? error.message : null };
       },
-      async listFoods() {
-        // 2026-10-11: sin .range(), PostgREST solo regresa sus primeras 1000 filas
-        // por defecto -- y la tabla real ya tiene 8,000+ (importación USDA del
-        // 2026-09-13). Eso hacía que CUALQUIER alimento que cayera después de la
-        // fila 1000 en orden alfabético (p.ej. "Manzana", id f41) nunca llegara ni
-        // al panel de "Ajustar" ni al catálogo del dashboard ni a las sugerencias
-        // de micronutrientes -- no era un problema de filtro/orden en la pantalla,
-        // el dato ni siquiera salía de Supabase. Se pagina hasta traer todo.
-        const pageSize = 1000;
-        let all = [];
-        let from = 0;
-        while (true) {
-          const { data, error } = await window.CB_SUPA.from('foods').select('*').order('name').range(from, from + pageSize - 1);
-          if (error) return all.length ? all : [];
-          all = all.concat(data || []);
-          if (!data || data.length < pageSize) break;
-          from += pageSize;
+      // ====== Catálogo de alimentos ======
+      // Son más de 8,000: unos 212 capturados a mano (usda_fdc_id vacío, los de todos los días) y el
+      // resto importados de USDA. Antes se pedían todos, de 1000 en 1000 (PostgREST no da más por
+      // consulta), una consulta detrás de otra y sin límite: con que UNA no contestara, "Cargando
+      // catálogo…" se quedaba para siempre. Ahora se piden por partes (ver useCatalogoAlimentos):
+      //   loadBaseFoods()     los de siempre: una sola consulta ligera
+      //   loadFoodsByIds(ids) solo los que un plan ya usa
+      //   loadFoods()         todos, varias páginas a la vez
+      // Regresan { data, error }. Con error, data trae lo que sí llegó: nunca se hace pasar por completo.
+      _foods: { all: null, at: 0, pending: null },
+      _foodsLimite: 12000,
+      // La lista completa ya bajada se reutiliza 5 minutos, para no pedirla en cada plan que se abre.
+      foodsEnMemoria() { return Date.now() - this._foods.at < 5 * 60 * 1000 ? this._foods.all : null; },
+      // Al crear o cambiar un alimento, lo guardado aquí deja de valer.
+      forgetFoods() { this._foods = { all: null, at: 0, pending: null }; },
+      // Una consulta con límite de tiempo y un segundo intento. Siempre termina.
+      async _foodsQuery(build, limite) {
+        let error = '';
+        for (let i = 0; i < 2; i++) {
+          const ctrl = new AbortController();
+          let reloj;
+          const vencida = new Promise(r => {
+            reloj = setTimeout(() => { r({ error: { message: 'Tardó demasiado en responder' } }); ctrl.abort(); }, limite || this._foodsLimite);
+          });
+          let res;
+          try { res = await Promise.race([build(window.CB_SUPA.from('foods').select('*')).abortSignal(ctrl.signal), vencida]); }
+          catch (e) { res = { error: { message: (e && e.message) || 'Error de conexión' } }; }
+          clearTimeout(reloj);
+          if (!res.error) return { data: res.data || [], error: null };
+          error = res.error.message;
         }
-        return all;
+        return { data: [], error };
       },
+      loadBaseFoods() {
+        return this._foodsQuery(q => q.is('usda_fdc_id', null).order('name').order('id').range(0, 999));
+      },
+      async loadFoodsByIds(ids) {
+        const lista = [...new Set(ids || [])].filter(Boolean);
+        let data = [], error = null;
+        for (let i = 0; i < lista.length; i += 100) {
+          const r = await this._foodsQuery(q => q.in('id', lista.slice(i, i + 100)).order('id'));
+          data = data.concat(r.data);
+          error = error || r.error;
+        }
+        return { data, error };
+      },
+      async loadFoods() {
+        const c = this._foods, enMemoria = this.foodsEnMemoria();
+        if (enMemoria) return { data: enMemoria, error: null };
+        if (c.pending) return c.pending; // ya se está bajando: se espera la misma, no se pide otra vez
+        c.pending = (async () => {
+          // Por id (la llave de la tabla) y no por nombre: la base no tiene que reordenar los 8,000 en
+          // cada página, y no se repite ni se salta ninguno cuando dos se llaman igual.
+          const porId = new Map();
+          let error = null;
+          for (let pag = 0, faltan = true; faltan && !error; pag += 3) {
+            const partes = await Promise.all([0, 1, 2].map(i => this._foodsQuery(q => q.order('id').range((pag + i) * 1000, (pag + i) * 1000 + 999), this._foodsLimite * 2)));
+            partes.forEach(r => {
+              if (r.error) error = r.error;
+              else if (r.data.length < 1000) faltan = false;
+              r.data.forEach(f => porId.set(f.id, f));
+            });
+          }
+          const orden = new Intl.Collator('es');
+          const data = [...porId.values()].sort((a, b) => orden.compare(a.name || '', b.name || ''));
+          c.pending = null;
+          if (!error) { c.all = data; c.at = Date.now(); }
+          return { data, error };
+        })();
+        return c.pending;
+      },
+      async listFoods() { return (await this.loadFoods()).data; },
       async saveFood(f) {
         const row = { name: f.name, category: f.category || 'otro', kcal: +f.kcal || 0, protein: +f.protein || 0, carbs: +f.carbs || 0, fat: +f.fat || 0, base_unit: f.base_unit || 'g', household_measure: f.household_measure || null, portion_g: f.portion_g ? +f.portion_g : null, household_measure_g: f.household_measure_g ? +f.household_measure_g : null };
-        if (f.id) { const { error } = await window.CB_SUPA.from('foods').update(row).eq('id', f.id); return { error: error ? error.message : null }; }
-        const { error } = await window.CB_SUPA.from('foods').insert({ id: window.CBS._newId('f'), ...row });
+        const { error } = f.id ? await window.CB_SUPA.from('foods').update(row).eq('id', f.id)
+          : await window.CB_SUPA.from('foods').insert({ id: window.CBS._newId('f'), ...row });
+        this.forgetFoods();
         return { error: error ? error.message : null };
       },
       async listMenus() {
@@ -666,7 +786,7 @@
         while (true) {
           let q = window.CB_SUPA.from('foods')
             .select('id, name, kcal, protein, carbs, fat, portion_g, category, base_unit, household_measure, household_measure_g')
-            .not('portion_g', 'is', null).order('name').range(from, from + pageSize - 1);
+            .not('portion_g', 'is', null).order('name').order('id').range(from, from + pageSize - 1);
           if (category) q = q.eq('category', category);
           const { data, error } = await q;
           if (error) return all.length ? all : [];
@@ -1928,6 +2048,8 @@
   @supports (-webkit-touch-callout: none) {
     input:not([style*="font-size: 18px"]), select, textarea { font-size: 16px !important; }
   }
+  .cb-sin-flechas { -moz-appearance: textfield; appearance: textfield; }
+  .cb-sin-flechas::-webkit-inner-spin-button, .cb-sin-flechas::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
   input:focus, select:focus, textarea:focus { border-color: #10B981 !important; box-shadow: 0 0 0 3px rgba(16,185,129,0.13); }
   ::-webkit-scrollbar { width: 10px; height: 10px; }
   ::-webkit-scrollbar-thumb { background: #D4D4D8; border-radius: 9999px; border: 2px solid #FAFAFA; }
