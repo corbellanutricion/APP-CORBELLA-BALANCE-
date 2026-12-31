@@ -2769,3 +2769,119 @@ const PORCIONES = [
 ];
 const EJ_PORCION = {}; // id -> [{ musculo, porcion, respaldo }]
 PORCIONES.forEach(([musculo, porcion, ids, respaldo]) => rangoIds(ids).forEach(id => { (EJ_PORCION[id] = EJ_PORCION[id] || []).push({ musculo, porcion, respaldo }); }));
+
+/* Patrón de movimiento de cada ejercicio (PROPUESTA, la corrige Azael). En una misma sesión no se
+   propone dos veces el mismo: abducción en máquina y en polea, o sentadilla Smith y hack, son lo mismo. */
+const PATRONES = {
+  'Sentadilla': '1-7,20', 'Zancada o subida al banco': '8,10-16,21,25,26,37,38', 'Prensa': '9,17', 'Bisagra de cadera': '18,19,33,50-59,137',
+  'Extensión de rodilla': '22-24', 'Empuje de cadera': '27-32', 'Abducción de cadera': '34,35,39-41', 'Patada de glúteo': '36,42',
+  'Curl femoral acostado o de pie': '43-45,48,49', 'Curl femoral sentado': '46,47', 'Talones de pie': '61-66', 'Talones sentado': '60', 'Aducción de cadera': '67-70',
+  'Press horizontal': '71,75,76,81-84,86-88', 'Press inclinado': '72-74,85,92', 'Aperturas de pecho': '77-80', 'Fondos': '90,91',
+  'Press vertical': '93-97,102', 'Elevación frontal': '98-101,103', 'Elevación lateral': '104-109', 'Jalón al mentón': '112', 'Apertura posterior': '110,111,113-117',
+  'Jalón o dominada': '118-120,127-130', 'Remo': '121-126,131-134,138,139,143-145', 'Pull over': '135,136', 'Encogimiento de hombros': '140-142',
+  'Curl de bíceps': '146,147,149,151,159,161', 'Curl martillo o prono': '148,150,152,160', 'Curl predicador': '154-158,164', 'Curl con brazo atrás': '153,162,163',
+  'Extensión sobre la cabeza': '168,169,173,176', 'Extensión acostado': '165-167', 'Extensión en polea': '172,174', 'Press cerrado': '170,171,175',
+  'Crunch': '177-179,181,182', 'Oblicuos': '186,187,191', 'Elevación de piernas': '180,185', 'Plancha o rueda': '183,184,188-190'
+};
+const EJ_PATRON = {};
+Object.keys(PATRONES).forEach(k => rangoIds(PATRONES[k]).forEach(id => { EJ_PATRON[id] = k; }));
+// Ejercicios que Azael agregó después: se reconoce el patrón por el nombre; si no se reconoce, no se proponen solos.
+const PATRON_NOMBRE = [
+  [/abducci/, 'Abducción de cadera'], [/aducci/, 'Aducción de cadera'], [/patada/, 'Patada de glúteo'], [/hip thrust|puente/, 'Empuje de cadera'],
+  [/desplante|zancada|b[uú]lgar|split|step up/, 'Zancada o subida al banco'], [/prensa/, 'Prensa'], [/sentadilla/, 'Sentadilla'],
+  [/peso muerto|buenos d[ií]as|rack pull/, 'Bisagra de cadera'], [/extensi[oó]n de (cu[aá]driceps|rodilla)/, 'Extensión de rodilla'], [/femoral.*sentad|sentad.*femoral/, 'Curl femoral sentado'], [/femoral|n[oó]rdico/, 'Curl femoral acostado o de pie'],
+  [/talon/, 'Talones de pie'], [/press (militar|de hombro|unilateral landmine)/, 'Press vertical'], [/inclinado/, 'Press inclinado', 'Pecho'], [/press|lagartija/, 'Press horizontal', 'Pecho'], [/apertura|cross ?over/, 'Aperturas de pecho', 'Pecho'],
+  [/frontal/, 'Elevación frontal', 'Deltoide anterior'], [/lateral/, 'Elevación lateral', 'Deltoide lateral'], [/face pull|rostro/, 'Jalón al rostro', 'Deltoide posterior'], [/rotaci[oó]n externa/, 'Rotación externa', 'Deltoide posterior'], [/posterior|apertura/, 'Apertura posterior', 'Deltoide posterior'],
+  [/dominada|jal[oó]n/, 'Jalón o dominada', 'Espalda'], [/remo/, 'Remo', 'Espalda'], [/pull ?over/, 'Pull over', 'Espalda'],
+  [/martillo/, 'Curl martillo o prono', 'Bíceps'], [/predicador/, 'Curl predicador', 'Bíceps'], [/curl/, 'Curl de bíceps', 'Bíceps'], [/nuca|copa/, 'Extensión sobre la cabeza', 'Tríceps'], [/extensi/, 'Extensión en polea', 'Tríceps'],
+  [/oblicuo/, 'Oblicuos', 'Abdomen'], [/crunch/, 'Crunch', 'Abdomen'], [/plancha|rueda/, 'Plancha o rueda', 'Abdomen']
+];
+const patronDe = x => {
+  if (EJ_PATRON[x.id]) return EJ_PATRON[x.id];
+  const n = (x.name || '').toLowerCase();
+  if (/ \+ |con remo/.test(n)) return null;
+  const r = PATRON_NOMBRE.find(([re, , g]) => re.test(n) && (!g || g === (x.muscle_group || x.group)));
+  return r ? r[1] : null;
+};
+// Saltos, lanzamientos y levantamientos de potencia: nunca se proponen para sumar series de hipertrofia
+const PILAR_POTENCIA = ['pliometria', 'balisticos', 'potencia', 'velocidad', 'agilidad'];
+const esPotencia = x => PILAR_POTENCIA.includes(x.pillar) || /salto|saltar|explosiv|pliom|lanzamiento|aterrizaje|cargada|arranque|envi[oó]n/i.test(x.name || '');
+
+/* Piezas de cada músculo: movimientos distintos que se complementan en la semana. Criterio práctico tomado del
+   material de Azael, no un mínimo probado. El generador prefiere completar piezas y el panel dice cuáles faltan. */
+const PIEZAS = {
+  'Pecho': { 'Press plano o fondos': ['Press horizontal', 'Fondos'], 'Press inclinado': ['Press inclinado'], 'Aperturas': ['Aperturas de pecho'] },
+  'Espalda': { 'Jalón o dominada': ['Jalón o dominada'], 'Remo': ['Remo'], 'Pull over': ['Pull over'] },
+  'Cuádriceps': { 'Sentadilla o prensa': ['Sentadilla', 'Prensa'], 'A una pierna': ['Zancada o subida al banco'], 'Extensión de rodilla': ['Extensión de rodilla'] },
+  'Isquiotibiales': { 'Bisagra de cadera': ['Bisagra de cadera'], 'Curl sentado': ['Curl femoral sentado'], 'Curl acostado o de pie': ['Curl femoral acostado o de pie'] },
+  'Glúteo': { 'Empuje de cadera': ['Empuje de cadera'], 'Patada': ['Patada de glúteo'], 'Abducción': ['Abducción de cadera'] },
+  'Pantorrilla': { 'De pie': ['Talones de pie'], 'Sentado': ['Talones sentado'] },
+  'Tríceps': { 'Press cerrado': ['Press cerrado'], 'Extensión acostado': ['Extensión acostado'], 'Sobre la cabeza': ['Extensión sobre la cabeza'], 'En polea': ['Extensión en polea'] },
+  'Bíceps': { 'Curl de pie': ['Curl de bíceps'], 'Predicador': ['Curl predicador'], 'Brazo atrás': ['Curl con brazo atrás'], 'Martillo o prono': ['Curl martillo o prono'] },
+  'Deltoide anterior': { 'Press de hombro': ['Press vertical'], 'Elevación frontal': ['Elevación frontal'] },
+  'Deltoide lateral': { 'Elevación lateral': ['Elevación lateral'] },
+  'Deltoide posterior': { 'Aperturas': ['Apertura posterior'], 'Jalón al rostro': ['Jalón al rostro'], 'Rotación externa': ['Rotación externa'] },
+  'Abdomen': { 'Flexión de tronco': ['Crunch'], 'Elevación de piernas': ['Elevación de piernas'] }
+};
+const piezaDe = (g, patron) => Object.keys(PIEZAS[g] || {}).find(k => PIEZAS[g][k].includes(patron)) || null;
+
+/* Frases que la app guarda dentro de las notas del ejercicio (así no hace falta tocar la base de datos). */
+const NOTA_ULTIMA = 'Solo en la última serie.';
+const NOTA_PARCIALES = 'Termina con parciales en estiramiento.';
+const notaDescarga = pct => 'Descarga: ' + pct + '% menos de peso.';
+// En un ejercicio asistido menos kilos es MÁS difícil: ahí no se pide bajar peso
+const esAsistido = name => /asistid/i.test(name || '');
+const tieneNota = (notes, frase) => (notes || '').toLowerCase().includes(frase.toLowerCase());
+const ponerNota = (notes, frase, si) => {
+  const n = (notes || '').split(frase).join(' ').replace(/ {2,}/g, ' ').trim();
+  return si ? (n ? n + ' ' : '') + frase : n;
+};
+const pctDescarga = notes => { const m = /descarga: (\d+)% menos de peso/i.exec(notes || ''); return m ? +m[1] : 0; };
+
+/* Catálogo de series no tradicionales. Fase, nivel, ejercicio y tope de 15% son CRITERIO PRÁCTICO (material de
+   Azael, con palabras propias); `estudios` dice qué se ha medido. Para el atleta solo se usa `como`. */
+const TECNICAS = {
+  rest_pause: {
+    label: 'Rest-pause', para: 'Poco tiempo, o una semana fuerte corta.', fases: ['acumulacion', 'mantenimiento'], tipo: 'A', cargas: ['moderada', 'ligera'], ultimo: true,
+    cuidado: 'Sube la fatiga rápido. En acumulación déjala a 2 o 3 RIR.',
+    estudios: ['Crecimiento parecido a series normales; un estudio halló más solo en muslo.', [['Enes 2021', '10.1139/apnm-2021-0278'], ['Prestes 2019', '10.1519/JSC.0000000000001923']]],
+    como: d => 'Haz tu serie normal. Suelta el peso, descansa ' + (d.pausa || 15) + ' segundos y sigue con el mismo peso. Repítelo ' + veces(d.rondas || 2) + '. Si ya no te salen 5 repeticiones, ahí termina.'
+  },
+  myo_reps: {
+    label: 'Myo-reps', para: 'Juntar trabajo en poco tiempo con carga ligera o moderada.', fases: ['acumulacion', 'mantenimiento'], tipo: 'A', cargas: ['moderada', 'ligera'], ultimo: true,
+    cuidado: 'Sube la fatiga rápido. En acumulación déjala a 2 o 3 RIR.',
+    estudios: ['Mismo músculo y fuerza con cerca de 30% menos volumen de carga, en 22 hombres entrenados.', [['Bradshaw 2026', '10.1519/JSC.0000000000005388']]],
+    como: d => 'Haz una primera serie larga. Descansa ' + (d.pausa || 20) + ' segundos y haz una serie cortita de unas 5 repeticiones con el mismo peso. Repítelo ' + veces(d.rondas || 3) + '.'
+  },
+  cluster: {
+    label: 'Cluster', para: 'Conservar técnica y peso cuando el rendimiento cae al final de la acumulación.', fases: ['acumulacion'], tipo: 'M', cargas: ['pesada', 'moderada'], ultimo: false,
+    cuidado: 'Alarga la sesión. No la uses como estrategia principal.',
+    estudios: ['Crecimiento parecido a igual esfuerzo; solo 10 personas.', [['Vargas-Molina 2025', '10.1007/s00421-025-05712-6']]],
+    como: d => 'Parte la serie en ' + ((d.rondas || 2) + 1) + ' bloques con el mismo peso. Descansa ' + (d.pausa || 15) + ' segundos entre cada bloque.'
+  },
+  dropset: {
+    label: 'Drop set', para: 'Poco tiempo, músculos secundarios o terciarios, o molestias con peso alto.', fases: ['acumulacion', 'mantenimiento'], tipo: 'A', cargas: ['moderada', 'ligera'], ultimo: true,
+    cuidado: 'Se siente más duro que una serie normal. Va junto a series normales, no solo.',
+    estudios: ['Crecimiento parecido en menos tiempo, con más esfuerzo percibido.', [['Sødal 2023', '10.1186/s40798-023-00620-5'], ['Havers 2026', '10.1186/s40798-026-01012-1']]],
+    como: d => 'Haz tu serie. Al terminar, baja el peso ' + (d.baja || 20) + '% y sigue sin descansar. Repítelo ' + veces(d.rondas || 2) + '.'
+  }
+};
+const veces = n => n + (+n === 1 ? ' vez' : ' veces');
+const PARCIALES_INFO = {
+  como: 'Al terminar la serie completa, haz unas repeticiones cortas en la parte donde el músculo está más estirado, sin perder la técnica.',
+  para: 'Ejercicios con buen estiramiento, cuando la técnica es buena.',
+  estudios: ['Resultado parecido al rango completo: no hay una ventaja clara.', [['Wolf 2025', '10.7717/peerj.18904'], ['Plotkin 2026', '10.1249/MSS.0000000000004183']]]
+};
+const TOPE_NO_TRADICIONALES = 15; // % de las series de la semana; criterio práctico
+// Avisos suaves si la técnica se usa fuera de su lugar. No bloquean nada.
+const avisosTecnica = ({ technique, fase, nivel, exerciseId, load }) => {
+  const t = TECNICAS[technique];
+  if (!t) return [];
+  const c = EJ_CLASE[exerciseId];
+  return [
+    fase && !t.fases.includes(fase) ? 'Se suele usar en ' + t.fases.map(f => ({ acumulacion: 'acumulación', mantenimiento: 'mantenimiento' }[f])).join(' o ') + '; esta semana es de ' + ({ introduccion: 'introducción', descarga: 'descarga', base: 'base', competitivo: 'competencia', mantenimiento: 'mantenimiento', acumulacion: 'acumulación' }[fase] || fase) + '.' : '',
+    nivel === 'P' ? 'Está en nivel principiante: casi nunca las necesita.' : '',
+    c && c.tipo !== t.tipo ? t.tipo === 'A' ? 'Conviene más en un aislado que en un multiarticular.' : 'Conviene más en un multiarticular que en un aislado.' : '',
+    load && !t.cargas.includes(load) ? 'Va mejor con carga ' + t.cargas.join(' o ') + '.' : ''
+  ].filter(Boolean);
+};
