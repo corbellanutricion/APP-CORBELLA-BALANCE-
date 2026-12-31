@@ -2725,6 +2725,7 @@ const CB_ICONS = {
   estilo: '<path d="M12 3.500a8.500 8.500 0 1 0 0 17c1.500 0 2-1 1.600-2.200-.5-1.500.3-2.800 1.900-2.800h2.300a2.700 2.700 0 0 0 2.700-2.700C20.500 7.300 16.700 3.500 12 3.500z"/><path d="M8 11h.01M11 7.500h.01M15.500 8.500h.01"/>',
   salir: '<path d="M10 4.500H5.500v15H10M14 8l4 4-4 4M18 12H9.500"/>',
   foto: '<rect x="3.500" y="5" width="17" height="14" rx="2.500"/><path d="m4 17 5-5 4 4 2.500-2.500 4.500 4"/><circle cx="15.500" cy="9.500" r="1.200"/>',
+  play: '<path d="M8.500 6v12l9.500-6z" fill="currentColor"/>',
   reloj: '<circle cx="12" cy="12" r="8.500"/><path d="M12 7.500V12l3 2"/>'
 };
 function CbIcon({ name, size = 22, width = 1.8, color = 'currentColor', style }) {
