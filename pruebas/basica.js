@@ -93,6 +93,38 @@ const pruebas = {
     igual([serie.series[0].weight_kg, serie.series[0].reps, serie.w.session_rpe, serie.w.duration_min].map(Number).join(), '62.5,9,7,55', 'peso, reps, RPE y minutos');
   },
 
+  async 'la C sale antes que los archivos de la app'({ s, ctx }) {
+    const p = await ctx.newPage();
+    s.fallas = { 'supabase.js': 'colgar' };
+    p.goto(s.url + '?as=p6').catch(() => {});
+    await p.locator('#root .cb-splash .cb-c').waitFor();
+    await p.getByText('Corbella Balance').first().waitFor();
+  },
+
+  async 'entrar con código: apagado de fábrica, no revela correos y entra'({ s, ctx }) {
+    const p = await ctx.newPage(), boton = p.getByRole('button', { name: 'Entrar con un código a mi correo' });
+    await p.goto(s.url + '?login=1');
+    await p.getByRole('button', { name: 'Iniciar sesión' }).waitFor();
+    igual(await boton.count(), 0, 'botón sin encender');
+    const pedir = async correo => {
+      await p.goto(s.url + '?login=1&codigo=1');
+      await boton.click();
+      await p.getByPlaceholder('tu@correo.com').fill(correo);
+      await p.getByRole('button', { name: 'Enviarme el código' }).click();
+      await p.getByPlaceholder('000000').waitFor();
+      igual(await p.evaluate(() => __otp.at(-1).options.shouldCreateUser), false, 'no crear cuentas');
+      return (await p.locator('.cb-entrada-hoja').innerText()).replace(correo, '').replace(/\d+ s/, '');
+    };
+    const sinCuenta = await pedir('nadie@ejemplo.com');
+    igual(await pedir('jorge@ejemplo.com'), sinCuenta, 'se ve igual con y sin cuenta');
+    await p.getByPlaceholder('000000').fill('111111');
+    await p.getByRole('button', { name: 'Entrar', exact: true }).click();
+    await p.getByText('El código no es correcto o ya venció').waitFor();
+    await p.getByPlaceholder('000000').fill('123 456');
+    await p.getByRole('button', { name: 'Entrar', exact: true }).click();
+    await inicio(p);
+  },
+
   async 'el panel de coach abre'({ s, ctx }) {
     const p = await ctx.newPage();
     await p.goto(s.url);
