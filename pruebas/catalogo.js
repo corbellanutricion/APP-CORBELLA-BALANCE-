@@ -189,11 +189,14 @@ const pruebas = {
 
   async 'el paciente solo baja lo que su plan usa y registra las calorías completas'(abrir) {
     const p = await abrir('?as=p6');
-    await p.evaluate(() => { __falla = () => 'colgar'; __T.nutrition_logs = __T.nutrition_logs.filter(l => l.patient_id !== 'p6'); });
+    await p.evaluate(() => { __falla = () => 'error'; __T.nutrition_logs = __T.nutrition_logs.filter(l => l.patient_id !== 'p6'); });
     await p.getByRole('button', { name: 'Nutrición', exact: true }).click();
+    await p.getByText('Calculando calorías…').waitFor(); // el menú ya está; falta el alimento agregado
     await p.getByLabel('Marcar Cena como comido').click();
     await p.getByText('Tu menú todavía está cargando').waitFor(); // no registra de menos
     igual(await p.evaluate(() => __T.nutrition_logs.filter(l => l.patient_id === 'p6').length), 0, 'comidas registradas a medias');
+    // Dos intentos al abrir y dos por el toque: que ninguno siga en camino, o el segundo toque ya registraría.
+    await p.waitForFunction(() => __pet.length === 4);
     await p.evaluate(() => { __falla = () => 0; });
     await p.getByLabel('Marcar Cena como comido').click();
     await p.getByText('Importado 0001', { exact: true }).waitFor();
