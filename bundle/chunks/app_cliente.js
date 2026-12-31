@@ -500,6 +500,15 @@ function ClientApp({
   };
   const [showMsgs, setShowMsgs] = React.useState(false);
   const [unread, setUnread] = React.useState(0);
+  // "Armar" (cuentas autogestionadas) usa DTNutricion/DTEntreno, que viven en el panel de
+  // coach. El arranque se salta ese archivo en celulares de pacientes, así que hay que
+  // pedirlo aquí antes de dibujar la pestaña -- sin esto la app se quedaba en blanco.
+  const armarLoaded = () => typeof DTNutricion !== 'undefined' && typeof DTEntreno !== 'undefined';
+  const [armarState, setArmarState] = React.useState(() => armarLoaded() ? 'ok' : 'pending'); // 'pending' | 'ok' | 'error'
+  React.useEffect(() => {
+    if (tab !== 'armar' || armarState !== 'pending') return;
+    window.__cbLoadAdminChunks().then(() => setArmarState(armarLoaded() ? 'ok' : 'error'));
+  }, [tab, armarState]);
   const [theme, setTheme] = React.useState(() => {
     let t = 'light';
     try {
@@ -925,7 +934,20 @@ function ClientApp({
     client: client,
     program: program,
     onLogged: loadAll
-  }) : null, tab === 'armar' && isSelfManaged ? /*#__PURE__*/React.createElement("div", {
+  }) : null, tab === 'armar' && isSelfManaged && armarState !== 'ok' ? /*#__PURE__*/React.createElement("div", {
+    style: {
+      padding: 32,
+      textAlign: 'center',
+      color: cbColors.zinc500,
+      fontSize: 14
+    }
+  }, armarState === 'error' ? /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("div", {
+    style: {
+      marginBottom: 14
+    }
+  }, "No se pudo cargar esta pantalla. Revisa tu se\xF1al e intenta de nuevo."), /*#__PURE__*/React.createElement(Btn, {
+    onClick: () => setArmarState('pending')
+  }, "Reintentar")) : "Cargando\u2026") : null, tab === 'armar' && isSelfManaged && armarState === 'ok' ? /*#__PURE__*/React.createElement("div", {
     style: {
       padding: '4px 2px'
     }
@@ -966,7 +988,7 @@ function ClientApp({
       backdropFilter: 'blur(8px)',
       borderTop: '1px solid ' + cbColors.zinc200,
       display: 'grid',
-      gridTemplateColumns: 'repeat(5,1fr)',
+      gridTemplateColumns: 'repeat(' + tabs.length + ',1fr)',
       padding: '8px 6px calc(10px + env(safe-area-inset-bottom)) 6px',
       zIndex: 20
     }
@@ -2348,6 +2370,16 @@ function ReadinessModal({
     window.CBS.submitReadinessCheck(patientId, coachId, answers).then(res => {
       setBusy(false);
       if (res.error) {
+        // Sin señal, o ya contestado hoy: el cuestionario no debe impedir entrenar.
+        if (window.CBS._isNetworkError(res.error)) {
+          alert('No hay señal y no se pudo guardar este cuestionario, pero puedes entrenar: tu sesión se guarda en el teléfono.');
+          onDone();
+          return;
+        }
+        if (/duplicate key/i.test(res.error)) {
+          onDone();
+          return;
+        }
         alert('No se pudo guardar: ' + res.error);
         return;
       }
@@ -3014,6 +3046,15 @@ function CNutrition({
       const optIdx = sel[m.id] || 0;
       const o = (m.options || [])[optIdx];
       const menu = o ? menuById(optId(o)) : null;
+      const custom = o && typeof o === 'object' && o.customItems || [];
+      const missingFood = menu && custom.some(ci => !(menu.items || []).some(it => it.foodId === ci.foodId)) && !(allFoods && allFoods.length);
+      if (o && (!menus.length || missingFood)) {
+        // El menú (o un alimento que el coach agregó) todavía no termina de cargar: guardar
+        // ahora registraría la comida con 0 kcal o con menos de las que son.
+        setLogError('Tu menú todavía está cargando. Espera unos segundos e intenta de nuevo.');
+        setLogging(null);
+        return;
+      }
       const macros = menu ? menuMacros(menu, optScale(o), typeof o === 'object' && o.customItems || null) : {
         kcal: 0,
         protein: 0,
@@ -4783,9 +4824,21 @@ function SessionLoggerSupa({
   React.useEffect(() => {
     window.CBS.listVelocityZones().then(setVelocityZones);
   }, []);
+  const [loadFailed, setLoadFailed] = React.useState(false);
+  const [loadTry, setLoadTry] = React.useState(0);
   const dirty = React.useRef(false);
-  const saving = React.useRef(false);
-  const pending = React.useRef(false);
+  const saving = React.useRef(null); // promesa del guardado en curso, o null
+  // Siempre lo último que se tecleó: un guardado que empieza después de esperar a otro (señal
+  // lenta) debe mandar esto, no lo que había cuando se programó.
+  const latest = React.useRef(null);
+  latest.current = {
+    rows,
+    sessionRpe,
+    durationMin,
+    notes,
+    cardioMin,
+    cardioRpe
+  };
   const timer = React.useRef(null);
   // Borrador local: lo tecleado sobrevive si el celular recarga la app
   const DRAFT_KEY = 'cb_session_draft_' + client.id + '_' + day.id + '_' + week;
@@ -4832,6 +4885,19 @@ function SessionLoggerSupa({
       }));
     });
     window.CBS.getWorkoutLog(day.id, week, client.id).then(async log => {
+      if (log && log.loadError) {
+        let hasDraft = false;
+        try {
+          hasDraft = !!localStorage.getItem(DRAFT_KEY);
+        } catch (e) {}
+        // Esta sesión ya tenía series guardadas y no se pudieron leer: abrirla vacía haría que
+        // al guardar se borraran. Se pide reintentar en vez de arriesgar el registro.
+        if (day.done && !hasDraft) {
+          setLoadFailed(true);
+          return;
+        }
+        log = null;
+      }
       if (log) {
         setSessionRpe(log.session_rpe ?? '');
         setDurationMin(log.duration_min ?? day.estDurationMin ?? '');
@@ -4840,7 +4906,9 @@ function SessionLoggerSupa({
         setCardioRpeState(log.cardio_rpe ?? '');
         day.exercises.forEach(dx => {
           const mine = log.sets.filter(s => s.exercise_id === dx.exerciseId).sort((a, b) => a.set_number - b.set_number);
-          if (mine.length) init[dx.id] = init[dx.id].map((r, i) => mine[i] ? {
+          // init solo trae ejercicios del bloque principal: si el mismo ejercicio también está en el
+          // calentamiento, ese renglón no tiene series que llenar (antes tronaba aquí).
+          if (mine.length && init[dx.id]) init[dx.id] = init[dx.id].map((r, i) => mine[i] ? {
             setNumber: i + 1,
             weightKg: mine[i].weight_kg ?? '',
             reps: mine[i].reps ?? '',
@@ -4925,19 +4993,16 @@ function SessionLoggerSupa({
       setRows(init);
       setLoading(false);
     });
-  }, [day.id, week]);
-  const persist = async silent => {
-    if (saving.current) {
-      pending.current = true;
-      return true;
-    }
-    saving.current = true;
+  }, [day.id, week, loadTry]);
+  const persistOnce = async silent => {
+    const snap = latest.current;
     if (!silent) {
       setErr('');
       setBusy(true);
     }
+    dirty.current = false; // lo que se teclee durante el envío lo vuelve a marcar
     const sets = [];
-    day.exercises.filter(dx => dx.section !== 'calentamiento' && dx.section !== 'enfriamiento').forEach(dx => (rows[dx.id] || []).forEach(r => sets.push({
+    day.exercises.filter(dx => dx.section !== 'calentamiento' && dx.section !== 'enfriamiento').forEach(dx => (snap.rows[dx.id] || []).forEach(r => sets.push({
       exerciseId: dx.exerciseId,
       setNumber: r.setNumber,
       weightKg: r.weightKg,
@@ -4947,28 +5012,43 @@ function SessionLoggerSupa({
     })));
     const res = await window.CBS.saveWorkoutSession(client.id, program.coach_id, program.id, day.id, week, {
       date: CB.TODAY,
-      sessionRpe,
-      durationMin,
-      notes,
-      cardioMin,
-      cardioRpe,
+      sessionRpe: snap.sessionRpe,
+      durationMin: snap.durationMin,
+      notes: snap.notes,
+      cardioMin: snap.cardioMin,
+      cardioRpe: snap.cardioRpe,
       sets
     });
-    saving.current = false;
     if (!silent) setBusy(false);
     if (res.error) {
+      dirty.current = true;
       setErr(res.error);
       return false;
     }
     setSavedAt(Date.now());
     setQueuedOffline(!!res.queuedOffline);
     queuedOfflineRef.current = !!res.queuedOffline;
-    dirty.current = false;
-    if (pending.current) {
-      pending.current = false;
-      persist(true);
-    }
     return true;
+  };
+  // Los guardados van de uno en uno. Si ya hay uno en camino, este espera a que termine y
+  // luego manda lo más reciente; así "Terminar" nunca dice "guardado" sin haber guardado.
+  const persist = async silent => {
+    if (loading) return false;
+    if (silent && saving.current) {
+      await saving.current;
+      if (!dirty.current) return true; // otro guardado ya mandó lo último
+    }
+    while (saving.current) await saving.current;
+    const run = persistOnce(silent).catch(e => {
+      dirty.current = true;
+      setBusy(false);
+      setErr(e && e.message || 'No se pudo guardar. Intenta de nuevo.');
+      return false;
+    });
+    saving.current = run;
+    const ok = await run;
+    if (saving.current === run) saving.current = null;
+    return ok;
   };
 
   // autoguardado: un momento después de cada cambio (evita escribir en cada tecla)
@@ -5175,8 +5255,12 @@ function SessionLoggerSupa({
       alert('Antes de terminar, completa el RPE de la sesión y la duración real — le ayudan mucho a tu coach a ajustar tu plan.');
       return;
     }
+    if (timer.current) clearTimeout(timer.current); // el guardado de aquí ya incluye lo que iba a autoguardar
+    setBusy(true);
     const ok = await persist(false);
+    setBusy(false);
     if (ok) {
+      if (draftTimer.current) clearTimeout(draftTimer.current);
       try {
         localStorage.removeItem(DRAFT_KEY);
       } catch (e) {}
@@ -5199,6 +5283,32 @@ function SessionLoggerSupa({
       setSessionDone(true);
     }
   };
+  if (loadFailed) {
+    return /*#__PURE__*/React.createElement("div", {
+      style: {
+        padding: '48px 20px',
+        textAlign: 'center',
+        color: cbColors.zinc500,
+        fontSize: 14,
+        lineHeight: 1.5
+      }
+    }, "No se pudo cargar lo que ya registraste en esta sesi\xF3n. Tus series siguen guardadas. Revisa tu se\xF1al e intenta de nuevo.", /*#__PURE__*/React.createElement("div", {
+      style: {
+        display: 'flex',
+        gap: 10,
+        justifyContent: 'center',
+        marginTop: 18
+      }
+    }, /*#__PURE__*/React.createElement(Btn, {
+      variant: "outline",
+      onClick: onBack
+    }, "Volver"), /*#__PURE__*/React.createElement(Btn, {
+      onClick: () => {
+        setLoadFailed(false);
+        setLoadTry(n => n + 1);
+      }
+    }, "Reintentar")));
+  }
   if (sessionDone && sessionSummary) {
     return /*#__PURE__*/React.createElement("div", {
       style: {

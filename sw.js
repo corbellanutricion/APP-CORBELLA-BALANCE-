@@ -12,7 +12,7 @@
 // IMPORTANTE: cada vez que se suba un arreglo que deba llegar a TODOS los celulares, hay que subir
 // este número (v6 -> v7...). Los navegadores solo "se enteran" de que hay versión nueva cuando este
 // archivo cambia; si no cambia, la gente sigue con la copia guardada hasta reabrir la app dos veces.
-const CACHE_NAME = 'corbella-balance-v6';
+const CACHE_NAME = 'corbella-balance-v7';
 // Los módulos de admin (bundle/dist/panel_admin_*.js) quedan fuera a propósito: la
 // mayoría de las aperturas son de pacientes que nunca los usan (ver isPatientHint en
 // index.html) -- se guardan solos la primera vez que un coach realmente los carga.
@@ -69,10 +69,18 @@ self.addEventListener('fetch', event => {
     // max-age=600 de GitHub Pages -- entonces esta "actualización en segundo plano"
     // nunca actualizaba nada durante esos 10 minutos, aunque ya hubiera una versión
     // nueva publicada.
+    let saved = null;
     const networkUpdate = fetch(req, { cache: 'reload' }).then(resp => {
-      if (resp && resp.ok) caches.open(CACHE_NAME).then(cache => cache.put(req, resp.clone()));
+      // La copia se saca AQUÍ, antes de entregar la respuesta: si se saca después, la página ya
+      // la leyó y clone() truena ("body is already used"), y el archivo nunca quedaba guardado.
+      if (resp && resp.ok) {
+        const copy = resp.clone();
+        saved = caches.open(CACHE_NAME).then(cache => cache.put(req, copy)).catch(() => {});
+      }
       return resp;
     }).catch(() => null);
+    // Sin esto el celular puede dormir al service worker a media descarga.
+    event.waitUntil(networkUpdate.then(() => saved));
 
     // Si ya hay copia guardada, respondemos con ella AL INSTANTE, sin esperar a la red.
     if (cached) return cached;
