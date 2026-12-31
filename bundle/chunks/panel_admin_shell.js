@@ -116,6 +116,7 @@ function cbLoadCoachAlerts(patients) {
       if (!program || !program.weeks || !program.weeks.length) return null;
       const logs = await window.CBS.listWorkoutLogs(program.id);
       if (!logs.length) return null;
+      const previos = await window.CBS.listPreviousLoad(program);
       const byWeek = {};
       logs.forEach(l => {
         const w = l.week_number;
@@ -132,24 +133,15 @@ function cbLoadCoachAlerts(patients) {
       });
       const weeks = Object.keys(byWeek).map(Number).sort((a, b) => a - b);
       const patientAlerts = [];
-      // ACWR (misma fórmula que en Analítica): aguda = semana actual, crónica = promedio últimas 4
-      const maxWeek = weeks[weeks.length - 1];
-      if (maxWeek >= 4) {
-        let sum = 0;
-        for (let k = maxWeek - 3; k <= maxWeek; k++) sum += (byWeek[k] && byWeek[k].load) || 0;
-        const chronic = sum / 4;
-        const acute = (byWeek[maxWeek] && byWeek[maxWeek].load) || 0;
-        if (chronic > 0) {
-          const acwr = acute / chronic;
-          if (acwr > 1.5) patientAlerts.push({
-            type: 'acwr',
-            severity: 'high',
-            text: `ACWR en zona de riesgo alto (${acwr.toFixed(2)}) — considera bajar volumen esta semana.`
-          });
-        }
-      }
+      // Aguda:crónica: la misma regla que en Analítica (cbCargaSemanas). Dice cuánto cambió la carga, no predice lesiones.
+      const carga = cbCargaSemanas(program, logs, previos).srpeActual;
+      if (carga && carga.valor > 1.5) patientAlerts.push({
+        type: 'acwr',
+        severity: 'high',
+        text: `La carga subió mucho en la semana ${carga.w}: ${carga.alMenos ? 'al menos ' : ''}${carga.valor.toFixed(2)} veces su promedio de 4 semanas. Revisa cómo se está recuperando.`
+      });
       // RPE subiendo 3 semanas seguidas con tonelaje relativamente estable
-      const rpeWeeks = weeks.filter(w => byWeek[w].rpeCount > 0);
+      const rpeWeeks = weeks.filter(w => byWeek[w].rpeCount > 0 && cbSemanaCompleta(program, logs, w));
       if (rpeWeeks.length >= 3) {
         const last3 = rpeWeeks.slice(-3);
         const rpeVals = last3.map(w => byWeek[w].rpeSum / byWeek[w].rpeCount);
@@ -3222,7 +3214,7 @@ function AdmSeguimiento({
     style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(300px, 100%), 1fr))', gap: 12 }
   }, coachAlerts.map(pa => cbE(Card, { key: pa.patientId, onClick: () => go('clientes', pa.patientId, 'entreno') }, cbE("div", { style: { fontWeight: 700, fontSize: 14.5, marginBottom: 8 } }, pa.patientName), pa.alerts.map((a, i) => cbE("div", {
     key: i, style: { fontSize: 13, lineHeight: 1.45, color: cbColors.zinc600, marginBottom: 6 }
-  }, cbE(Badge, { tone: a.severity === 'high' ? 'error' : 'warning' }, a.severity === 'high' ? 'Riesgo alto' : 'Vigilar'), cbE("div", { style: { marginTop: 6 } }, a.text))))));
+  }, cbE(Badge, { tone: a.severity === 'high' ? 'error' : 'warning' }, a.severity === 'high' ? 'Revisar' : 'Vigilar'), cbE("div", { style: { marginTop: 6 } }, a.text))))));
 
   const checkinsSection = pendingCheckinsList === null ? cbE(Card, null, "Cargando…") : !pendingCheckinsList.length ? cbE(Card, null, cbE(Empty, {
     icon: "checkin", title: "Ninguno pendiente", sub: "Cuando un cliente envíe un check-in nuevo, aparecerá aquí."
