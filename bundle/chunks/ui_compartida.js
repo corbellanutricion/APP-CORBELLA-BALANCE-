@@ -2841,6 +2841,68 @@ function MenuPhoto({ menu, height, size, style }) {
     style: { position: 'absolute', right: 10, bottom: 10, background: 'rgba(12,24,18,.72)', color: '#fff', fontSize: 12, fontWeight: 600, borderRadius: 9999, padding: '4px 10px' }
   }, "Imagen de referencia") : null);
 }
+/* ── Carga por semana (una sola regla para Analítica, Inicio y Seguimiento) ──
+   - Sesión con series pero sin RPE o sin minutos: falta el dato, no es carga cero.
+   - Semana que no termina: no se compara con completas (salvo que ya vaya arriba de 1.3, porque solo puede subir).
+   - previos: sesiones de otros programas; la semana 1 del programa nuevo no arranca de cero. */
+function cbSemanaCompleta(program, logs, w) {
+  const suyas = logs.filter(l => l.week_number === w);
+  const dias = new Set(suyas.map(l => l.program_day_id).filter(Boolean));
+  if (program.daysPerWeek && dias.size >= program.daysPerWeek) return true;
+  if (!program.startDate) return logs.some(l => l.week_number > w);
+  const hoy = new Date(CB.TODAY);
+  if (hoy - new Date(program.startDate) < w * 6048e5) return false;
+  // Va atrasado: está haciendo esta semana del programa en estos días.
+  const primera = suyas.map(l => l.date).filter(Boolean).sort()[0];
+  return !primera || logs.some(l => l.week_number > w) || hoy - new Date(primera) >= 6048e5;
+}
+// Últimas dos semanas que sí se pueden comparar entre sí: [última, anterior].
+function cbSemanasComparables(program, logs, weeks) {
+  const c = program ? weeks.filter(w => cbSemanaCompleta(program, logs, w)) : weeks;
+  return [c[c.length - 1], c[c.length - 2]];
+}
+function cbCargaSemanas(program, logs, previos) {
+  const sem = {};
+  const sumar = (w, l) => {
+    const s = sem[w] = sem[w] || { load: 0, tonnage: 0, faltan: 0, olvidadas: 0 };
+    let series = 0;
+    (l.sets || l.set_logs || []).forEach(x => {
+      if (x.reps != null) series++;
+      if (x.weight_kg != null && x.reps != null) s.tonnage += x.weight_kg * x.reps;
+    });
+    if (l.session_rpe != null && l.duration_min != null) s.load += l.session_rpe * l.duration_min;
+    else if (series || l.cardio_min != null || l.session_rpe != null) {
+      s.faltan++;
+      if (l.date < CB.TODAY) s.olvidadas++; // la de hoy puede seguir abierta
+    }
+  };
+  logs.forEach(l => { if (l.week_number != null) sumar(l.week_number, l); });
+  const ultima = Math.max(0, ...Object.keys(sem).map(Number));
+  if (program.startDate) (previos || []).forEach(l => {
+    const w = Math.floor((new Date(l.date) - new Date(program.startDate)) / 6048e5) + 1;
+    if (w <= ultima) sumar(w, l);
+  });
+  const primera = Math.min(...Object.keys(sem).map(Number));
+  const serie = campo => {
+    const out = [];
+    for (let w = Math.max(1, primera + 3); w <= ultima; w++) {
+      const v = k => sem[k] ? sem[k][campo] : 0;
+      const faltanAntes = campo === 'load' && [w - 3, w - 2, w - 1].some(k => sem[k] && sem[k].faltan);
+      const faltaAqui = campo === 'load' && !!sem[w] && sem[w].faltan > 0;
+      const enCurso = !cbSemanaCompleta(program, logs, w);
+      const cronica = (v(w - 3) + v(w - 2) + v(w - 1) + v(w)) / 4;
+      const razon = cronica > 0 ? Math.round(v(w) / cronica * 100) / 100 : null;
+      const parcial = faltaAqui || enCurso;
+      if (faltanAntes || razon == null || parcial && razon <= 1.3) out.push({ w, valor: null, motivo: faltanAntes ? 'faltan' : enCurso ? 'en curso' : faltaAqui ? 'faltan' : 'sin carga' });
+      else out.push({ w, valor: razon, alMenos: parcial });
+    }
+    return out;
+  };
+  // El dato que se enseña: la semana en curso si ya va alta; si no, la última completa.
+  const actual = s => s.length && s[s.length - 1].motivo === 'en curso' ? s[s.length - 2] || null : s[s.length - 1] || null;
+  const srpe = serie('load'), tonelaje = serie('tonnage');
+  return { sem, primera, ultima, srpe, tonelaje, srpeActual: actual(srpe), tonelajeActual: actual(tonelaje) };
+}
 Object.assign(window, {
   cbColors,
   CbIcon,
@@ -2875,5 +2937,8 @@ Object.assign(window, {
   DISH_TYPES,
   dishTypeGuess,
   MenuThumb,
-  foodMeasureText
+  foodMeasureText,
+  cbSemanaCompleta,
+  cbSemanasComparables,
+  cbCargaSemanas
 });

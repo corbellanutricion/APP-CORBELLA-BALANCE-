@@ -2060,6 +2060,7 @@ function ReadinessModal({
   const [answers, setAnswers] = React.useState({}); // vacío: un valor inicial se guardaba como respuesta real
   const [busy, setBusy] = React.useState(false);
   const [result, setResult] = React.useState(null);
+  const [enTelefono, setEnTelefono] = React.useState(false);
   const setVal = (key, v) => setAnswers(a => ({ ...a, [key]: v }));
   const missing = READINESS_ITEMS.filter(item => !answers[item.key]).length;
   const submit = () => {
@@ -2068,19 +2069,16 @@ function ReadinessModal({
     window.CBS.submitReadinessCheck(patientId, coachId, answers).then(res => {
       setBusy(false);
       if (res.error) {
-        // Sin señal, o ya contestado hoy: el cuestionario no debe impedir entrenar.
-        if (window.CBS._isNetworkError(res.error)) {
-          alert('No hay señal y no se pudo guardar este cuestionario, pero puedes entrenar: tu sesión se guarda en el teléfono.');
-          onDone();
-          return;
-        }
+        // Ya contestado hoy: el cuestionario no debe impedir entrenar.
         if (/duplicate key/i.test(res.error)) {
           onDone();
           return;
         }
         alert('No se pudo guardar: ' + res.error);
+        if (/en este teléfono/.test(res.error)) onDone(); // sin señal y sin espacio: que al menos pueda entrenar
         return;
       }
+      setEnTelefono(!!res.queuedOffline);
       setResult(res.level);
     });
   };
@@ -2226,7 +2224,14 @@ function ReadinessModal({
       color: cbColors.zinc600,
       lineHeight: 1.5
     }
-  }, READINESS_RESULTS[result].text)), /*#__PURE__*/React.createElement("button", {
+  }, READINESS_RESULTS[result].text), enTelefono ? /*#__PURE__*/React.createElement("div", {
+    style: {
+      fontSize: 13.5,
+      color: cbColors.amber700,
+      fontWeight: 600,
+      marginTop: 12
+    }
+  }, "Guardado en tu teléfono. Se enviará solo cuando tengas señal.") : null), /*#__PURE__*/React.createElement("button", {
     onClick: onDone,
     style: {
       width: '100%',

@@ -175,12 +175,14 @@
     window.addEventListener('online', () => {
       if (window.CBS && window.CBS.syncPendingWorkoutSessions) window.CBS.syncPendingWorkoutSessions();
       if (window.CBS && window.CBS.syncPendingMealLogs) window.CBS.syncPendingMealLogs();
+      if (window.CBS && window.CBS.syncPendingReadiness) window.CBS.syncPendingReadiness();
     });
     window.addEventListener('load', () => {
       // Por si quedó algo pendiente de una sesión anterior y la app ya abrió con señal.
       setTimeout(() => {
         if (window.CBS && window.CBS.syncPendingWorkoutSessions) window.CBS.syncPendingWorkoutSessions();
         if (window.CBS && window.CBS.syncPendingMealLogs) window.CBS.syncPendingMealLogs();
+        if (window.CBS && window.CBS.syncPendingReadiness) window.CBS.syncPendingReadiness();
       }, 2000);
     });
 
@@ -274,6 +276,16 @@
       // Semana del paciente: lo de TODOS los pacientes en una consulta por tabla (no una por
       // paciente). Si alguna falla se regresa { error }: "no se pudo leer" nunca debe verse
       // como "el paciente no registró nada".
+      // Días con foto de progreso, solo las fechas. Aparte de getCoachWeek para que una falla aquí no tumbe la semana.
+      async listPhotoDates(patientIds, from) {
+        let out = [];
+        for (let start = 0; ; start += 1000) {
+          const { data, error } = await window.CB_SUPA.from('progress_photos').select('id, patient_id, date').in('patient_id', patientIds).gte('date', from).order('id').range(start, start + 999);
+          if (error) return { error: error.message, data: null };
+          out = out.concat(data || []);
+          if (!data || data.length < 1000) return { error: null, data: out };
+        }
+      },
       async getCoachWeek(patientIds, from) {
         const all = async (table, sel, order, tweak, key, ids) => {
           const list = ids || patientIds;
@@ -1221,7 +1233,8 @@
         const today = window.CB.TODAY;
         const { data, error } = await window.CB_SUPA.from('readiness_checks')
           .select('*').eq('patient_id', patientId).eq('date', today).maybeSingle();
-        return error ? null : data;
+        // Contestado sin señal y todavía en el teléfono: cuenta como contestado, no se vuelve a pedir.
+        return (error ? null : data) || this._readPending('cb_pending_readiness').find(x => x.patientId === patientId && x.date === today) || null;
       },
       async submitReadinessCheck(patientId, coachId, answers) {
         // answers: { sleep, energy, soreness, nutrition, mood } cada uno 1-5
@@ -1232,10 +1245,37 @@
         else if (total >= 9) level = 'reducido';
         else level = 'muy_bajo';
         const today = window.CB.TODAY;
-        const { data, error } = await window.CB_SUPA.from('readiness_checks')
-          .insert({ patient_id: patientId, coach_id: coachId, date: today, total, level, ...answers })
-          .select().single();
-        return { data, error: error ? error.message : null, total, level };
+        const item = { id: Date.now() + '-' + Math.random().toString(36).slice(2), patientId, coachId, date: today, answers, total, level };
+        if (typeof navigator !== 'undefined' && navigator.onLine === false) return this._queueReadiness(item);
+        try {
+          const { data, error } = await window.CB_SUPA.from('readiness_checks')
+            .insert({ patient_id: patientId, coach_id: coachId, date: today, total, level, ...answers })
+            .select().single();
+          if (error && this._isNetworkError(error.message)) return this._queueReadiness(item);
+          return { data, error: error ? error.message : null, total, level };
+        } catch (e) {
+          return this._queueReadiness(item);
+        }
+      },
+      // Sin señal: se queda en el teléfono con la fecha en que se contestó y se manda solo después.
+      _queueReadiness(item) {
+        try {
+          const q = this._readPending('cb_pending_readiness');
+          if (!q.some(x => x.patientId === item.patientId && x.date === item.date)) q.push(item);
+          localStorage.setItem('cb_pending_readiness', JSON.stringify(q));
+        } catch (e) { return { data: null, error: 'No se pudo guardar en este teléfono.', total: item.total, level: item.level }; }
+        return { data: null, error: null, queuedOffline: true, total: item.total, level: item.level };
+      },
+      pendingReadinessCount() { return this._readPending('cb_pending_readiness').length; },
+      async syncPendingReadiness() {
+        return this._syncPending('cb_pending_readiness', async x => {
+          // Si ese día ya tiene respuesta en la base (p. ej. sí llegó y se cortó la confirmación), no se duplica ni se pisa.
+          const { data: ya, error: e1 } = await window.CB_SUPA.from('readiness_checks').select('id').eq('patient_id', x.patientId).eq('date', x.date).limit(1);
+          if (e1) return { error: e1.message };
+          if (ya && ya.length) return { error: null };
+          const { error } = await window.CB_SUPA.from('readiness_checks').insert({ patient_id: x.patientId, coach_id: x.coachId, date: x.date, total: x.total, level: x.level, ...x.answers });
+          return { error: error && !/duplicate key/i.test(error.message) ? error.message : null };
+        });
       },
       async listReadinessChecks(patientId) {
         const { data, error } = await window.CB_SUPA.from('readiness_checks')
@@ -1571,13 +1611,20 @@
         // para poder comparar, por ejercicio, lo realmente registrado (set_logs) contra lo
         // prescrito esa semana (bloque de carga/reps/RIR objetivo) sin una segunda consulta --
         // usado por las sugerencias de sobrecarga progresiva en Analítica.
-        const { data, error } = await window.CB_SUPA.from('workout_logs').select('id, program_day_id, week_number, date, session_rpe, duration_min, notes, program_days(name, program_exercises(exercise_id, load, reps, rir, sets)), set_logs(exercise_id, set_number, weight_kg, reps, rir, velocity_ms, exercises(name, muscle_group))').eq('program_id', programId).order('date', { ascending: false });
+        const { data, error } = await window.CB_SUPA.from('workout_logs').select('id, program_day_id, week_number, date, session_rpe, duration_min, cardio_min, cardio_rpe, notes, program_days(name, program_exercises(exercise_id, load, reps, rir, sets)), set_logs(exercise_id, set_number, weight_kg, reps, rir, velocity_ms, exercises(name, muscle_group))').eq('program_id', programId).order('date', { ascending: false });
         if (error) return [];
         return data.map(l => {
           const rxByExercise = {};
           (l.program_days && l.program_days.program_exercises || []).forEach(e => { rxByExercise[e.exercise_id] = e; });
           return { ...l, dayName: l.program_days ? l.program_days.name : '', rxByExercise, sets: (l.set_logs || []).sort((a, b) => a.set_number - b.set_number) };
         });
+      },
+      // Sesiones de OTROS programas desde 4 semanas antes de este: para que la carga no empiece de cero.
+      async listPreviousLoad(program) {
+        if (!program || !program.startDate) return [];
+        const desde = window.CB.addDays(String(program.startDate).slice(0, 10), -28);
+        const { data, error } = await window.CB_SUPA.from('workout_logs').select('id, program_id, date, session_rpe, duration_min, cardio_min, set_logs(weight_kg, reps)').eq('patient_id', program.patient_id).neq('program_id', program.id).gte('date', desde);
+        return error ? [] : (data || []);
       },
       async getWorkoutLog(programDayId, weekNumber, patientId) {
         // { loadError: true } = no se pudo leer; null = de verdad no hay registro. No son lo mismo.
@@ -1693,14 +1740,15 @@
         if (sessionStorage.getItem('cb_desde_play') || sessionStorage.getItem('cb_mudanza_luego')) return;
       } catch (e) {}
 
-      function pendientes() { return CBS.pendingWorkoutSessionsCount() + CBS.pendingMealLogsCount(); }
+      function pendientes() { return CBS.pendingWorkoutSessionsCount() + CBS.pendingMealLogsCount() + CBS.pendingReadinessCount(); }
       async function enviarPendientes() {
         // Si ya había un envío en curso, se espera a que termine en vez de contar a medias.
         for (var i = 0; i < 20 && pendientes(); i++) {
           await CBS.syncPendingWorkoutSessions();
           await CBS.syncPendingMealLogs();
+          await CBS.syncPendingReadiness();
           var s = CBS._syncing || {};
-          if (!s.cb_pending_workout_sessions && !s.cb_pending_meal_logs) break;
+          if (!s.cb_pending_workout_sessions && !s.cb_pending_meal_logs && !s.cb_pending_readiness) break;
           await new Promise(function(r) { setTimeout(r, 500); });
         }
         return pendientes();
