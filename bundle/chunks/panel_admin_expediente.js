@@ -8091,7 +8091,7 @@ function ProgramEditorSupa({
   // Aviso (no automático) de preparación pre-sesión -- si el último cuestionario
   // de wellness del paciente (readiness_checks) está reciente (≤3 días) y en
   // nivel reducido/muy bajo, se lo señalamos al coach aquí mismo, donde edita
-  // la sesión, para que decida si bajar RIR o quitar una serie. Nunca edita
+  // la sesión, para que decida si subir RIR o quitar una serie. Nunca edita
   // nada solo. Ver [[corbella_balance_project]] -- Larsen et al. 2021 (PeerJ,
   // autorregulación subjetiva) y Matos et al. 2019 (Front Physiol).
   const lastReadinessEntry = readiness.length ? readiness[readiness.length - 1] : null;
@@ -8132,7 +8132,7 @@ function ProgramEditorSupa({
         fontSize: 12,
         color: cbColors.zinc500
       }
-    }, "Considera bajar el RIR objetivo o quitar la \xFAltima serie accesoria de hoy. T\xFA decides -- esto no cambia nada solo."))));
+    }, "Considera subir el RIR objetivo (dejar m\xE1s repeticiones en reserva) o quitar la \xFAltima serie accesoria de hoy. T\xFA decides -- esto no cambia nada solo."))));
   })() : null;
   return /*#__PURE__*/React.createElement("div", null, readinessBanner, /*#__PURE__*/React.createElement("div", {
     style: {
