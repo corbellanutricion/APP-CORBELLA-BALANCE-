@@ -486,9 +486,8 @@ function MembershipFrozenScreen({
   }, "Cerrar sesi\xF3n"));
 }
 // Hoja con lo que antes eran botones sueltos arriba: modo oscuro, estilo, notificaciones y salir.
-function PatientMenu({ userId, theme, cbStyle, toggleTheme, cycleStyle, showCredits, onLogout, onClose }) {
+function PatientMenu({ userId, theme, cbStyle, toggleTheme, cycleStyle, onLogout, onClose }) {
   const e = React.createElement;
-  const [credits, setCredits] = React.useState(false);
   React.useEffect(() => {
     const onKey = ev => ev.key === 'Escape' && onClose();
     document.addEventListener('keydown', onKey);
@@ -503,9 +502,7 @@ function PatientMenu({ userId, theme, cbStyle, toggleTheme, cycleStyle, showCred
     'aria-label': 'Mi menú',
     onClick: ev => ev.stopPropagation(),
     style: { background: cbColors.modalBg, color: cbColors.zinc900, borderRadius: '22px 22px 0 0', width: '100%', maxWidth: 430, maxHeight: '85vh', overflowY: 'auto', padding: '10px 20px calc(16px + env(safe-area-inset-bottom)) 20px' }
-  }, row(theme === 'dark' ? 'sol' : 'luna', theme === 'dark' ? 'Cambiar a modo claro' : 'Cambiar a modo oscuro', null, toggleTheme), row('estilo', 'Estilo visual', cbStyle === 'pulso' ? 'Pulso' : cbStyle === 'constelacion' ? 'Constelación' : 'Clásico', cycleStyle), e(PushBell, { userId, row: true }), showCredits ? row('foto', 'Créditos de las fotos', null, () => setCredits(c => !c)) : null, credits ? e("div", {
-    style: { fontSize: 13.5, lineHeight: 1.6, color: cbColors.zinc600, padding: '0 0 12px 34px' }
-  }, "Las fotos de referencia de los menús vienen de Flickr, están recortadas y tienen licencia ", e("a", { href: 'https://creativecommons.org/licenses/by/2.0/deed.es', target: '_blank', rel: 'noopener noreferrer', style: { color: cbColors.emerald700 } }, "CC BY 2.0"), ".", MENU_PHOTO_CREDITS.map(c => e("div", { key: c[0] }, c[1], ": ", e("a", { href: 'https://www.flickr.com/photos/' + c[3], target: '_blank', rel: 'noopener noreferrer', style: { color: cbColors.emerald700 } }, c[2])))) : null, row('salir', 'Cerrar sesión', null, onLogout), e("button", {
+  }, row(theme === 'dark' ? 'sol' : 'luna', theme === 'dark' ? 'Cambiar a modo claro' : 'Cambiar a modo oscuro', null, toggleTheme), row('estilo', 'Estilo visual', cbStyle === 'pulso' ? 'Pulso' : cbStyle === 'constelacion' ? 'Constelación' : 'Clásico', cycleStyle), e(PushBell, { userId, row: true }), row('salir', 'Cerrar sesión', null, onLogout), e("button", {
     onClick: onClose,
     style: { width: '100%', minHeight: 48, marginTop: 10, border: 'none', borderRadius: 9999, background: cbColors.zinc100, color: cbColors.zinc900, fontSize: 15, fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit' }
   }, "Cerrar menú")));
@@ -955,7 +952,6 @@ function ClientApp({
     cbStyle: cbStyle,
     toggleTheme: toggleTheme,
     cycleStyle: cycleStyle,
-    showCredits: (client.services || 'ambos') !== 'entreno',
     onLogout: onLogout,
     onClose: () => setShowMenu(false)
   }) : null, showMsgs ? /*#__PURE__*/React.createElement(ChatSheet, {

@@ -2757,28 +2757,15 @@ function habitIconName(habit) {
 }
 
 /* ── Fotos de los menús ── */
-// Fotos generales por tipo de platillo (Flickr, CC BY 2.0: se pueden usar en una app comercial
-// dando crédito visible; el crédito está en el menú del paciente, "Créditos de las fotos").
-const MENU_PHOTO_CREDITS = [
-  ['huevos', 'Huevos', 'with wind', 'withwind/14779959371'],
-  ['ensalada', 'Ensalada', 'Jo', 'jshontz/7494193586'],
-  ['pollo', 'Pollo', 'mosespreciado', 'mosespreciado/6870393191'],
-  ['carne', 'Carne', 'elizaraxi', '65186679@N07/8964022389'],
-  ['pescado', 'Pescado', 'Los viajes del Cangrejo', 'viajescangrejo/5803156942'],
-  ['cereal', 'Arroz', 'Crosa', 'facing-my-life/6406627091'],
-  ['pasta', 'Pasta', 'kae71463', '75231152@N00/7363568644'],
-  ['fruta', 'Fruta', 'Janine', 'geishabot/3450345363'],
-  ['batido', 'Licuado', 'Naotake Murayama', 'naotakem/16377511966'],
-  ['sopa', 'Sopa', 'vmiramontes', 'vmiramontes/4749614836'],
-  ['sandwich', 'Sándwich', 'Jessica Spengler', 'wordridden/242059846'],
-  ['avena', 'Avena', 'John Patrick Robichaud', 'troismarteaux/2389634441'],
-  ['tacos', 'Tacos', 'Steve Dunham', 'dunham/5098845132']
-];
+// Imágenes generales por tipo de platillo, hechas con la IA de Canva: uso comercial sin crédito.
+// Se presentan como "Imagen de referencia", nunca como foto real del platillo, y sus archivos
+// conservan la marca que dice que son generadas.
+const MENU_PHOTO_KEYS = ['huevos', 'ensalada', 'pollo', 'carne', 'pescado', 'cereal', 'pasta', 'fruta', 'batido', 'sopa', 'sandwich', 'avena', 'tacos'];
 // Qué foto general le toca a un menú: primero el tipo que eligió el coach; si no hay, el
 // platillo que se nombra PRIMERO ("Ensalada de atún" es ensalada, "Pollo con ensalada" es pollo).
 function menuPhotoKey(menu) {
   if (!menu) return 'ensalada';
-  if (menu.dish_type && MENU_PHOTO_CREDITS.some(c => c[0] === menu.dish_type)) return menu.dish_type;
+  if (menu.dish_type && MENU_PHOTO_KEYS.includes(menu.dish_type)) return menu.dish_type;
   const n = (menu.name || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
   const rules = [
     ['tacos', /\b(taco|tostada|quesadilla|burrito|enchilada|fajita|sope|chilaquil|flauta|enfrijolada|tlacoyo|gordita)/],
@@ -2806,7 +2793,7 @@ function menuPhotoKey(menu) {
   return menu.slot === 'Desayuno' ? 'huevos' : menu.slot === 'Colación' ? 'fruta' : 'ensalada';
 }
 // Foto grande (height) o miniatura (size) de un menú: la que subió el coach o, si no hay o no
-// carga, la general de su tipo, que se avisa como "Foto de referencia".
+// carga, la general de su tipo, que se avisa como "Imagen de referencia".
 function MenuPhoto({ menu, height, size, style }) {
   const own = menu && menu.image_url;
   const [failed, setFailed] = React.useState(0);
@@ -2817,14 +2804,14 @@ function MenuPhoto({ menu, height, size, style }) {
   }, React.createElement("img", {
     key: step,
     src: step === 0 ? own : 'bundle/fotos/' + menuPhotoKey(menu) + '.webp',
-    alt: size ? '' : step === 0 ? 'Foto de ' + menu.name : 'Foto de referencia',
+    alt: size ? '' : step === 0 ? 'Foto de ' + menu.name : 'Imagen de referencia',
     loading: 'lazy',
     decoding: 'async',
     onError: () => setFailed(f => f + 1),
     style: { display: 'block', width: '100%', height: '100%', objectFit: 'cover' }
   }), !size && step === 1 ? React.createElement("span", {
     style: { position: 'absolute', right: 10, bottom: 10, background: 'rgba(12,24,18,.72)', color: '#fff', fontSize: 12, fontWeight: 600, borderRadius: 9999, padding: '4px 10px' }
-  }, "Foto de referencia") : null);
+  }, "Imagen de referencia") : null);
 }
 Object.assign(window, {
   cbColors,
@@ -2832,7 +2819,6 @@ Object.assign(window, {
   habitIconName,
   MenuPhoto,
   menuPhotoKey,
-  MENU_PHOTO_CREDITS,
   cbMenuRowStyle,
   Btn,
   Badge,
