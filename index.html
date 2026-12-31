@@ -1562,6 +1562,9 @@
         history.replaceState(null, '', location.pathname + location.search);
       }
 
+      // APAGADO: el aviso no le sale a nadie hasta que Azael diga que se muden todos (cambiar a true).
+      var MUDANZA_ACTIVA = false;
+      if (!MUDANZA_ACTIVA) return;
       // Lado viejo: solo en la dirección de GitHub.
       if (location.hostname !== 'corbellanutricion.github.io') return;
       // La app instalada desde Play Store se muda con su propia actualización, no con este aviso.

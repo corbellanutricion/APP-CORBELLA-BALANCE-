@@ -4639,10 +4639,13 @@ function SessionLoggerSupa({
         ...r,
         [field]: value,
         // Escribir las reps ya dice que la serie se hizo: se marca sola.
-        ...(field === 'reps' && value !== '' ? { done: true } : null),
+        // Borrarlas la desmarca, como quitar la palomita a mano.
+        ...(field === 'reps' ? { done: value !== '' } : null),
+        // Peso, RIR o velocidad escritos por el paciente: se conservan aunque borre las reps.
+        ...(field !== 'reps' && field !== 'done' && value !== '' ? { otro: true } : null),
         // "typed" = lo escribió el paciente (no venía sugerido): se guarda aunque no lleve palomita.
         // Quitar la palomita a mano sí la descarta: es una decisión suya.
-        typed: field === 'done' ? false : value !== '' || !!r.typed
+        typed: field === 'done' ? false : field === 'reps' && value === '' ? !!r.otro : value !== '' || !!r.typed
       } : r)
     });
     dirty.current = true;
@@ -5412,7 +5415,7 @@ function SessionLoggerSupa({
       fontSize: 13.5,
       color: cbColors.zinc600
     }
-  }, "Semana ", week, ". Marca \u2713 cada serie que hagas."))), savedAt ? (queuedOffline ? /*#__PURE__*/React.createElement("span", {
+  }, "Semana ", week, ". Anota peso y repeticiones, y la serie se marca sola."))), savedAt ? (queuedOffline ? /*#__PURE__*/React.createElement("span", {
     style: {
       fontSize: 13,
       color: cbColors.amber700,
