@@ -5710,8 +5710,16 @@ function SessionLoggerSupa({
     'aria-label': 'Ver técnica de ' + dx.name,
     style: { width: 62, height: 48, borderRadius: 12, flexShrink: 0, background: '#6F7D77 center/cover no-repeat', backgroundImage: 'url("' + ytThumb(dx.video) + '")' }
   }) : null, /*#__PURE__*/React.createElement("div", {
-    style: { fontWeight: 700, fontSize: 17, lineHeight: 1.25 }
-  }, dx.name)), dx.comboType && dx.comboType !== 'normal' ? /*#__PURE__*/React.createElement("div", {
+    style: { fontWeight: 700, fontSize: 17, lineHeight: 1.25, flex: 1, minWidth: 0 }
+  }, dx.name)), dx.group ? /*#__PURE__*/React.createElement(MuscleRow, {
+    dx: dx,
+    sex: client.sex,
+    open: !!muscleShow[dx.id],
+    onToggle: () => setMuscleShow(prev => ({
+      ...prev,
+      [dx.id]: !prev[dx.id]
+    }))
+  }) : null, dx.comboType && dx.comboType !== 'normal' ? /*#__PURE__*/React.createElement("div", {
     style: {
       marginBottom: 4
     }
@@ -5886,23 +5894,7 @@ function SessionLoggerSupa({
       gap: 6,
       textDecoration: 'none'
     }
-  }, /*#__PURE__*/React.createElement(CbIcon, { name: 'play', size: 18 }), "T\xE9cnica") : null, dx.group ? /*#__PURE__*/React.createElement("button", {
-    onClick: () => setMuscleShow(prev => ({
-      ...prev,
-      [dx.id]: !prev[dx.id]
-    })),
-    style: {
-      border: 'none',
-      background: 'none',
-      padding: 0,
-      fontSize: 13,
-      minHeight: 44,
-      color: cbColors.emerald700,
-      fontWeight: 700,
-      cursor: 'pointer',
-      fontFamily: 'inherit'
-    }
-  }, muscleShow[dx.id] ? 'Ocultar músculo' : 'Ver músculo') : null, dx.restSec ? /*#__PURE__*/React.createElement("button", {
+  }, /*#__PURE__*/React.createElement(CbIcon, { name: 'play', size: 18 }), "T\xE9cnica") : null, dx.restSec ? /*#__PURE__*/React.createElement("button", {
     onClick: () => startRest(dx.restSec),
     style: {
       border: '1px solid ' + cbColors.zinc200,
@@ -5940,33 +5932,7 @@ function SessionLoggerSupa({
       cursor: 'pointer',
       fontFamily: 'inherit'
     }
-  }, /*#__PURE__*/React.createElement(CbIcon, { name: 'play', size: 18 }), dx.intervalRounds, " \xD7 ", dx.intervalWorkSec, "s", dx.intervalRestSec ? '/' + dx.intervalRestSec + 's' : '') : null), muscleShow[dx.id] && dx.group ? /*#__PURE__*/React.createElement("div", {
-    style: {
-      marginTop: 10,
-      background: cbColors.zinc50,
-      borderRadius: 12,
-      padding: '10px 12px',
-      display: 'flex',
-      alignItems: 'center',
-      gap: 12
-    }
-  }, /*#__PURE__*/React.createElement(MuscleMap, {
-    group: dx.group,
-    size: 95
-  }), /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("div", {
-    style: {
-      fontSize: 13,
-      color: cbColors.zinc600,
-      textTransform: 'uppercase',
-      fontWeight: 600
-    }
-  }, "Trabaja"), /*#__PURE__*/React.createElement("div", {
-    style: {
-      fontSize: 15,
-      fontWeight: 700,
-      color: cbColors.emerald600
-    }
-  }, dx.group))) : null)), day.cardio ? /*#__PURE__*/React.createElement(Card, {
+  }, /*#__PURE__*/React.createElement(CbIcon, { name: 'play', size: 18 }), dx.intervalRounds, " \xD7 ", dx.intervalWorkSec, "s", dx.intervalRestSec ? '/' + dx.intervalRestSec + 's' : '') : null))), day.cardio ? /*#__PURE__*/React.createElement(Card, {
     pad: 14
   }, /*#__PURE__*/React.createElement("div", {
     style: {
