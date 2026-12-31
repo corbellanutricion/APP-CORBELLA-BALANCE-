@@ -1744,6 +1744,11 @@
   * { margin: 0; padding: 0; }
   html, body { font-family: 'DM Sans', -apple-system, 'Segoe UI', sans-serif; background: #FAFAFA; color: #18181B; }
   button, input, select, textarea { font-family: inherit; }
+  /* iPhone amplía la pantalla al tocar un campo con letra menor a 16px y a veces se queda ampliada.
+     Solo iPhone/iPad; los campos de 18px (series) conservan su tamaño y el zoom con los dedos sigue. */
+  @supports (-webkit-touch-callout: none) {
+    input:not([style*="font-size: 18px"]), select, textarea { font-size: 16px !important; }
+  }
   input:focus, select:focus, textarea:focus { border-color: #10B981 !important; box-shadow: 0 0 0 3px rgba(16,185,129,0.13); }
   ::-webkit-scrollbar { width: 10px; height: 10px; }
   ::-webkit-scrollbar-thumb { background: #D4D4D8; border-radius: 9999px; border: 2px solid #FAFAFA; }
