@@ -2879,3 +2879,42 @@ Object.assign(window, {
   MenuThumb,
   foodMeasureText
 });
+
+/* Multiarticular o aislado, por ejercicio del catálogo base (ids e1 a e191). PROPUESTA pendiente de
+   validar por el coach. Vive en el código: la base de datos no se toca. Un ejercicio que no aparece
+   aquí sale como "sin clasificar" y la receta solo lo usa si no hay otro. */
+const rangoIds = txt => txt.split(',').flatMap(x => { const [a, b] = x.split('-').map(Number); return Array.from({ length: (b || a) - a + 1 }, (_, i) => 'e' + (a + i)); });
+const EJ_MULTI = '1-21,25-32,37,38,50-59,71-76,81-97,102,112,118-134,137-139,143-145,165,170,171,175';
+// Músculos que también trabajan sin ser el principal
+// El empuje de cadera (27-32) no suma a isquiotibiales: casi no crecieron con hip thrust (Plotkin 2023, 10.3389/fphys.2023.1279170)
+const EJ_INDIRECTO = [
+  ['1-7,20', ['Glúteo', 'Aductores']], ['8-17,21,25,26', ['Glúteo']], ['18,19,137', ['Glúteo', 'Isquiotibiales']], ['37,38', ['Cuádriceps']],
+  ['50-59', ['Glúteo']], ['71-76,81-92', ['Tríceps', 'Deltoide anterior']], ['93-97', ['Tríceps', 'Deltoide lateral']], ['102', ['Tríceps', 'Pecho']],
+  ['118-134,138,139,143-145', ['Bíceps', 'Deltoide posterior']], ['165,170,171,175', ['Pecho']]
+];
+const EJ_CLASE = {};
+rangoIds('1-191').forEach(id => { EJ_CLASE[id] = { tipo: 'A', indirecto: [] }; });
+rangoIds(EJ_MULTI).forEach(id => { EJ_CLASE[id].tipo = 'M'; });
+EJ_INDIRECTO.forEach(([ids, gs]) => rangoIds(ids).forEach(id => { EJ_CLASE[id].indirecto = gs; }));
+
+/* Porción del músculo que cada ejercicio enfatiza. PROPUESTA, la corrige Azael.
+   Cada renglón: [músculo, porción, ids, respaldo]. Un ejercicio puede salir en varias porciones.
+   respaldo: 'crecimiento' = un estudio midió que creció con ese ejercicio o uno equivalente; 'activacion' = solo
+   electromiografía (no prueba crecimiento); 'anatomia' = se deduce de por dónde pasa el músculo. */
+const PORCIONES = [
+  ['Cuádriceps', 'Vastos', '1-7,20,22,23', 'crecimiento'], ['Cuádriceps', 'Vastos', '8-17,21,24-26', 'anatomia'],
+  ['Cuádriceps', 'Recto femoral', '22,23', 'crecimiento'], ['Cuádriceps', 'Recto femoral', '24', 'anatomia'],
+  ['Isquiotibiales', 'Largos, cruzan cadera y rodilla', '44-47', 'crecimiento'], ['Isquiotibiales', 'Largos, cruzan cadera y rodilla', '43,48-59', 'anatomia'],
+  ['Isquiotibiales', 'Cabeza corta del bíceps femoral', '44-47', 'crecimiento'], ['Isquiotibiales', 'Cabeza corta del bíceps femoral', '43,48,49', 'anatomia'],
+  ['Glúteo', 'Mayor', '31', 'crecimiento'], ['Glúteo', 'Mayor', '27-30,32,33,36-38,42', 'anatomia'], ['Glúteo', 'Medio y menor', '34,35,39-41', 'anatomia'],
+  ['Pantorrilla', 'Gastrocnemio', '61-66', 'crecimiento'], ['Pantorrilla', 'Sóleo', '60-66', 'crecimiento'],
+  ['Pecho', 'Clavicular', '72-74', 'activacion'], ['Pecho', 'Clavicular', '79,85,92', 'anatomia'],
+  ['Pecho', 'Esternocostal', '71,75,76,81', 'activacion'], ['Pecho', 'Esternocostal', '77,78,80,82-84,86-91', 'anatomia'],
+  ['Espalda', 'Dorsal ancho', '145', 'activacion'], ['Espalda', 'Dorsal ancho', '118-136,138,139,143,144', 'anatomia'],
+  ['Espalda', 'Trapecio medio', '145', 'activacion'], ['Espalda', 'Trapecio medio', '121-126,131-134,138,139,143,144', 'anatomia'], ['Espalda', 'Trapecio alto', '137,140-142', 'anatomia'],
+  ['Bíceps', 'Cabeza larga', '146,147,149,151,153,159,161-163', 'anatomia'], ['Bíceps', 'Cabeza corta', '146,147,149,151,154-159,161,164', 'anatomia'], ['Bíceps', 'Braquial', '148,150,152,160', 'anatomia'],
+  ['Tríceps', 'Cabeza larga', '168,169,173', 'crecimiento'], ['Tríceps', 'Cabeza larga', '176', 'anatomia'],
+  ['Tríceps', 'Lateral y medial', '168,169,172-174', 'crecimiento'], ['Tríceps', 'Lateral y medial', '165-167,170,171,175,176', 'anatomia']
+];
+const EJ_PORCION = {}; // id -> [{ musculo, porcion, respaldo }]
+PORCIONES.forEach(([musculo, porcion, ids, respaldo]) => rangoIds(ids).forEach(id => { (EJ_PORCION[id] = EJ_PORCION[id] || []).push({ musculo, porcion, respaldo }); }));
