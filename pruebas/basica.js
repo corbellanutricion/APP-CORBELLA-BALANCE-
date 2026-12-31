@@ -176,6 +176,36 @@ for (const archivo of ['supabase.js', 'app_cliente.js']) {
   };
 }
 
+// Con la app ya dibujada también puede faltar una respuesta: nunca debe cargar para siempre.
+pruebas['si la base nunca contesta el perfil, avisa y Reintentar funciona'] = async ({ s, ctx }) => {
+  const p = await ctx.newPage();
+  await p.addInitScript(() => {
+    if (sessionStorage.getItem('contesta')) return;
+    let real;
+    Object.defineProperty(window, 'supabase', { configurable: true, get: () => real, set: v => {
+      const crear = v.createClient;
+      v.createClient = (...a) => { const c = crear(...a), from = c.from.bind(c); c.from = t => { const q = from(t); if (t === 'profiles') q.then = () => new Promise(() => {}); return q; }; return c; };
+      real = v;
+    } });
+  });
+  await p.goto(s.url + '?as=p6');
+  await p.getByText('Está tardando más de lo normal').waitFor({ timeout: 22000 });
+  await p.evaluate(() => sessionStorage.setItem('contesta', '1'));
+  await p.getByRole('button', { name: 'Reintentar' }).click();
+  await inicio(p);
+};
+pruebas['si el panel de coach se queda colgado, avisa y Reintentar funciona'] = async ({ s, ctx }) => {
+  const p = await ctx.newPage();
+  await p.addInitScript(() => localStorage.setItem('cb_last_role', 'patient'));
+  s.fallas = { 'panel_admin_shell.js': 'colgar' };
+  await p.goto(s.url + '?x=1');
+  await p.getByText('Está tardando más de lo normal').waitFor({ timeout: 22000 });
+  if (process.env.FOTO) await p.screenshot({ path: process.env.FOTO + '-tarda.png' });
+  s.fallas = {};
+  await p.getByRole('button', { name: 'Reintentar' }).click();
+  await p.getByRole('button', { name: 'Clientes', exact: true }).first().waitFor();
+};
+
 if (ANTERIOR) {
   // Celular con la versión anterior ya instalada
   const instalada = async ({ s, ctx }) => {

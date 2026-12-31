@@ -399,13 +399,23 @@ function LoginScreen({
 function LoadingScreen({
   label
 }) {
+  // La base o un archivo pueden quedarse sin contestar y nadie avisa: sin esto la pantalla cargaba
+  // para siempre. No cancela nada: si la respuesta llega después, la app abre sola.
+  const [tarda, setTarda] = React.useState(false);
+  React.useEffect(() => {
+    const id = setTimeout(() => setTarda(true), 15000);
+    return () => clearTimeout(id);
+  }, []);
   return /*#__PURE__*/React.createElement("div", {
     className: "cb-splash",
     role: "status",
     "aria-label": label || 'Cargando Corbella Balance'
   }, /*#__PURE__*/React.createElement(CbMarca, null), /*#__PURE__*/React.createElement("b", null, "Corbella Balance"), /*#__PURE__*/React.createElement("i", null, "Coaching de nutrici\xF3n y entrenamiento"), /*#__PURE__*/React.createElement("div", {
     className: "cb-aviso"
-  }, label || ''));
+  }, tarda ? 'Está tardando más de lo normal. Puedes esperar o intentar de nuevo.' : label || ''), tarda ? /*#__PURE__*/React.createElement("button", {
+    onClick: () => window.location.reload(),
+    style: { marginTop: 14, padding: '12px 22px', borderRadius: 12, border: 'none', background: '#047857', color: '#fff', fontSize: 15, fontWeight: 600, fontFamily: 'inherit', cursor: 'pointer' }
+  }, "Reintentar") : null);
 }
 // ¿El error de una consulta vino de la SESIÓN (token vencido/inválido) o de la RED?
 // Solo en el primer caso tiene sentido cerrar sesión. Con mala señal (sobre todo en
