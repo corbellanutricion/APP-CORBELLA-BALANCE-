@@ -418,6 +418,11 @@
           fat: Math.round((plan.fat || 0) * ratio),
         };
         if (newSteps != null && newSteps > 0) patch.steps = newSteps;
+        // El cambio también queda en la calculadora del plan: antes, al moverla después se perdía.
+        if (plan.calc && newKcal !== oldKcal) {
+          const campo = plan.calc.formula === 'kcal/día (manual)' ? 'manualKcal' : 'adjustKcal';
+          patch.calc = { ...plan.calc, [campo]: (parseInt(plan.calc[campo]) || 0) + newKcal - oldKcal };
+        }
         const { error } = await window.CB_SUPA.from('nutrition_plans').update(patch).eq('id', plan.id);
         return { error: error ? error.message : null, oldKcal, newKcal };
       },

@@ -555,11 +555,137 @@ function bmrSchofield(w, age, male) {
   if (age < 60) return 8.126 * w + 845.6;
   return 9.082 * w + 658.5;
 }
+/* ── Cálculo por partes: vida diaria + actividades ──
+   Alternativa a los niveles generales (ACT_FACTORS), que se conservan. Solo se usa cuando
+   calc.metodo === 'partes'; los planes guardados sin ese campo se calculan igual que siempre.
+   gasto = reposo × factor de vida diaria + (MET − factor) × kg × horas activas ÷ 7
+   Los factores de vida diaria, el % activo de las clases y qué valor es suave/media/fuerte son
+   una propuesta por validar: por eso el factor y el % se editan en cada plan. Cada plan guarda
+   sus propios números (met, act, diaF), así que cambiar esta lista no mueve planes ya hechos.
+   MET: Compendium of Physical Activities 2024 (pacompendium.com), sin modificar. */
+const CB_VIDA_DIARIA = [
+  { id: 'sentado', no: 'Sentado', f: 1.45, d: 'Oficina, estudia, maneja' },
+  { id: 'mixto', no: 'Mixto', f: 1.55, d: 'Oficina, pero camina bastante' },
+  { id: 'pie', no: 'De pie', f: 1.65, d: 'Ventas, docencia, cocina' },
+  { id: 'fisico', no: 'Trabajo físico', f: 1.8, d: 'Obra, campo, carga' }
+];
+const CB_INTENSIDAD = ['Suave', 'Media', 'Fuerte'];
+const CB_INTENSIDAD_PISTA = ['Puede platicar sin problema.', 'Habla en frases cortas.', 'Casi no puede hablar.'];
+const CB_CLASE_ACTIVO = [50, 60, 70];
+const CB_ACT_COMUNES = ['pesas', 'cardio', 'correr', 'bici', 'box', 'muay'];
+// [id, nombre, grupo, MET suave/media/fuerte (null = sin valor publicado), opciones]
+// c: clase con pausas · n: nombres propios de intensidad · h: pistas · b: palabras para buscar · e: aviso
+const CB_ACTIVIDADES = [
+['pesas','Pesas','Fuerza',[3.5,5,6],{n:['Normal','Pesado','Muy intenso'],h:['8 a 15 repeticiones con descansos. Lo más común.','Sentadilla, peso muerto y básicos pesados casi toda la sesión.','Pesas vigorosas, casi sin descanso.'],b:'gym gimnasio musculacion hipertrofia'}],
+['cardio','Cardio de gimnasio','Cardio',[3.8,5,9],{h:['Caminadora a paso normal. Puede platicar.','Elíptica o similar; habla en frases cortas.','Elíptica fuerte; casi no puede hablar.'],b:'caminadora eliptica'}],
+['correr','Correr','Cardio',[7.5,9.3,11],{h:['Trote cómodo; puede platicar.','Cerca de 10 km/h (6 min por km).','Cerca de 11 km/h o más (5:20 min por km).'],b:'running trote carrera'}],
+['bici','Bicicleta','Cardio',[6.8,8,10],{h:['16 a 19 km/h, paseo.','19 a 22 km/h.','22 a 26 km/h, rápido.'],b:'ruta ciclismo'}],
+['box','Box, clase','Combate',[5.8,7.8,9.3],{c:1,h:['Costal y técnica.','Costal con sparring ligero.','Rounds simulados, ritmo de pelea.'],b:'boxeo'}],
+['muay','Muay Thai o kickboxing, clase','Combate',[5.3,7.3,10.3],{c:1,h:['Técnica lenta o principiante.','Clase normal de kickboxing.','Ritmo sostenido de golpeo.'],b:'mma artes marciales'}],
+['circ','Circuito de pesas o superseries','Fuerza',[null,5.8],{b:'crossfit funcional'}],
+['cali','Calistenia','Fuerza',[2.8,3.8,7.5],{b:'peso corporal lagartijas dominadas'}],
+['kett','Pesa rusa (kettlebell)','Fuerza',[null,7.5,9.8],{h:['','Circuito.','Swings continuos.']}],
+['hiit','Intervalos (HIIT)','Cardio',[null,7,11],{b:'crossfit tabata funcional'}],
+['elip','Elíptica','Cardio',[null,5,9],{}],['fija','Bicicleta fija','Cardio',[5,6.8,8],{b:'estatica'}],['spin','Spinning, clase','Cardio',[null,null,9],{b:'indoor cycling'}],
+['mtb','Bicicleta de montaña','Cardio',[null,8.5,14],{b:'mtb'}],['escal','Escaladora','Cardio',[null,null,9.3],{b:'stairmaster escaleras'}],['remo','Remo en máquina','Cardio',[5,7.5,11],{}],['cuerda','Saltar la cuerda','Cardio',[8.3,11.8,12.3],{b:'soga reata'}],
+['caminata','Caminata como ejercicio','Cardio',[3.8,4.8,5.5],{h:['Paso normal.','Paso rápido.','Muy rápido, casi trote.'],b:'caminar'}],['mix','Trotar y caminar','Cardio',[6],{b:'correr running principiante'}],['send','Senderismo','Cardio',[5.3,6,7.8],{b:'hiking cerro montaña'}],['esc','Subir escaleras','Cardio',[4.5,6.8,9.3],{}],['pista','Atletismo, entrenamiento de pista','Cardio',[null,null,10],{b:'correr velocidad'}],
+['nat','Natación','Agua',[5.8,8,9.8],{b:'nadar alberca'}],['aqua','Aquaeróbics','Agua',[null,5.5,7.5],{b:'alberca'}],['polo','Waterpolo','Agua',[null,null,10],{}],['kay','Kayak','Agua',[null,5],{}],['sup','Paddle surf','Agua',[null,6.5],{b:'tabla sup'}],
+['spar','Sparring o combate','Combate',[null,7.8,12.3],{c:1,h:['','Sparring de práctica.','Pelea en el ring.'],b:'box muay thai pelea mma'}],['tkd','Karate o taekwondo, clase','Combate',[5.3,null,10.3],{c:1,b:'artes marciales tkd'}],['judo','Judo, clase','Combate',[null,null,11.3],{c:1}],['lucha','Lucha','Combate',[null,6],{c:1,b:'olimpica'}],['bjj','Jiu-jitsu, clase','Combate',[null,6],{c:1,b:'bjj mma grappling',e:'El Compendio no trae jiu-jitsu. Uso el valor de lucha; puede quedarse corto.'}],['esg','Esgrima','Combate',[null,6,9.8],{c:1}],
+['fut','Futbol','Deportes',[null,7,9.5],{h:['','Cascarita.','Partido en serio.'],b:'soccer'}],['bas','Basquetbol','Deportes',[6,7.5,8],{b:'basket'}],['vol','Voleibol','Deportes',[3,4,6],{}],['vplaya','Voleibol de playa','Deportes',[null,8],{}],['ten','Tenis','Deportes',[5,6.8,8],{}],['pad','Pádel','Deportes',[null,4.5,6],{e:'El Compendio no trae pádel. Uso el valor de tenis en dobles.'}],['squ','Squash','Deportes',[null,7.3,12],{}],['raq','Ráquetbol','Deportes',[null,7,10],{}],['bad','Bádminton','Deportes',[5.5,7,9],{}],['beis','Beisbol o softbol','Deportes',[4,5],{}],['hand','Handball','Deportes',[null,8],{b:'balonmano'}],['ame','Futbol americano o tocho','Deportes',[4,8],{b:'flag'}],['rug','Rugby','Deportes',[null,6.3,8.3],{}],['escl','Escalada','Deportes',[5.8,8,8.8],{b:'boulder'}],['pat','Patinaje en línea','Deportes',[null,7.5,9.8],{b:'patines'}],['golf','Golf','Deportes',[3.5,4.5],{h:['En carrito.','Caminando.']}],['ping','Ping pong','Deportes',[4],{b:'tenis de mesa'}],['gim','Gimnasia','Deportes',[null,3.8],{}],
+['aer','Aeróbics o zumba','Baile y movilidad',[4.8,7.3,8],{b:'baile step',h:['Bajo impacto.','Clase normal.','Alto impacto.']}],['sal','Salsa','Baile y movilidad',[null,4.8,6.3],{b:'baile bachata'}],['bal','Ballet','Baile y movilidad',[null,5,6.8],{b:'danza'}],['jazz','Jazz o danza moderna','Baile y movilidad',[null,5],{b:'baile'}],['folk','Danza folclórica','Baile y movilidad',[null,5,9.8],{b:'baile'}],['yoga','Yoga','Baile y movilidad',[2.3,2.7,4],{h:['Clase general.','Vinyasa.','Power yoga.']}],['pil','Pilates','Baile y movilidad',[1.8,2.8],{}]
+].map(([id, no, g, m, o]) => ({ id, no, g, m, ...o }));
+const cbNum = (v, min, max) => Math.min(max, Math.max(min, parseFloat(v) || 0));
+function cbFactorDia(c) {
+  const f = parseFloat(c.diaF);
+  if (f >= 1 && f <= 3) return f;
+  return (CB_VIDA_DIARIA.find(d => d.id === c.dia) || CB_VIDA_DIARIA[0]).f;
+}
+// kcal que agrega cada actividad por encima de lo que ya gastaría en ese rato.
+function cbEntrenoKcal(c, kg) {
+  const f = cbFactorDia(c);
+  const filas = (c.acts || []).map(x => {
+    const horas = cbNum(x.s, 0, 21) * cbNum(x.m, 0, 480) / 60;
+    const activas = x.act == null ? horas : horas * cbNum(x.act, 0, 100) / 100;
+    const semana = Math.max(0, (parseFloat(x.met) || 0) - f) * (kg || 0) * activas;
+    return { horas, activas, sesion: cbNum(x.s, 0, 21) ? semana / cbNum(x.s, 0, 21) : 0, dia: semana / 7 };
+  });
+  return { filas, horas: filas.reduce((a, r) => a + r.horas, 0), dia: filas.reduce((a, r) => a + r.dia, 0) };
+}
+function cbNuevaActividad(id, l, s, m) {
+  const a = CB_ACTIVIDADES.find(x => x.id === id);
+  if (l == null) l = id === 'pesas' ? 0 : a.m[1] != null ? 1 : a.m.findIndex(v => v != null);
+  return { a: id, no: a.no, l, met: a.m[l], s: s || 3, m: m || (a.c || id === 'pesas' ? 60 : 30), ...(a.c ? { act: CB_CLASE_ACTIVO[l] } : {}) };
+}
+// Suma una diferencia de kcal a la calculadora, para que recalcular no la borre.
+const cbCalcConKcal = (c, dif) => c.formula === 'kcal/día (manual)' ? { ...c, manualKcal: (parseInt(c.manualKcal) || 0) + dif } : { ...c, adjustKcal: (parseInt(c.adjustKcal) || 0) + dif };
+function CalcPorPartes({ calc, setCalc, kg, edad }) {
+  const h = React.createElement;
+  const [abierto, setAbierto] = React.useState(false);
+  const [q, setQ] = React.useState('');
+  const [quitada, setQuitada] = React.useState(null);
+  const acts = calc.acts || [];
+  const ent = cbEntrenoKcal(calc, kg);
+  const chico = { fontSize: 12, color: cbColors.zinc500, lineHeight: 1.4 };
+  const titulo = { fontSize: 12, fontWeight: 600, color: cbColors.zinc500, marginBottom: 6 };
+  const opcion = on => ({ textAlign: 'left', border: '1px solid ' + (on ? cbColors.emerald500 : cbColors.zinc200), background: on ? cbColors.emerald50 : cbColors.cardBg, color: on ? cbColors.emerald700 : cbColors.zinc700, borderRadius: 12, padding: '8px 11px', minHeight: 44, cursor: 'pointer', fontFamily: 'inherit', fontSize: 13, fontWeight: 600 });
+  const cambiar = (i, patch) => setCalc({ acts: acts.map((x, j) => j === i ? { ...x, ...patch } : x) });
+  const agregar = nuevas => { setCalc({ acts: [...acts, ...nuevas] }); setAbierto(false); setQ(''); setQuitada(null); };
+  const quitar = i => { setQuitada({ i, x: acts[i] }); setCalc({ acts: acts.filter((_, j) => j !== i) }); };
+  const busca = cbTextoPlano(q).trim();
+  const lista = CB_ACTIVIDADES.filter(a => busca ? cbTextoPlano(a.no + ' ' + (a.b || '')).includes(busca) : !CB_ACT_COMUNES.includes(a.id));
+  const avisos = [];
+  if (edad != null && edad < 18) avisos.push('El cálculo por partes es para adultos. En menores de 18 usa el nivel general o kcal manual.');
+  if (calc.dia && calc.dia !== 'sentado' && acts.some(x => x.a === 'caminata')) avisos.push('Cuenta la caminata una sola vez: aquí va solo la que hace como ejercicio. La del trabajo ya está en su vida diaria.');
+  if (ent.horas > 20) avisos.push('Son más de 20 horas de entrenamiento por semana. Revisa sesiones y minutos.');
+  return h('div', { style: { display: 'flex', flexDirection: 'column', gap: 12 } },
+    h('div', null, h('div', { style: titulo }, '¿Cómo es su día, sin contar el ejercicio?'),
+      h('div', { style: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 } }, CB_VIDA_DIARIA.map(d => {
+        const on = (calc.dia || 'sentado') === d.id;
+        return h('button', { key: d.id, type: 'button', 'aria-pressed': on, onClick: () => setCalc({ dia: d.id, diaF: d.f }), style: opcion(on) },
+          d.no + ' ×' + (on ? cbFactorDia(calc) : d.f), h('div', { style: { fontSize: 11, fontWeight: 400, color: cbColors.zinc500 } }, d.d));
+      }))),
+    h(Field, { label: 'Factor de vida diaria (editable)' }, h(NumInput, { value: calc.diaF ?? '', step: '0.05', min: 1, max: 3, onChange: e => setCalc({ diaF: e.target.value }), style: { maxWidth: 120 } })),
+    h('div', null, h('div', { style: titulo }, '¿Qué entrena?'),
+      h('div', { style: chico }, 'Sesiones por semana y minutos por sesión. Si entrena dos veces al día, son más sesiones.'),
+      acts.length ? null : h('div', { style: { ...chico, marginTop: 8, fontWeight: 600 } }, 'Sin entrenamiento agregado.'),
+      acts.map((x, i) => {
+        const a = CB_ACTIVIDADES.find(y => y.id === x.a);
+        const r = ent.filas[i];
+        const niveles = a ? a.m.map((v, l) => v == null ? null : l).filter(l => l != null) : [];
+        return h('div', { key: i, 'data-actividad': x.a, style: { border: '1px solid ' + cbColors.zinc200, borderRadius: 14, padding: 12, marginTop: 8 } },
+          h('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 } }, h('b', { style: { fontSize: 14 } }, x.no),
+            h('button', { type: 'button', 'aria-label': 'Quitar ' + x.no, onClick: () => quitar(i), style: { border: 0, background: 'none', color: cbColors.zinc500, textDecoration: 'underline', fontFamily: 'inherit', fontSize: 12.5, minHeight: 44, minWidth: 44, cursor: 'pointer' } }, 'Quitar')),
+          niveles.length > 1 ? h('div', { role: 'group', 'aria-label': 'Intensidad de ' + x.no, style: { display: 'flex', gap: 6 } }, niveles.map(l => h('button', { key: l, type: 'button', 'aria-pressed': x.l === l,
+            onClick: () => cambiar(i, { l, met: a.m[l], ...(a.c ? { act: CB_CLASE_ACTIVO[l] } : {}) }), style: { ...opcion(x.l === l), flex: 1, textAlign: 'center', padding: '6px 4px' } }, (a.n || CB_INTENSIDAD)[l]))) : null,
+          niveles.length > 1 ? h('div', { style: { ...chico, marginTop: 4 } }, a.h && a.h[x.l] || CB_INTENSIDAD_PISTA[x.l]) : null,
+          a && a.e ? h('div', { style: { ...chico, marginTop: 4 } }, a.e) : null,
+          h('div', { style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(96px, 1fr))', gap: 8, margin: '8px 0', alignItems: 'end' } },
+            h(Field, { label: 'Sesiones/sem' }, h(NumInput, { value: x.s, min: 0, max: 21, 'aria-label': 'Sesiones por semana de ' + x.no, onChange: e => cambiar(i, { s: e.target.value }) })),
+            h(Field, { label: a && a.c ? 'Min. de clase' : 'Min. por sesión' }, h(NumInput, { value: x.m, min: 0, max: 480, step: 5, 'aria-label': 'Minutos de ' + x.no, onChange: e => cambiar(i, { m: e.target.value }) })),
+            x.act != null ? h(Field, { label: '% activo' }, h(NumInput, { value: x.act, min: 0, max: 100, step: 5, 'aria-label': 'Porcentaje activo de ' + x.no, onChange: e => cambiar(i, { act: e.target.value }) })) : null),
+          kg ? h('div', { style: { fontSize: 13.5, color: cbColors.emerald700, fontWeight: 700 } }, '+' + Math.round(r.sesion).toLocaleString() + ' kcal por sesión',
+            h('span', { style: { ...chico, display: 'block', fontWeight: 400 } }, 'Repartido en 7 días: +' + Math.round(r.dia) + ' kcal diarias')) : null);
+      }),
+      quitada ? h('div', { role: 'status', style: { ...chico, marginTop: 8 } }, 'Quitaste ' + quitada.x.no + '. ', h('button', { type: 'button', onClick: () => { const n = [...acts]; n.splice(quitada.i, 0, quitada.x); setCalc({ acts: n }); setQuitada(null); }, style: { border: 0, background: 'none', color: cbColors.emerald700, fontWeight: 700, textDecoration: 'underline', fontFamily: 'inherit', fontSize: 12.5, minHeight: 44, cursor: 'pointer' } }, 'Deshacer')) : null,
+      h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 10 } },
+        h(Btn, { onClick: () => setAbierto(!abierto) }, abierto ? 'Cerrar lista' : 'Agregar actividad'),
+        h(Btn, { variant: 'secondary', onClick: () => agregar([cbNuevaActividad('pesas', 0, 4, 60), cbNuevaActividad('cardio', 1, 4, 30)]) }, 'Pesas + 30 min de cardio')),
+      abierto ? h('div', { style: { border: '1px solid ' + cbColors.zinc200, borderRadius: 14, padding: 12, marginTop: 8 } },
+        h('div', { style: titulo }, 'Las más comunes'),
+        h('div', { style: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6, marginBottom: 12 } }, CB_ACT_COMUNES.map(id => h('button', { key: id, type: 'button', onClick: () => agregar([cbNuevaActividad(id)]), style: opcion(false) }, CB_ACTIVIDADES.find(a => a.id === id).no))),
+        h(Field, { label: 'Buscar otra' }, h(TextInput, { value: q, onChange: e => setQ(e.target.value), placeholder: 'Ej. futbol, natación, yoga' })),
+        h('div', { style: { maxHeight: 260, overflowY: 'auto', marginTop: 6 } }, lista.length ? lista.map((a, i) => h(React.Fragment, { key: a.id },
+          i === 0 || lista[i - 1].g !== a.g ? h('div', { style: { ...titulo, margin: '10px 0 2px' } }, a.g) : null,
+          h('button', { type: 'button', onClick: () => agregar([cbNuevaActividad(a.id)]), style: { display: 'block', width: '100%', textAlign: 'left', minHeight: 44, border: 0, borderBottom: '1px solid ' + cbColors.zinc100, background: 'none', color: cbColors.zinc700, fontFamily: 'inherit', fontSize: 13.5, cursor: 'pointer' } }, a.no))) : h('div', { style: { ...chico, padding: '10px 0' } }, 'No está en la lista. Elige la que más se parezca en esfuerzo.'))) : null),
+    avisos.map(t => h('div', { key: t, style: { background: cbColors.amber100, color: cbColors.amber700, borderRadius: 12, padding: '9px 12px', fontSize: 12.5 } }, t)));
+}
 const FORMULAS = {
   'Mifflin-St Jeor': (w, h, age, male) => 10 * w + 6.25 * h - 5 * age + (male ? 5 : -161),
   'Harris-Benedict': (w, h, age, male) => male ? 88.362 + 13.397 * w + 4.799 * h - 5.677 * age : 447.593 + 9.247 * w + 3.098 * h - 4.33 * age,
   'FAO/OMS/ONU': (w, h, age, male) => bmrFAO(w, age, male),
   'Schofield (pediátrica)': (w, h, age, male) => bmrSchofield(w, age, male),
+  // Ten Haaf y Weijs 2014 (doi 10.1371/journal.pone.0108460): atletas de 18 a 35 años.
+  'Ten Haaf (atletas)': (w, h, age, male) => 11.936 * w + 5.877 * h - 8.13 * age + (male ? 191 : 0) + 29.3,
   'kcal/día (manual)': null
 };
 /* ── Lectura de los ajustes del check-in ──
@@ -714,7 +840,10 @@ function PlanEditor({
   const ch = client.heightCm;
   const cage = CB.ageFrom(client.birthDate) ?? client.age;
   const male = client.sex === 'Masculino';
+  const esNuevo = React.useRef(!plan.id).current;
   const calc = p.calc || {
+    // Los planes nuevos abren con el cálculo por partes; los guardados se quedan como estaban.
+    ...(esNuevo ? { metodo: 'partes', dia: 'sentado', diaF: CB_VIDA_DIARIA[0].f, acts: [] } : {}),
     formula: 'Mifflin-St Jeor',
     actLevel: 'Moderada',
     factorOverride: '',
@@ -729,8 +858,10 @@ function PlanEditor({
     const geb = fn && cw && ch && cage ? Math.round(fn(cw, ch, cage, male)) : null;
     const ad = ACT_FACTORS.find(a => a.id === c.actLevel) || ACT_FACTORS[2];
     const ov = parseFloat(c.factorOverride);
-    const factor = c.factorOverride !== '' && c.factorOverride != null && !isNaN(ov) ? ov : male ? ad.M : ad.F;
-    const get = geb != null ? Math.round(geb * factor) : null;
+    const partes = c.metodo === 'partes';
+    const entreno = partes ? cbEntrenoKcal(c, cw) : null;
+    const factor = partes ? cbFactorDia(c) : c.factorOverride !== '' && c.factorOverride != null && !isNaN(ov) ? ov : male ? ad.M : ad.F;
+    const get = geb != null ? Math.round(geb * factor + (partes ? entreno.dia : 0)) : null;
     const planKcal = c.formula === 'kcal/día (manual)' ? parseInt(c.manualKcal) || 0 : get != null ? get + (parseInt(c.adjustKcal) || 0) : 0;
     const gP = Math.round(planKcal * (c.pctP || 0) / 100 / 4);
     const gC = Math.round(planKcal * (c.pctC || 0) / 100 / 4);
@@ -738,6 +869,7 @@ function PlanEditor({
     return {
       geb,
       factor,
+      entreno,
       get,
       planKcal,
       gP,
@@ -1776,7 +1908,27 @@ function PlanEditor({
       manualKcal: e.target.value
     }),
     placeholder: "ej. 2200"
-  })) : /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("div", {
+  })) : /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("div", {
+    role: 'group',
+    'aria-label': 'Forma de calcular la actividad',
+    style: { display: 'flex', gap: 4, background: cbColors.zinc100, borderRadius: 12, padding: 4 }
+  }, [['partes', 'Vida diaria + entrenamiento'], ['', 'Nivel general']].map(o => {
+    const on = (calc.metodo || '') === o[0];
+    return /*#__PURE__*/React.createElement("button", {
+      key: o[0],
+      type: 'button',
+      'aria-pressed': on,
+      onClick: () => on || setCalc(o[0] ? { metodo: 'partes', dia: calc.dia || 'sentado', diaF: calc.diaF ?? CB_VIDA_DIARIA[0].f, acts: calc.acts || [] } : { metodo: '' }),
+      style: { flex: 1, minHeight: 44, border: 0, borderRadius: 9, padding: '6px 8px', fontFamily: 'inherit', fontSize: 12.5, fontWeight: 700, cursor: 'pointer', background: on ? cbColors.cardBg : 'transparent', color: on ? cbColors.emerald700 : cbColors.zinc500 }
+    }, o[1]);
+  })), calc.formula === 'Ten Haaf (atletas)' && cage && (cage < 18 || cage > 35) ? /*#__PURE__*/React.createElement("div", {
+    style: { background: cbColors.amber100, color: cbColors.amber700, borderRadius: 12, padding: '9px 12px', fontSize: 12.5 }
+  }, "Ten Haaf se hizo con personas de 18 a 35 a\xF1os. En esta edad t\xF3mala con cuidado.") : null, calc.metodo === 'partes' ? /*#__PURE__*/React.createElement(CalcPorPartes, {
+    calc: calc,
+    setCalc: setCalc,
+    kg: cw,
+    edad: cage
+  }) : /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("div", {
     style: {
       fontSize: 12,
       fontWeight: 600,
@@ -1828,7 +1980,7 @@ function PlanEditor({
       gridTemplateColumns: '1fr 1fr',
       gap: 12
     }
-  }, /*#__PURE__*/React.createElement(Field, {
+  }, calc.metodo === 'partes' ? null : /*#__PURE__*/React.createElement(Field, {
     label: "Factor personalizado"
   }, /*#__PURE__*/React.createElement(NumInput, {
     value: calc.factorOverride,
@@ -1853,7 +2005,8 @@ function PlanEditor({
       display: 'flex',
       flexDirection: 'column',
       justifyContent: 'center',
-      gap: 8
+      gap: 8,
+      ...(cc.entreno ? { alignSelf: 'start', position: 'sticky', top: 12 } : {})
     }
   }, calc.formula !== 'kcal/día (manual)' ? /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("div", {
     style: {
@@ -1875,7 +2028,17 @@ function PlanEditor({
     style: {
       color: cbColors.zinc500
     }
-  }, "Factor de actividad"), /*#__PURE__*/React.createElement("b", null, "\xD7", cc.factor)), /*#__PURE__*/React.createElement("div", {
+  }, cc.entreno ? "Vida diaria" : "Factor de actividad"), /*#__PURE__*/React.createElement("b", null, "\xD7", cc.factor)), cc.entreno ? /*#__PURE__*/React.createElement("div", {
+    style: {
+      display: 'flex',
+      justifyContent: 'space-between',
+      fontSize: 13
+    }
+  }, /*#__PURE__*/React.createElement("span", {
+    style: {
+      color: cbColors.zinc500
+    }
+  }, "Entrenamiento (promedio diario)"), /*#__PURE__*/React.createElement("b", null, cw ? '+' + Math.round(cc.entreno.dia).toLocaleString() + ' kcal' : '—')) : null, /*#__PURE__*/React.createElement("div", {
     style: {
       display: 'flex',
       justifyContent: 'space-between',
@@ -1913,7 +2076,21 @@ function PlanEditor({
       fontSize: 14,
       color: cbColors.zinc400
     }
-  }, " kcal"))))), /*#__PURE__*/React.createElement("div", {
+  }, " kcal"))), cc.planKcal > 0 && parseInt(p.kcal) > 0 && parseInt(p.kcal) !== cc.planKcal ? /*#__PURE__*/React.createElement("div", {
+    role: 'status',
+    style: { background: cbColors.amber100, color: cbColors.amber700, borderRadius: 12, padding: '10px 12px', fontSize: 12.5, lineHeight: 1.45 }
+  }, "Este plan tiene ", /*#__PURE__*/React.createElement("b", null, parseInt(p.kcal).toLocaleString(), " kcal"), " y la calculadora da ", /*#__PURE__*/React.createElement("b", null, cc.planKcal.toLocaleString()), ". Si mueves la calculadora, el plan toma ese resultado.", /*#__PURE__*/React.createElement("div", {
+    style: { display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 8 }
+  }, /*#__PURE__*/React.createElement(Btn, {
+    size: 'sm',
+    variant: 'outline',
+    onClick: () => setCalc({})
+  }, "Usar ", cc.planKcal.toLocaleString()), /*#__PURE__*/React.createElement(Btn, {
+    size: 'sm',
+    variant: 'outline',
+    // Guarda la diferencia como ajuste; no toca las kcal ni los macros del plan.
+    onClick: () => setP({ ...p, calc: cbCalcConKcal(calc, parseInt(p.kcal) - cc.planKcal) })
+  }, "Conservar ", parseInt(p.kcal).toLocaleString(), " como ajuste"))) : null)), /*#__PURE__*/React.createElement("div", {
     style: {
       marginTop: 14
     }
