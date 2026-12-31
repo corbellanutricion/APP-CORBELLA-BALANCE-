@@ -7851,7 +7851,7 @@ function GenerarSesionesModal({ program, coachId, groups, week, dayPlan, priorit
     const rirFase = rirDeSemana(fases, wi, program.level || 'I');
     return forDay(w, wi, di, planes[wi]).map((k, i) => {
       const ld = k.load;
-      return { program_day_id: day.id, patient_id: program.patient_id, coach_id: coachId, exercise_id: k.ex.id, sets: k.sets, reps: LOAD_PRESET[ld].reps, rir: rirFase != null ? rirFase : LOAD_PRESET[ld].rir, load: ld, rest_sec: 60, section: 'principal', notes: parc[di + '|' + k.ex.id] ? RANGO_PARCIAL : '', pillar: k.ex.pillar || null, sort: day.exercises.length + i };
+      return { program_day_id: day.id, patient_id: program.patient_id, coach_id: coachId, exercise_id: k.ex.id, sets: k.sets, reps: LOAD_PRESET[ld].reps, rir: rirFase != null ? rirFase : LOAD_PRESET[ld].rir, load: ld, rest_sec: restSecForExercise(k.ex), section: 'principal', notes: parc[di + '|' + k.ex.id] ? RANGO_PARCIAL : '', pillar: k.ex.pillar || null, sort: day.exercises.length + i };
     });
   }));
   const [seeW, setSeeW] = React.useState(null);
