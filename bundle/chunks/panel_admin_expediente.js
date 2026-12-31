@@ -7120,7 +7120,7 @@ function DTDosificacionSupa({
         color: cbColors.zinc500,
         marginTop: 2
       }
-    }, rir ? 'RIR ' + rir : 'sin fase'));
+    }, rir ? 'RIR ' + rir : ''));
   })), /*#__PURE__*/React.createElement("div", {
     style: {
       fontSize: 11.5,
@@ -7205,7 +7205,9 @@ function DTDosificacionSupa({
       cursor: 'pointer',
       marginLeft: 6
     }
-  }, "\u2715")) : null, program.goal === 'rendimiento' ? /*#__PURE__*/React.createElement(React.Fragment, null, perfVolTable, perfSection) : /*#__PURE__*/React.createElement(Card, {
+  }, "\u2715")) : null, program.goal === 'rendimiento' ? /*#__PURE__*/React.createElement(React.Fragment, null, perfVolTable, perfSection) : /*#__PURE__*/React.createElement(React.Fragment, null, programTotal === 0 && groups.every(g => targetOf(g).priority === '—') ? React.createElement(Card, null, React.createElement("div", {
+    style: { display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'center', justifyContent: 'space-between' }
+  }, React.createElement("div", { style: { flex: '1 1 260px', fontSize: 14, lineHeight: 1.5, color: cbColors.zinc600 } }, React.createElement("div", { style: { fontSize: 16, fontWeight: 700, color: cbColors.zinc900 } }, 'Empieza por las prioridades'), 'Eliges varios músculos a la vez y esta tabla se llena sola. Después ajustas aquí lo que quieras.'), React.createElement(Btn, { onClick: () => setFasesOpen(true), style: { minHeight: 44 } }, 'Elegir prioridades'))) : null, React.createElement(GuiaLimites, { contadores: true, cuenta: k => groups.filter(g => targetOf(g).priority === k).length }), /*#__PURE__*/React.createElement(Card, {
     pad: 0
   }, /*#__PURE__*/React.createElement("div", {
     style: {
@@ -7390,7 +7392,7 @@ function DTDosificacionSupa({
       color: cbColors.emerald700,
       fontWeight: 800
     }
-  }, wk.days.reduce((a, day, di) => a + dayCol(di, day), 0)), /*#__PURE__*/React.createElement("td", null)))))), /*#__PURE__*/React.createElement("div", {
+  }, wk.days.reduce((a, day, di) => a + dayCol(di, day), 0)), /*#__PURE__*/React.createElement("td", null))))))), /*#__PURE__*/React.createElement("div", {
     style: {
       fontSize: 12,
       color: cbColors.zinc500,
@@ -7880,15 +7882,13 @@ function VolumenFasesModal({ program, coachId, groups, curWeek, targetOf, dayVal
   const active = groups.filter(g => rows[g].start > 0);
   const noDays = active.filter(g => !rows[g].days.length);
   const heavy = active.filter(g => rows[g].days.length && cap > 0 && Math.ceil(Math.max(...plan[g]) / rows[g].days.length) > cap);
-  // Máxima que no llega al mínimo de su rango, con dos formas de lograrlo; y demasiados músculos con énfasis
+  // Máxima que no llega al mínimo de su rango, con dos formas de lograrlo
   const cortas = groups.filter(g => rows[g].priority === 'Máxima' && Math.max(...plan[g]) < VOL_PRIORITY['Máxima'].min);
   const subidas = Math.max(1, fases.slice(0, (bloquesDe(fases).indexOf(1) + 1 || fases.length + 1) - 1).filter(f => f === 'acumulacion').length);
   const llegar = [
     { t: 'Empezar en ' + VOL_FASES_DEFAULT['Máxima'].start + ' y subir de ' + Math.ceil((VOL_PRIORITY['Máxima'].min - VOL_FASES_DEFAULT['Máxima'].start) / subidas) + ' en ' + Math.ceil((VOL_PRIORITY['Máxima'].min - VOL_FASES_DEFAULT['Máxima'].start) / subidas), v: { start: VOL_FASES_DEFAULT['Máxima'].start, step: Math.ceil((VOL_PRIORITY['Máxima'].min - VOL_FASES_DEFAULT['Máxima'].start) / subidas) } },
     { t: 'Empezar en ' + Math.max(8, VOL_PRIORITY['Máxima'].min - 2 * subidas) + ' y subir de 2 en 2', v: { start: Math.max(8, VOL_PRIORITY['Máxima'].min - 2 * subidas), step: 2 } }
   ].filter((o, i, l) => o.v.step <= 4 && l.findIndex(z => z.t === o.t) === i);
-  const cuantos = pr => groups.filter(g => rows[g].priority === pr).length;
-  const muchos = cuantos('Máxima') > 2 ? cuantos('Máxima') + ' músculos en Máxima; tu material pide 1 o 2 por bloque. Puedes dejar 2 y rotar los demás en el siguiente.' : cuantos('Primaria') > 4 ? cuantos('Primaria') + ' músculos en Primaria; tu material pide hasta 4. Subir todo a la vez deja menos recuperación para cada uno.' : '';
   const unDia = active.filter(g => ['Máxima', 'Primaria', 'Secundaria'].includes(rows[g].priority) && rows[g].days.length === 1);
   const future = program.weeks.map((w, i) => i).filter(i => program.weeks[i].week >= curWeek);
   const apply = async () => {
@@ -7933,11 +7933,11 @@ function VolumenFasesModal({ program, coachId, groups, curWeek, targetOf, dayVal
     footer: h(React.Fragment, null, h(Btn, { variant: 'outline', onClick: onlyPriorities, disabled: busy || !changed.length }, 'Solo prioridades'), h(Btn, {
       onClick: apply, disabled: busy || !active.length || !!noDays.length || !future.length
     }, busy ? 'Guardando…' : 'Aplicar al plan'))
-  }, h("div", { style: { fontSize: 13.5, color: cbColors.zinc600, marginBottom: 12, lineHeight: 1.5 } }, "Toca una prioridad y luego todos los músculos que van en ella. Las series por semana se calculan solas."), h(PrioridadesEnGrupo, {
+  }, h("div", { style: { fontSize: 13.5, color: cbColors.zinc600, marginBottom: 12, lineHeight: 1.5 } }, h("b", null, '1. '), 'Toca una prioridad. ', h("b", null, '2. '), 'Toca los músculos que van en ella. ', h("b", null, '3. '), 'Toca "Aplicar al plan". Las series son por semana y cuentan directas más indirectas.'), h(PrioridadesEnGrupo, {
     groups, rows, plan, fases, weeks: program.weeks, coachId, program, onAssign: assign, onUndo: undo ? () => { setRows(undo.rows); setTypes(undo.types); setSplit(undo.split); setUndo(null); } : null
   }), h(RepartoPorDia, {
     groups, rows, plan, fases, names, types, split, rename, cap, weeks: program.weeks, onTypes: chooseTypes, onRename: setRename, onCap: setCap, onDays: setDays
-  }), muchos ? note(muchos, true) : null, cortas.length && !fasesIni ? h("div", { style: { fontSize: 13.5, lineHeight: 1.5, borderRadius: 10, padding: '9px 12px', marginTop: 10, background: cbColors.amber100, color: cbColors.amber700 } }, 'En Máxima no llegan a ' + VOL_PRIORITY['Máxima'].min + ' series en su semana más alta: ' + cortas.join(', ') + '. Elige cómo llegar, o déjalo así.', h("div", { style: { display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 8 } }, llegar.map(o => h(Btn, { key: o.t, size: 'sm', variant: 'outline', style: { minHeight: 44 }, onClick: () => { snapshot(); const next = { ...rows }; cortas.forEach(g => { next[g] = { ...rows[g], ...o.v }; }); setRows(split ? spread(next, types) : next); } }, o.t)))) : null, h(BloqueResumen, { fases, weeks: program.weeks, totals: fases.map((_, i) => active.reduce((a, g) => a + plan[g][i], 0)), level: program.level, programId: program.id }), h("button", {
+  }), cortas.length && !fasesIni ? h("div", { style: { fontSize: 13.5, lineHeight: 1.5, borderRadius: 10, padding: '9px 12px', marginTop: 10, background: cbColors.amber100, color: cbColors.amber700 } }, 'En Máxima no llegan a ' + VOL_PRIORITY['Máxima'].min + ' series en su semana más alta: ' + cortas.join(', ') + '. Elige cómo llegar, o déjalo así.', h("div", { style: { display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 8 } }, llegar.map(o => h(Btn, { key: o.t, size: 'sm', variant: 'outline', style: { minHeight: 44 }, onClick: () => { snapshot(); const next = { ...rows }; cortas.forEach(g => { next[g] = { ...rows[g], ...o.v }; }); setRows(split ? spread(next, types) : next); } }, o.t)))) : null, h(BloqueResumen, { fases, weeks: program.weeks, totals: fases.map((_, i) => active.reduce((a, g) => a + plan[g][i], 0)), level: program.level, programId: program.id }), h("button", {
     onClick: () => setDetail(!detail), 'aria-expanded': detail,
     style: { display: 'block', minHeight: 44, margin: '14px 0 12px', padding: '0 14px', border: '1px solid ' + cbColors.zinc200, borderRadius: 10, background: cbColors.cardBg, color: cbColors.zinc700, fontFamily: 'inherit', fontSize: 14, fontWeight: 700, cursor: 'pointer' }
   }, detail ? 'Ocultar el ajuste por músculo' : 'Ajustar series, días y fases a mano'), detail ? h(React.Fragment, null, h("label", { style: { fontSize: 13, fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: 8, marginBottom: 10 } }, "En descarga, bajar las series", h(Select, {
@@ -7976,6 +7976,28 @@ const PRIORIDAD_CATEGORIAS = {
   'Bodybuilding': { Primaria: [...DELTOIDES, 'Pecho', 'Espalda', 'Cuádriceps', 'Isquiotibiales', 'Aductores'], Secundaria: ['Pantorrilla', 'Bíceps', 'Tríceps', 'Glúteo', 'Abdomen'] }
 };
 const CATEGORIA_BAJA = ['Figura', 'Classic Physique', 'Bodybuilding'];
+/* Cuántos músculos caben en cada prioridad por bloque, del material de Azael (criterio práctico). Con algún
+   músculo en Máxima el programa es de especialización y bajan los topes. Solo avisa, nunca bloquea. */
+const LIMITES_PRIORIDAD = {
+  general: { 'Máxima': [0, 2], Primaria: [1, 4], Secundaria: [2, 6] },
+  especializacion: { 'Máxima': [1, 2], Primaria: [1, 3], Secundaria: [2, 4] }
+};
+const limitesDe = cuenta => {
+  const esp = !!cuenta('Máxima');
+  const tope = LIMITES_PRIORIDAD[esp ? 'especializacion' : 'general'];
+  return { esp, tope, pasados: Object.keys(tope).filter(k => cuenta(k) > tope[k][1]) };
+};
+const seriesDe = k => VOL_PRIORITY[k].min === VOL_PRIORITY[k].max ? VOL_PRIORITY[k].max + (VOL_PRIORITY[k].max === 1 ? ' serie' : ' series') : VOL_PRIORITY[k].min + ' a ' + VOL_PRIORITY[k].max + ' series';
+const llevasDe = (k, tope, cuenta) => tope[k] ? cuenta(k) + ' de ' + tope[k][1] + ' músculos' : cuenta(k) + (cuenta(k) === 1 ? ' músculo' : ' músculos');
+/* El límite que toca y el aviso si se pasa. La usan la ventana de prioridades y la tabla de Dosificación;
+   en la tabla van además los contadores, porque ahí no hay botones que los lleven. */
+function GuiaLimites({ cuenta, contadores }) {
+  const h = React.createElement;
+  const { esp, tope, pasados } = limitesDe(cuenta);
+  return h("div", { style: { fontSize: 13, lineHeight: 1.5, color: cbColors.zinc600, margin: '2px 0 8px' } }, contadores ? h("div", { role: 'group', 'aria-label': 'Músculos por prioridad', style: { display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 6 } }, Object.keys(PRIORIDAD_COLOR).map(k => h("span", {
+    key: k, style: { padding: '5px 10px', borderRadius: 10, border: '2px solid ' + PRIORIDAD_COLOR[k], fontWeight: 700, color: pasados.includes(k) ? cbColors.amber700 : cbColors.zinc700, background: pasados.includes(k) ? cbColors.amber100 : cbColors.cardBg }
+  }, k + ': ' + llevasDe(k, tope, cuenta) + ', ' + seriesDe(k)))) : null, h("b", null, esp ? 'Especialización: ' : 'Programa general: '), (esp ? '1 a 2 en Máxima, 1 a 3 en Primaria y 2 a 4 en Secundaria' : '1 a 4 en Primaria y 2 a 6 en Secundaria') + '; el resto en Terciaria.' + (esp ? '' : ' Si pones alguno en Máxima, bajan los límites.'), pasados.length ? h("div", { role: 'status', style: { fontSize: 13.5, borderRadius: 10, padding: '9px 12px', marginTop: 8, background: cbColors.amber100, color: cbColors.amber700 } }, 'Pasas el límite por bloque en ' + pasados.join(' y ') + '. Puedes bajar algunos y rotarlos en el siguiente bloque, o dejarlo así.') : null);
+}
 /* ── Prioridades en grupo: una prioridad activa y se tocan todos los músculos que van en ella. ── */
 function PrioridadesEnGrupo({ groups, rows, plan, fases, weeks, coachId, program, onAssign, onUndo }) {
   const h = React.createElement;
@@ -7996,6 +8018,8 @@ function PrioridadesEnGrupo({ groups, rows, plan, fases, weeks, coachId, program
   }, [program.id]);
   const keys = Object.keys(PRIORIDAD_COLOR);
   const free = groups.filter(g => rows[g].priority === '—');
+  const cuenta = k => groups.filter(g => rows[g].priority === k).length;
+  const { tope, pasados } = limitesDe(cuenta);
   const all = (list, pr) => Object.fromEntries(list.map(g => [g, pr]));
   const usePreset = map => onAssign({ ...all(groups, 'Mantenimiento'), ...Object.assign({}, ...Object.keys(map).map(pr => all(map[pr], pr))) });
   const totals = fases.map((_, i) => groups.reduce((a, g) => a + plan[g][i], 0));
@@ -8010,10 +8034,10 @@ function PrioridadesEnGrupo({ groups, rows, plan, fases, weeks, coachId, program
     options: [['', 'Copiar de otro programa…'], ...saved.map(x => [x.id, x.label])],
     onChange: e => { const src = saved.find(x => String(x.id) === e.target.value); if (src) onAssign({ ...all(groups, '—'), ...src.prioridades }); },
     style: { width: 230, maxWidth: '100%', minHeight: 44, fontSize: 13.5 }
-  }) : null, onUndo ? h("button", { style: small, onClick: onUndo }, 'Deshacer') : null), categ ? h("div", { style: { fontSize: 13, color: cbColors.zinc600, lineHeight: 1.5 } }, categ + ': punto de partida según cómo se juzga la categoría. Ajústalo a la persona.' + (CATEGORIA_BAJA.includes(categ) ? ' La puse un escalón abajo de tu material, porque con tantos músculos en Máxima el volumen no cabe en la semana.' : '')) : null, savedErr ? h("div", { style: { fontSize: 13, color: cbColors.amber700 } }, 'No se pudieron cargar tus programas anteriores para copiar sus prioridades.') : null, h("div", null, h("div", { role: 'group', 'aria-label': 'Prioridad que vas a asignar', style: { ...line, gap: 6, position: 'sticky', top: 0, zIndex: 2, background: cbColors.cardBg, padding: '6px 0' } }, keys.map(k => h("button", {
+  }) : null, onUndo ? h("button", { style: small, onClick: onUndo }, 'Deshacer') : null), categ ? h("div", { style: { fontSize: 13, color: cbColors.zinc600, lineHeight: 1.5 } }, categ + ': punto de partida según cómo se juzga la categoría. Ajústalo a la persona.' + (CATEGORIA_BAJA.includes(categ) ? ' La puse un escalón abajo de tu material, porque con tantos músculos en Máxima el volumen no cabe en la semana.' : '')) : null, savedErr ? h("div", { style: { fontSize: 13, color: cbColors.amber700 } }, 'No se pudieron cargar tus programas anteriores para copiar sus prioridades.') : null, h("div", null, h("div", { role: 'group', 'aria-label': 'Prioridad que vas a asignar', style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(96px, 1fr))', gap: 6, position: 'sticky', top: 0, zIndex: 2, background: cbColors.cardBg, padding: '6px 0' } }, keys.map(k => h("button", {
     key: k, 'aria-pressed': brush === k, onClick: () => setBrush(k),
-    style: { minHeight: 44, padding: '0 9px', borderRadius: 999, border: '2px solid ' + PRIORIDAD_COLOR[k], background: brush === k ? PRIORIDAD_COLOR[k] : cbColors.cardBg, color: brush === k ? '#fff' : cbColors.zinc700, fontFamily: 'inherit', fontSize: 13, fontWeight: 700, cursor: 'pointer' }
-  }, k, ' ', groups.filter(g => rows[g].priority === k).length))), h("div", { style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(140px, 1fr))', gap: 8 } }, groups.map(g => {
+    style: { minHeight: 64, padding: '6px 1px', lineHeight: 1.4, whiteSpace: 'nowrap', borderRadius: 12, border: '2px solid ' + PRIORIDAD_COLOR[k], background: brush === k ? PRIORIDAD_COLOR[k] : cbColors.cardBg, color: brush === k ? '#fff' : cbColors.zinc700, fontFamily: 'inherit', fontSize: 13, fontWeight: 700, cursor: 'pointer' }
+  }, h("div", { style: { letterSpacing: -.2 } }, k), h("div", { style: { fontSize: 11.5, fontWeight: 600, ...(pasados.includes(k) ? { borderRadius: 6, background: cbColors.amber100, color: cbColors.amber700 } : {}) } }, llevasDe(k, tope, cuenta)), h("div", { style: { fontSize: 11.5, fontWeight: 600 } }, seriesDe(k))))), h(GuiaLimites, { cuenta }), h("div", { style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(140px, 1fr))', gap: 8 } }, groups.map(g => {
     const pr = rows[g].priority;
     const on = pr !== '—';
     const vals = plan[g];
