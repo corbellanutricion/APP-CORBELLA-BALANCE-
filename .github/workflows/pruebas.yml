@@ -39,6 +39,8 @@ jobs:
         run: node pruebas/cambios-coach.js
       - name: Los menús mexicanos entran completos, sin tocar lo que ya había, y se encuentran rápido
         run: node pruebas/menus.js
+      - name: El entrenamiento guarda lo que hizo la persona y el peso del coach manda
+        run: node pruebas/entrenamiento.js
       - name: Abrir la app y probarla
         run: |
           APP="index.html sw.js supabase.js manifest.json bundle"

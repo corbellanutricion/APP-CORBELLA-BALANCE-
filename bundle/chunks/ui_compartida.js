@@ -1714,18 +1714,20 @@ function LineChart({
   const ymin = Math.min(...ys, goal ?? Infinity),
     ymax = Math.max(...ys, goal ?? -Infinity);
   const yr = ymax - ymin || 1;
+  const fmt = yFmt || (v => Math.round(v * 10) / 10);
+  pad.l = Math.max(pad.l, ...[ymin, ymin + yr / 2, ymax].map(v => String(fmt(v)).length * 7.5 + 12));
   const X = i => pad.l + i / (xs.length - 1) * (width - pad.l - pad.r);
   const Y = v => pad.t + (1 - (v - ymin) / yr) * (height - pad.t - pad.b);
   const path = data.map((d, i) => (i ? 'L' : 'M') + X(i).toFixed(1) + ',' + Y(d.y).toFixed(1)).join(' ');
   const area = path + ` L${X(xs.length - 1).toFixed(1)},${height - pad.b} L${pad.l},${height - pad.b} Z`;
   const ticks = [ymin, ymin + yr / 2, ymax];
-  const fmt = yFmt || (v => Math.round(v * 10) / 10);
   const lblEvery = Math.ceil(data.length / 6);
   return /*#__PURE__*/React.createElement("svg", {
     width: "100%",
     viewBox: `0 0 ${width} ${height}`,
     style: {
-      display: 'block'
+      display: 'block',
+      maxWidth: width * 1.25
     }
   }, ticks.map((t, i) => /*#__PURE__*/React.createElement("g", {
     key: i
@@ -1802,7 +1804,8 @@ function BarChart({
     width: "100%",
     viewBox: `0 0 ${width} ${height}`,
     style: {
-      display: 'block'
+      display: 'block',
+      maxWidth: width * 1.25
     }
   }, [ymax / 2, ymax].map((t, i) => /*#__PURE__*/React.createElement("g", {
     key: i
@@ -3297,6 +3300,8 @@ const piezaDe = (g, patron) => Object.keys(PIEZAS[g] || {}).find(k => PIEZAS[g][
 /* Frases que la app guarda dentro de las notas del ejercicio (así no hace falta tocar la base de datos). */
 const NOTA_ULTIMA = 'Solo en la última serie.';
 const NOTA_PARCIALES = 'Termina con parciales en estiramiento.';
+// Lo lleva el ejercicio cuando el coach puso el peso a mano. Sin la marca, ese campo puede traer lo que se levantó al cerrar una sesión.
+const NOTA_PESO = 'Peso puesto por tu coach.';
 const notaDescarga = pct => 'Descarga: ' + pct + '% menos de peso.';
 // En un ejercicio asistido menos kilos es MÁS difícil: ahí no se pide bajar peso
 const esAsistido = name => /asistid/i.test(name || '');
@@ -3305,7 +3310,34 @@ const ponerNota = (notes, frase, si) => {
   const n = (notes || '').split(frase).join(' ').replace(/ {2,}/g, ' ').trim();
   return si ? (n ? n + ' ' : '') + frase : n;
 };
+const pesoDelCoach = dx => tieneNota(dx.notes, NOTA_PESO) && Number(dx.weightRef) > 0 ? Number(dx.weightRef) : null;
 const pctDescarga = notes => { const m = /descarga: (\d+)% menos de peso/i.exec(notes || ''); return m ? +m[1] : 0; };
+// Una copia no se lleva ni la descarga ni el peso puesto a mano: son de esa semana, no del ejercicio.
+const notaAlCopiar = notes => ponerNota((notes || '').replace(/\s*descarga: \d+% menos de peso\.?/i, ''), NOTA_PESO, false);
+
+/* ── Series en palabras: lo leen igual el paciente y el coach ── */
+// "8-12" da [8, 12] y "10" da [10, 10]. "30 seg" o "al fallo" no son un número de repeticiones.
+const rangoReps = reps => { const m = /^(\d+)(?:\s*(?:-|–|a)\s*(\d+))?$/.exec(String(reps == null ? '' : reps).trim()); return m ? [+m[1], +(m[2] || m[1])] : null; };
+const pesoEn = (kg, u) => u === 'lb' ? Math.round(kg * 22.046226218) / 10 : Math.round(kg * 100) / 100;
+// "60 kg × 8, 8, 7" si todas van con el mismo peso; si no, "60 × 8, 62.5 × 6 kg". Sin peso, "12, 12, 10 repeticiones".
+const textoSeries = (series, u = 'kg') => {
+  const l = series.some(s => s.reps != null) ? series.filter(s => s.reps != null) : series;
+  const r = s => s.reps == null ? '?' : s.reps;
+  if (l.every(s => !s.kg)) return l.map(r).join(', ') + ' repeticiones';
+  if (l.every(s => s.kg === l[0].kg)) return pesoEn(l[0].kg, u) + ' ' + u + ' × ' + l.map(r).join(', ');
+  return l.map(s => (s.kg ? pesoEn(s.kg, u) : 0) + ' × ' + r(s)).join(', ') + ' ' + u;
+};
+// Epley, la misma fórmula que ya usan la insignia de primer PR y las gráficas del coach.
+const fuerzaDe = s => s.kg > 0 && s.reps > 0 ? s.kg * (1 + s.reps / 30) : 0;
+const mejorSerie = series => series.reduce((m, s) => fuerzaDe(s) > fuerzaDe(m || {}) ? s : m, null);
+// ¿Subió? Compara serie por serie con la vez pasada: más peso, o más repeticiones con el mismo peso.
+const comparaSeries = (hoy, antes) => {
+  const kgs = l => l.reduce((m, s) => Math.max(m, s.kg || 0), 0), reps = l => l.reduce((a, s) => a + (s.reps || 0), 0);
+  const h = hoy.filter(s => s.reps != null), a = antes.filter(s => s.reps != null).slice(0, h.length);
+  if (!h.length || !a.length) return null;
+  const dKg = Math.round((kgs(h) - kgs(a)) * 100) / 100, dReps = reps(h) - reps(a);
+  return { dKg, dReps, subio: dKg > 0 || dKg === 0 && dReps > 0, igual: dKg === 0 && dReps === 0 };
+};
 
 /* Catálogo de series no tradicionales. Fase, nivel, ejercicio y tope de 15% son CRITERIO PRÁCTICO (material de
    Azael, con palabras propias); `estudios` dice qué se ha medido. Para el atleta solo se usa `como`. */

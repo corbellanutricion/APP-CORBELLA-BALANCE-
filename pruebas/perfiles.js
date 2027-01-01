@@ -49,7 +49,7 @@ const ATLETA = [/combate/i, /sparring/i, /competencia/i, /competitivo/i, /deport
 
 const pruebas = {
   async 'paciente: cada perfil ve lo suyo y la base es de todos'(abrir) {
-    const base = ['Peso', 'Sesiones', 'Medidas', 'Fotos'];
+    const base = ['Peso', 'Fuerza', 'Sesiones', 'Medidas', 'Fotos'];
     for (const [id, nombre, prog, ms] of [['p2', 'Diego', [...base, 'Calendario'], false], ['p1', 'Mariana', [...base, 'Pruebas', 'Calendario'], false], ['p6', 'Jorge', [...base, 'Pruebas', 'Calendario'], true]]) {
       const p = await comoPaciente(abrir, id, nombre);
       await irA(p, 'Progreso'); await p.waitForTimeout(150);
@@ -62,7 +62,7 @@ const pruebas = {
       igual(/\bFuerza\b(?! base)/.test(lista.replace('Bloque de fuerza', '')), id === 'p6', nombre + ', etiqueta "Fuerza" solo en rendimiento');
       await b.click(); await p.getByText('Hecha', { exact: true }).first().waitFor(); // encabezado de las series: ya está en la sesión
       const t = await p.locator('body').innerText();
-      igual([/kg|lb/i.test(t), /reps/i.test(t), /RIR/.test(t), /RPE|esfuerzo/i.test(t), /min/i.test(t), /m\/s/i.test(t)], [true, true, true, true, true, ms], nombre + ', sesión');
+      igual([/kg|lb/i.test(t), /reps/i.test(t), /RIR/.test(t), await p.getByRole('radio', { name: /^RPE \d/ }).count() > 0, /min/i.test(t), /m\/s/i.test(t)], [true, true, true, true, true, ms], nombre + ', sesión');
     }
     const ana = await comoPaciente(abrir, 'p5', 'Ana');
     await irA(ana, 'Progreso'); await ana.waitForTimeout(150);
@@ -247,8 +247,8 @@ const pruebas = {
     let p = await comoCoach(abrir, 'Jorge Medina'); await entreno(p); await sub(p, 'Historial');
     await p.getByText('Pierna', { exact: true }).last().click(); await p.getByText(/0\.82 m\/s/).first().waitFor();
     p = await comoPaciente(abrir, 'p6', 'Jorge'); await irA(p, 'Progreso'); await irA(p, 'Sesiones');
-    await p.getByText(/Semana \d+ ·/).first().waitFor();
-    for (const t of await p.getByText(/Semana \d+ ·/).all()) { await t.click(); if (await p.getByText(/0\.82 m\/s/).count()) return; }
+    await p.getByText(/, semana \d+/).first().waitFor();
+    for (const t of await p.getByText(/, semana \d+/).all()) { await t.click(); if (await p.getByText(/0\.82 m\/s/).count()) return; }
     throw new Error('no aparecen en Sesiones');
   },
 };

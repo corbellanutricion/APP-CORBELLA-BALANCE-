@@ -81,7 +81,8 @@ const pruebas = {
     await p.getByRole('radio', { name: /^RPE 7/ }).click();
     await p.getByLabel('Duración en minutos').fill('55');
     igual(await p.getByLabel('Serie 1 de Sentadilla hecha').getAttribute('aria-checked'), 'true', 'la serie se marca sola');
-    await p.getByRole('button', { name: /^Terminar/ }).click();
+    await p.getByRole('button', { name: 'Terminar y guardar sesión' }).click();
+    await p.getByRole('button', { name: 'Terminar así' }).click(); // quedaron series sin marcar: pregunta en la misma pantalla
     await p.getByText('¡Sesión completada!').waitFor();
     const serie = await p.evaluate(() => {
       const w = __T.workout_logs.at(-1);

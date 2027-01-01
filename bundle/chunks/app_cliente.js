@@ -1479,6 +1479,19 @@ function ChatSheet({
 }
 
 /* ── Hoy ── */
+/* Qué sesión toca hoy, según los días que puso el coach en el calendario de la semana (1 = lunes a 7 = domingo). La semana
+   del programa corre desde su fecha de inicio: si empezó en miércoles, el lunes va después del viernes. */
+const DIAS_CB = ['', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado', 'domingo'];
+// ¿Ya contestó el cuestionario de hoy? Si la respuesta aún viene en camino, la espera un momento: con mala señal se lo volvía a pedir.
+const yaContesto = (valor, clientId) => valor !== undefined ? Promise.resolve(valor) : Promise.race([window.CBS.getTodayReadiness(clientId).catch(() => null), new Promise(ok => setTimeout(ok, 2500, null))]);
+const diaDeLaSemana = iso => (new Date(String(iso).slice(0, 10) + 'T12:00:00').getDay() + 6) % 7 + 1;
+const queToca = (program, semana) => {
+  const dias = semana ? semana.days : [], pend = dias.filter(d => !d.done);
+  if (!dias.length || dias.some(d => !d.dayOfWeek)) return { sinDias: true, hoy: pend.slice(0, 1), atras: [], luego: pend.slice(1), hechas: [] };
+  const ini = program.startDate ? diaDeLaSemana(program.startDate) : 1, lugar = d => (d.dayOfWeek - ini + 7) % 7, ahora = (diaDeLaSemana(CB.TODAY) - ini + 7) % 7;
+  const orden = [...pend].sort((a, b) => lugar(a) - lugar(b) || String(a.scheduledTime || '').localeCompare(String(b.scheduledTime || '')));
+  return { hoy: orden.filter(d => lugar(d) === ahora), atras: orden.filter(d => lugar(d) < ahora), luego: orden.filter(d => lugar(d) > ahora), hechas: dias.filter(d => d.done && lugar(d) === ahora), cuando: d => lugar(d) === ahora + 1 ? 'mañana' : 'el ' + DIAS_CB[d.dayOfWeek] };
+};
 /* ── Las comidas de hoy ──
    Qué platillo se ve en cada comida, con qué alimentos, cuántas calorías y cómo se registra. Hoy y Nutrición usan esto mismo,
    para que las dos digan y guarden lo mismo. */
@@ -1870,12 +1883,16 @@ function CHome({
     const day = wk && wk.days.find(d => d.id === pendingSession.dayId);
     return day ? day.name : null;
   })();
-  const handleEmpezarClick = () => {
-    if (readinessToday) {
-      go('entreno');
-    } else {
-      setShowReadiness(true);
-    }
+  // "Empezar" abre la sesión de una vez; antes dejaba en la lista y había que tocar otro botón.
+  const [porEmpezar, setPorEmpezar] = React.useState(null);
+  const abrirSesion = day => {
+    try { localStorage.setItem('cb_active_session_' + client.id, JSON.stringify({ dayId: day.id, weekIdx: curWeek, savedAt: Date.now() })); } catch (e) {}
+    go('entreno');
+  };
+  const empezar = async day => {
+    if (readinessToday || isSportDayCB(day) || (await yaContesto(readinessToday, client.id))) return abrirSesion(day);
+    setPorEmpezar(day);
+    setShowReadiness(true);
   };
   const loadHabits = () => {
     window.CBS.listAssignedHabits(client.id).then(setHabitAssigns);
@@ -1911,14 +1928,14 @@ function CHome({
   }
 
   // sesión de hoy: siguiente no registrada de la semana actual
-  const curWeek = program && program.weeks.length ? Math.min(Math.floor((new Date(CB.TODAY) - new Date(program.startDate)) / 6048e5) + 1, program.weeksTotal) : null;
-  const nextDay = program && program.weeks.length ? (program.weeks.find(w2 => w2.week === curWeek) || {
-    days: []
-  }).days.find(d => !d.done) : null;
+  const curWeek = program && program.weeks.length ? Math.min(Math.max(1, Math.floor((new Date(CB.TODAY) - new Date(program.startDate)) / 6048e5) + 1), program.weeksTotal) : null;
+  const toca = program && program.weeks.length ? queToca(program, program.weeks.find(w2 => w2.week === curWeek)) : null;
   // "Semana completada" solo si de verdad había sesiones esta semana y todas están registradas
   // (antes salía también sin programa o en pacientes de solo nutrición).
   const curWeekDays = program && program.weeks.length ? (program.weeks.find(w2 => w2.week === curWeek) || { days: [] }).days : [];
   const weekCompleted = curWeekDays.length > 0 && curWeekDays.every(d => d.done);
+  // Un solo botón rojo en Hoy: el de entrenar, cuando hay una sesión para hoy o una pendiente.
+  const entrenoPrincipal = !!toca && (!weekCompleted || toca.hechas.some(d => d.abierta)) && String(program.startDate || '').slice(0, 10) <= CB.TODAY && (toca.hoy.length > 0 || toca.hechas.some(d => d.abierta) || toca.atras.length > 0 && !toca.hechas.length);
   const [trainingStreak, setTrainingStreak] = React.useState(0);
   const [olvidada, setOlvidada] = React.useState(null);
   React.useEffect(() => {
@@ -2082,7 +2099,7 @@ function CHome({
   }, numeros);
   const nutritionHero = !plan || !logsListos ? null : plan.meals.length ? /*#__PURE__*/React.createElement(ComidaDeHoy, {
     client, plan, logs: nutritionLogs, cargarLogs, consumido: consumed, orbita: cbActiveStyle === 'constelacion' ? numeros : null,
-    numeros: soloNumeros, principal: !pendingSession && !nextDay, go, T
+    numeros: soloNumeros, principal: !pendingSession && !entrenoPrincipal, go, T
   }) : soloNumeros;
   const e = React.createElement;
   const cardStyle = { background: T.card, border: T.cardBorder, boxShadow: T.cardShadow, borderRadius: 22, padding: 18 };
@@ -2125,24 +2142,37 @@ function CHome({
       title: trainingStreak === 1 ? '1 semana cumpliendo tu entrenamiento' : trainingStreak + ' semanas seguidas cumpliendo tu entrenamiento'
     }) : null
   ].filter(Boolean);
-  const ctaCard = (label, title, sub, buttons, onClick) => e("div", {
+  const ctaCard = (label, title, sub, buttons, onClick, extra) => e("div", {
     onClick,
     style: { background: T.ctaBg, color: '#fff', borderRadius: 22, padding: 20, cursor: onClick ? 'pointer' : 'default' }
   }, e("div", { style: { fontSize: 14, color: T.ctaTextMuted } }, label), e("div", {
     style: { fontSize: 24, fontWeight: 800, letterSpacing: '-0.02em', lineHeight: 1.2, marginTop: 2 }
   }, title), e("div", {
     style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 10, marginTop: 14 }
-  }, sub ? e("span", { style: { fontSize: 14, color: T.ctaTextMuted } }, sub) : null, buttons));
+  }, sub ? e("span", { style: { fontSize: 14, color: T.ctaTextMuted } }, sub) : null, buttons), extra || null);
   const ctaBtn = (text, onClick, quiet) => e("button", {
     key: text,
     onClick,
     style: { border: 'none', background: quiet ? 'transparent' : cbColors.marca, color: '#fff', borderRadius: 9999, minHeight: 44, padding: quiet ? '0 10px' : '0 24px', fontSize: 15, fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit' }
   }, text);
-  const minutes = nextDay && nextDay.estDurationMin;
+  const resumenDe = d => { const m = d.estDurationMin ? ', unos ' + d.estDurationMin + ' min' : ''; return isSportDayCB(d) ? sportLabelCB(d) + m : d.exercises.length + (d.exercises.length === 1 ? ' ejercicio' : ' ejercicios') + m; };
+  const abre = d => ev => { if (ev) ev.stopPropagation(); empezar(d); };
+  const renglonCta = (texto, accion, d) => e("div", { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, marginTop: 14, paddingTop: 10, borderTop: '1px solid rgba(255,255,255,0.16)' } }, e("span", { style: { fontSize: 14, lineHeight: 1.4, color: T.ctaTextMuted } }, texto), accion ? e("button", { type: 'button', onClick: abre(d), style: { border: '1px solid rgba(255,255,255,0.35)', background: 'transparent', color: '#fff', borderRadius: 9999, minHeight: 44, padding: '0 16px', fontSize: 14, fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit', flexShrink: 0 } }, accion) : null);
+  const sesionDeHoy = () => {
+    const { hoy, atras, luego, hechas, cuando, sinDias } = toca, d = hoy[0];
+    const pendiente = atras.length ? renglonCta('Te quedó pendiente ' + atras[0].name + ', del ' + DIAS_CB[atras[0].dayOfWeek] + (atras.length > 1 ? ', y ' + (atras.length - 1) + ' más' : '') + '.', 'Hacerla', atras[0]) : null;
+    if ((program.startDate || '').slice(0, 10) > CB.TODAY && (d || luego[0] || atras[0])) { const p = [...atras, ...hoy, ...luego].sort((a, b) => a.dayIndex - b.dayIndex)[0]; return ctaCard('Tu programa empieza el ' + CB.fmtDate(program.startDate), p.name, resumenDe(p), ctaBtn('Empezar hoy', abre(p), true)); }
+    if (d) return ctaCard(sinDias ? 'Sigue' : 'Hoy te toca', d.name, resumenDe(d), ctaBtn('Empezar', abre(d)), abre(d), pendiente || (hoy[1] ? renglonCta('Después: ' + hoy[1].name + (hoy[1].scheduledTime ? ', ' + String(hoy[1].scheduledTime).slice(0, 5) : '') + '.') : null));
+    const media = hechas.find(x => x.abierta);
+    if (media) return ctaCard('Te falta terminarla', media.name, 'Lo que anotaste está guardado.', ctaBtn('Continuar', abre(media)), abre(media), pendiente);
+    if (hechas.length) return ctaCard('Hoy ya entrenaste', hechas[hechas.length - 1].name, atras.length ? null : luego[0] ? 'Sigue ' + luego[0].name + ', ' + cuando(luego[0]) + '.' : null, null, null, pendiente);
+    if (atras.length) return ctaCard('Te quedó pendiente', atras[0].name, 'Era del ' + DIAS_CB[atras[0].dayOfWeek] + '. Hoy no tienes otra sesión.', ctaBtn('Empezar', abre(atras[0])), abre(atras[0]));
+    return ctaCard('Hoy no tienes sesión', 'Descansa', 'Sigue ' + luego[0].name + ', ' + cuando(luego[0]) + '.', ctaBtn('Adelantarla', abre(luego[0]), true));
+  };
   // Lo primero de la pantalla: retomar lo que quedó a medias, la sesión de hoy o la semana cumplida.
   const trainingCard = pendingSession ? ctaCard('Entrenamiento sin terminar', pendingDayName || 'Continúa donde te quedaste', null, e("div", {
     style: { display: 'flex', gap: 8 }
-  }, ctaBtn('Continuar', () => go('entreno')), ctaBtn('Descartar', () => setPendingSession(null), true))) : nextDay ? ctaCard('Entrenamiento de hoy', nextDay.name, isSportDayCB(nextDay) ? sportLabelCB(nextDay) + (minutes ? ', unos ' + minutes + ' min' : '') : nextDay.exercises.length + (nextDay.exercises.length === 1 ? ' ejercicio' : ' ejercicios') + (minutes ? ', unos ' + minutes + ' min' : ''), ctaBtn('Empezar'), handleEmpezarClick) : weekCompleted ? e("div", {
+  }, ctaBtn('Continuar', () => go('entreno')), ctaBtn('Descartar', () => setPendingSession(null), true))) : toca && (!weekCompleted && (toca.hoy.length || toca.atras.length || toca.luego.length || toca.hechas.length) || toca.hechas.some(d => d.abierta)) ? sesionDeHoy() : weekCompleted ? e("div", {
     style: { background: T.doneBg, border: T.doneBorder, borderRadius: 22, padding: 18, display: 'flex', gap: 12, alignItems: 'center' }
   }, e(CbIcon, { name: 'trofeo', color: T.doneTitle }), e("div", null, e("div", { style: { fontSize: 17, fontWeight: 700, color: T.doneTitle } }, "Semana completada"), e("div", { style: { fontSize: 14, color: T.doneText, marginTop: 2 } }, "Ya registraste todas tus sesiones de esta semana."))) : null;
   const welcomeLine = (icon, content) => e("div", { style: { display: 'flex', gap: 10, alignItems: 'flex-start' } }, e(CbIcon, { name: icon, size: 20 }), e("span", null, content));
@@ -2275,7 +2305,7 @@ function CHome({
     onDone: () => {
       setShowReadiness(false);
       window.CBS.getTodayReadiness(client.id).then(setReadinessToday);
-      go('entreno');
+      if (porEmpezar) abrirSesion(porEmpezar);else go('entreno');
     }
   }) : null);
 }
@@ -2288,7 +2318,7 @@ const BADGE_CATALOG = {
   nutrition_streak_100: { icon: 'racha', title: '100 días de racha', desc: 'Registraste tu nutrición 100 días seguidos.' },
   training_streak_4: { icon: 'entreno', title: '4 semanas cumplidas', desc: 'Completaste tu entrenamiento 4 semanas seguidas.' },
   training_streak_12: { icon: 'entreno', title: '12 semanas cumplidas', desc: 'Completaste tu entrenamiento 12 semanas seguidas.' },
-  first_pr: { icon: 'trofeo', title: 'Primer PR', desc: 'Superaste tu propia marca en un ejercicio por primera vez.' }
+  first_pr: { icon: 'trofeo', title: 'Primer récord', desc: 'Superaste tu propia marca en un ejercicio por primera vez.' }
 };
 function BadgeUnlockedToast({
   badgeKey,
@@ -4116,9 +4146,9 @@ function CTraining({
     capacidad: 'Capacidad'
   };
   const energySummaryCB = dx => {
-    const parts = [];
-    if (dx.energySystem) parts.push(ENERGY_SYSTEM_LABEL_CB[dx.energySystem]);
-    if (dx.energyQuality) parts.push(ENERGY_QUALITY_LABEL_CB[dx.energyQuality]);
+    const parts = [], deporte = cbPerfil(program && program.goal) !== CB_PERFILES.hipertrofia; // en hipertrofia y salud, solo los minutos
+    if (deporte && dx.energySystem) parts.push(ENERGY_SYSTEM_LABEL_CB[dx.energySystem]);
+    if (deporte && dx.energyQuality) parts.push(ENERGY_QUALITY_LABEL_CB[dx.energyQuality]);
     parts.push(dx.durationMin ? dx.durationMin + ' min' : 'sin duración definida');
     return parts.join(' · ');
   };
@@ -4149,12 +4179,15 @@ function CTraining({
 
   // Restaurar la sesión cuando el programa ya cargó (llega async de Supabase).
   // Con useState no funcionaba: al montar, program aún era null y nunca se reintentaba.
+  // Solo una vez: al tocar "Volver" el programa se vuelve a leer, y sin esto la sesión se abría otra vez.
+  const restaurada = React.useRef(false);
   React.useEffect(() => {
-    if (logging || !savedSession || !program || !program.weeks || !program.weeks.length) return;
+    if (restaurada.current || logging || !savedSession || !program || !program.weeks || !program.weeks.length) return;
     const wk = program.weeks.find(x => x.week === (savedSession.weekIdx != null ? savedSession.weekIdx : 1));
     const day = wk && wk.days.find(d => d.id === savedSession.dayId);
-    if (day && day.exercises && day.exercises.length) {
+    if (day && (day.exercises && day.exercises.length || isSportDayCB(day))) {
       if (savedSession.weekIdx != null) setWeekIdx(savedSession.weekIdx);
+      restaurada.current = true;
       setLogging(day);
     }
   }, [program]);
@@ -4178,9 +4211,9 @@ function CTraining({
     setLogging(day);
     window.scrollTo(0, 0);
   };
-  const startLogging = day => {
+  const startLogging = async day => {
     // El deporte se registra al terminar: el cuestionario es de ANTES de entrenar y aquí saldría falso.
-    if (readinessToday || isSportDayCB(day)) {
+    if (readinessToday || isSportDayCB(day) || (await yaContesto(readinessToday, client.id))) {
       doStartLogging(day);
       return;
     }
@@ -4191,6 +4224,7 @@ function CTraining({
     try {
       localStorage.removeItem(SESSION_KEY);
     } catch {}
+    restaurada.current = true;
     setLogging(null);
     onLogged();
   };
@@ -4216,7 +4250,8 @@ function CTraining({
     readiness: readinessToday,
     onBack: stopLogging
   });
-  const firstPending = wk.days.find(d => !d.done);
+  const toca = queToca(program, wk), esHoy = d => w === curWeek && !toca.sinDias && d.dayOfWeek === diaDeLaSemana(CB.TODAY);
+  const firstPending = w === curWeek && (toca.hoy[0] || toca.hechas.find(d => d.abierta)) || wk.days.find(d => !d.done);
   return /*#__PURE__*/React.createElement("div", {
     style: {
       display: 'flex',
@@ -4306,14 +4341,14 @@ function CTraining({
         fontSize: 17
       }
     }, day.name), day.done ? /*#__PURE__*/React.createElement(Badge, {
-      tone: "success"
-    }, "Registrada") : null), /*#__PURE__*/React.createElement("div", {
+      tone: esHoy(day) && day.abierta ? "warning" : "success"
+    }, esHoy(day) && day.abierta ? "Sin terminar" : "Registrada") : esHoy(day) ? /*#__PURE__*/React.createElement("span", { style: { fontSize: 13, fontWeight: 700, color: '#fff', background: cbColors.sel, borderRadius: 9999, padding: '3px 10px' } }, "Hoy") : null), /*#__PURE__*/React.createElement("div", {
       style: {
         fontSize: 13.5,
         color: cbColors.zinc600,
         marginTop: 2
       }
-    }, isSportDayCB(day) ? sportLabelCB(day) : day.exercises.length, isSportDayCB(day) ? '' : day.exercises.length === 1 ? " ejercicio, " : " ejercicios, ", isSportDayCB(day) ? '' : day.exercises.reduce((a, e) => a + (e.sets || 0), 0), isSportDayCB(day) ? '' : " series", day.estDurationMin ? ', unos ' + day.estDurationMin + ' min' : '')), /*#__PURE__*/React.createElement("span", {
+    }, day.dayOfWeek ? DIAS_CB[day.dayOfWeek][0].toUpperCase() + DIAS_CB[day.dayOfWeek].slice(1) + ', ' : '', isSportDayCB(day) ? sportLabelCB(day) : day.exercises.length, isSportDayCB(day) ? '' : day.exercises.length === 1 ? " ejercicio, " : " ejercicios, ", isSportDayCB(day) ? '' : day.exercises.reduce((a, e) => a + (e.sets || 0), 0), isSportDayCB(day) ? '' : " series", day.estDurationMin ? ', unos ' + day.estDurationMin + ' min' : '')), /*#__PURE__*/React.createElement("span", {
       style: {
         color: cbColors.zinc600,
         fontSize: 15
@@ -4385,7 +4420,7 @@ function CTraining({
         color: cbColors.zinc600,
         marginTop: 2
       }
-    }, dx.pillar === 'sistemas_energeticos' ? energySummaryCB(dx) + (dx.notes ? ' · ' + dx.notes : '') : [dx.sets, dx.sets === 1 ? " serie de " : " series de ", dx.reps, ['movilidad', 'activacion', 'core', 'balance'].includes(dx.pillar) ? '' : ', RIR ' + dx.rir, dx.targetRpe ? ', RPE ' + dx.targetRpe : '', dx.restSec ? ", descanso " + dx.restSec + " s" : '', dx.notes ? '. ' + dx.notes : '']), dx.technique ? /*#__PURE__*/React.createElement("div", {
+    }, dx.pillar === 'sistemas_energeticos' ? energySummaryCB(dx) + (dx.notes ? ' · ' + dx.notes : '') : [dx.sets, dx.sets === 1 ? " serie de " : " series de ", dx.reps, ['movilidad', 'activacion', 'core', 'balance'].includes(dx.pillar) ? '' : ', RIR ' + dx.rir, dx.targetRpe ? ', RPE ' + dx.targetRpe : '', dx.restSec ? ", descanso " + dx.restSec + " s" : '', pesoDelCoach(dx) && !day.done ? '. Tu coach puso ' + pesoEn(pesoDelCoach(dx), unidadDe(client.id, dx.exerciseId)) + ' ' + unidadDe(client.id, dx.exerciseId) : '', ponerNota(dx.notes, NOTA_PESO, false) ? '. ' + ponerNota(dx.notes, NOTA_PESO, false) : '']), dx.technique ? /*#__PURE__*/React.createElement("div", {
       style: {
         fontSize: 13,
         color: cbColors.amber700,
@@ -4395,7 +4430,7 @@ function CTraining({
     }, techniqueSummaryCB(dx)) : null)), day.exercises.length || isSportDayCB(day) ? /*#__PURE__*/React.createElement(Btn, {
       onClick: () => startLogging(day),
       style: { marginTop: 8, minHeight: 52, justifyContent: 'center', fontSize: 16, fontWeight: 700, background: cbColors.marca }
-    }, day.done ? 'Editar registro' : 'Registrar sesión') : null) : null);
+    }, day.done ? esHoy(day) && day.abierta ? 'Continuar' : 'Editar registro' : 'Registrar sesión') : null) : null);
   }), program.notes ? /*#__PURE__*/React.createElement("div", {
     style: { padding: '0 6px' }
   }, /*#__PURE__*/React.createElement("div", {
@@ -4714,6 +4749,92 @@ function IntervalTimerModal({
   }, isDone ? 'Cerrar' : 'Cancelar')));
 }
 
+/* ── La vez pasada, el descanso y el resumen de la sesión ── */
+const cbReloj = s => Math.floor(s / 60) + ':' + String(Math.max(0, s) % 60).padStart(2, '0');
+/* El descanso cuenta contra la hora, no de segundo en segundo: con la pantalla bloqueada el navegador detiene los
+   relojes y el anterior se quedaba congelado. Mientras corre, la pantalla no se apaga, para que el aviso sí suene. */
+const DESCANSO_KEY = 'cb_rest_timer';
+function useDescanso() {
+  const [d, setD] = React.useState(() => { try { const g = JSON.parse(localStorage.getItem(DESCANSO_KEY) || 'null'); return g && g.endsAt > Date.now() ? g : null; } catch (e) { return null; } });
+  const [ahora, setAhora] = React.useState(Date.now());
+  const pon = x => { setAhora(Date.now()); setD(x); try { x ? localStorage.setItem(DESCANSO_KEY, JSON.stringify(x)) : localStorage.removeItem(DESCANSO_KEY); } catch (e) {} };
+  const faltan = d ? Math.ceil((d.endsAt - ahora) / 1000) : 0;
+  React.useEffect(() => {
+    if (!d) return;
+    const seg = t => Math.ceil((d.endsAt - t) / 1000);
+    const ver = () => setAhora(a => seg(a) === seg(Date.now()) ? a : Date.now()), id = setInterval(ver, 250); // solo repinta cuando cambia el segundo
+    document.addEventListener('visibilitychange', ver);
+    return () => { clearInterval(id); document.removeEventListener('visibilitychange', ver); };
+  }, [d && d.endsAt]);
+  React.useEffect(() => {
+    if (!d || d.endsAt <= Date.now() || !navigator.wakeLock) return;
+    let w, listo = false;
+    navigator.wakeLock.request('screen').then(x => { listo ? x.release() : w = x; }).catch(() => {});
+    return () => { listo = true; if (w) w.release().catch(() => {}); };
+  }, [d && d.endsAt]);
+  const avisado = React.useRef(0);
+  React.useEffect(() => {
+    if (!d || faltan > 0) return;
+    if (avisado.current !== d.endsAt) {
+      avisado.current = d.endsAt;
+      if (faltan > -3) { cbBeep(1100, 180); setTimeout(() => cbBeep(1500, 320), 220); if (navigator.vibrate) navigator.vibrate([200, 100, 200]); }
+    }
+    if (faltan < -7 && Date.now() - (d.visto || (d.visto = Date.now())) > 7000) pon(null);
+  }, [d, faltan]);
+  return { d, faltan, empieza: (secs, extra) => { cbEnsureAudio(); pon({ endsAt: Date.now() + secs * 1000, max: secs, ...extra }); }, mueve: n => d && pon({ ...d, endsAt: Math.max(Date.now(), d.endsAt) + n * 1000, max: Math.max(5, d.max + n) }), anota: x => d && pon({ ...d, ...x }), quita: () => pon(null) };
+}
+// El plan del ejercicio para quien no sabe de entrenamiento; las siglas van entre paréntesis para quien sí.
+const planEnPalabras = dx => {
+  const r = rangoReps(dx.reps), rir = ['movilidad', 'activacion', 'core', 'balance'].includes(dx.pillar) || dx.rir == null || dx.rir === '' ? null : Number(dx.rir);
+  return { series: dx.sets + (dx.sets === 1 ? ' serie' : ' series') + (r ? ' de ' + (r[0] === r[1] ? r[0] : r[0] + ' a ' + r[1]) + (r[1] === 1 ? ' repetición' : ' repeticiones') : dx.reps ? ' de ' + dx.reps : ''),
+    como: [rir == null ? '' : rir === 0 ? 'Llega hasta donde ya no puedas más (RIR\u00a00).' : 'Termina cuando todavía puedas hacer ' + rir + ' más (RIR\u00a0' + rir + ').', dx.targetRpe ? 'Esfuerzo ' + dx.targetRpe + ' de 10 (RPE\u00a0' + dx.targetRpe + ').' : ''].filter(Boolean).join(' ') };
+};
+// "30 seg", "1:30" o "20 m" no se cuentan en repeticiones: esas series se marcan con el círculo. "10 (3 seg abajo)" sí se cuenta.
+const esTiempoReps = reps => /^\D{0,6}\d+(:\d\d|(\s*(-|–|a)\s*\d+)?\s*(s|seg\w*|min\w*|m|mts?|metros?|km|["'″′])(?![a-záéíóúñ]))/i.test(String(reps || ''));
+// Diez números seguidos: los del plan y los de la vez pasada, con espacio a los lados. Son los mismos en todo el ejercicio, para no andar buscándolos.
+const numerosReps = (reps, previa) => {
+  const plan = (String(reps || '').replace(/\(.*?\)/g, '').match(/\d+/g) || []).map(Number).filter(n => n > 0 && n <= 120), antes = (previa ? previa.series : []).map(s => s.reps).filter(n => n > 0 && n <= 120);
+  const base = plan.length ? plan : antes.length ? antes : [10], todo = base.concat(antes), ancho = l => Math.max(...l) - Math.min(...l) + 1;
+  const l = ancho(todo) <= 9 ? todo : base, total = Math.min(20, Math.max(10, Math.ceil((ancho(l) + 1) / 5) * 5));
+  const desde = Math.max(1, Math.min(...l) - Math.floor((total - ancho(l)) / 2));
+  return Array.from({ length: total }, (_, i) => desde + i);
+};
+/* El paciente dice cuántas hizo con un toque. Ningún número va resaltado: la app no contesta por él. */
+function CuantasHiciste({ serie, ejercicio, numeros, falta, oscuro, onElegir }) {
+  const h = React.createElement, borde = oscuro ? '#475569' : cbColors.zinc200;
+  return h("div", { role: 'group', 'aria-label': 'Repeticiones de la serie ' + serie + ' de ' + ejercicio, style: { gridColumn: '1/-1', background: oscuro ? '#0F172A' : cbColors.zinc50, borderRadius: 14, padding: '10px 10px 12px', margin: '2px 0 6px' } },
+    h("div", { role: falta ? 'status' : undefined, style: { fontSize: 15, fontWeight: 700, lineHeight: 1.35, margin: '0 2px 8px', color: oscuro ? '#fff' : cbColors.zinc900 } }, falta ? 'Toca cuántas hiciste y la serie ' + serie + ' se marca sola.' : '¿Cuántas hiciste en la serie ' + serie + '?'),
+    h("div", { style: { display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: 6 } }, numeros.map(n => h("button", { key: n, type: 'button', 'aria-label': n + (n === 1 ? ' repetición' : ' repeticiones'), onClick: () => onElegir(n), style: { minHeight: 48, padding: 0, borderRadius: 12, border: '1px solid ' + borde, background: oscuro ? '#1E293B' : cbColors.cardBg, color: oscuro ? '#fff' : cbColors.zinc900, fontFamily: 'inherit', fontSize: 18, fontWeight: 700, cursor: 'pointer', touchAction: 'manipulation' } }, n))));
+}
+function BarraDescanso({ descanso, sigue, rir, onRir }) {
+  const h = React.createElement, { d, faltan } = descanso, fin = faltan <= 0;
+  const btn = { border: 'none', background: 'rgba(255,255,255,0.16)', color: '#fff', borderRadius: 12, minWidth: 48, minHeight: 44, padding: '0 12px', fontSize: 15, fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit' };
+  return h("div", { role: 'timer', 'aria-label': fin ? 'Descanso terminado' : 'Descanso', style: { position: 'sticky', top: 0, zIndex: 20, background: fin ? '#047857' : '#18181B', color: '#fff', borderRadius: 18, padding: '12px 14px', boxShadow: '0 4px 16px rgba(0,0,0,0.2)' } },
+    h("div", { style: { display: 'flex', alignItems: 'center', gap: 8 } },
+      h("div", { style: { flex: 1, fontSize: 34, fontWeight: 800, lineHeight: 1, letterSpacing: '-0.02em', fontVariantNumeric: 'tabular-nums' } }, fin ? 'Listo' : cbReloj(faltan)),
+      fin ? null : h("button", { type: 'button', style: btn, 'aria-label': '15 segundos menos', onClick: () => descanso.mueve(-15) }, '−15'),
+      fin ? null : h("button", { type: 'button', style: btn, 'aria-label': '15 segundos más', onClick: () => descanso.mueve(15) }, '+15'),
+      h("button", { type: 'button', style: btn, onClick: descanso.quita }, fin ? 'Seguir' : 'Saltar')),
+    h("div", { style: { fontSize: 14, marginTop: 8, opacity: 0.9, lineHeight: 1.3 } }, (fin && faltan < -7 ? 'Terminó hace ' + cbReloj(-faltan) + '. ' : '') + sigue),
+    h("div", { style: { height: 5, background: 'rgba(255,255,255,0.2)', borderRadius: 9999, marginTop: 10, overflow: 'hidden' } }, h("div", { style: { height: '100%', width: Math.min(100, Math.max(0, 100 - faltan / d.max * 100)) + '%', background: '#fff', borderRadius: 9999, transition: 'width .3s linear' } })),
+    onRir ? h("div", { style: { marginTop: 12 } }, h("div", { style: { fontSize: 14, fontWeight: 600, marginBottom: 6 } }, '¿Cuántas más podías hacer en la última serie?'),
+      h("div", { role: 'group', 'aria-label': 'Repeticiones que te quedaban', style: { display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: 6 } }, [0, 1, 2, 3, 4].map(n => h("button", { key: n, type: 'button', 'aria-pressed': rir === n, onClick: () => onRir(n), style: { ...btn, minWidth: 0, padding: 0, ...(rir === n ? { background: '#fff', color: '#141414' } : null) } }, n === 4 ? '4+' : n)))) : null);
+}
+
+// Al terminar: qué subió contra la vez pasada. Lo que bajó se enseña tal cual, sin regaño.
+function ComparaSesion({ resumen }) {
+  const h = React.createElement, filas = resumen.filas || [];
+  const con = filas.filter(f => f.c), subio = con.filter(f => f.c.subio).length, igual = con.filter(f => f.c.igual).length;
+  if (!filas.length || !con.length) return null;
+  const record = f => { const top = Math.max(0, ...f.hoy.map(x => x.kg || 0)), antes = resumen.max && resumen.max[f.ex]; return antes && top > antes ? top : null; };
+  const n = (v, t) => v + ' ' + t + (v === 1 ? '' : 's');
+  const marca = f => record(f) ? 'Récord de peso' : f.c && f.c.subio ? f.c.dKg > 0 ? '+' + pesoEn(f.c.dKg, f.u) + ' ' + f.u : '+' + f.c.dReps + (f.c.dReps === 1 ? ' repetición' : ' repeticiones') : f.c && f.c.igual ? 'Igual' : '';
+  return h("div", { style: { width: '100%', maxWidth: 420, textAlign: 'left' } },
+    h("div", { style: { fontWeight: 800, fontSize: 19, margin: '4px 4px 10px' } }, subio ? 'Subiste en ' + subio + ' de ' + n(con.length, 'ejercicio') : igual ? 'Repetiste lo de la vez pasada en ' + n(igual, 'ejercicio') : 'Quedó todo anotado'),
+    h(Card, { pad: 6 }, filas.map((f, i) => h("div", { key: f.ex + i, style: { display: 'flex', gap: 12, alignItems: 'center', padding: '11px 12px', borderTop: i ? '1px solid ' + cbColors.zinc100 : 'none' } },
+      h("div", { style: { flex: 1, minWidth: 0 } }, h("div", { style: { fontWeight: 700, fontSize: 15, lineHeight: 1.3 } }, f.name), h("div", { style: { fontSize: 14, color: cbColors.zinc600, marginTop: 2, lineHeight: 1.4 } }, textoSeries(f.hoy, f.u), f.antes ? h("div", null, 'Antes: ' + textoSeries(f.antes, f.u)) : null)),
+      marca(f) ? h("div", { style: { flexShrink: 0, maxWidth: 110, textAlign: 'right', fontSize: 14, fontWeight: 700, lineHeight: 1.3, color: f.c && f.c.subio || record(f) ? cbColors.ok700 : cbColors.zinc600 } }, marca(f)) : null))));
+}
 /* ── Registro real de la sesión (Supabase: workout_logs + set_logs) ── */
 /* Ayuda opcional en un ejercicio: aparato ocupado (dos opciones del mismo movimiento, solo por hoy) o falta de
    tiempo. No cambia el programa: lo que se hizo queda en el registro y una línea en las notas avisa al coach. */
@@ -4774,6 +4895,39 @@ function SessionLoggerSupa({
   const day = { ...dayBase, exercises: conCambios(cambios) };
   const faseSemana = ((program.weeks || []).find(w => w.week === week) || {}).phase || '';
   const descargaDe = dx => faseSemana === 'descarga' && !esAsistido(dx.name) ? pctDescarga(dx.notes) : 0;
+  // Lo que hizo la vez pasada en cada ejercicio: { [exercise_id]: { fecha, series: [{n, kg, reps, rir}] } }
+  const [previas, setPrevias] = React.useState({});
+  const yaGuardadas = React.useRef({}); // ejercicios con series de hoy en la base: al cerrar, el peso del plan pasa a ser lo que hizo
+  /* El peso que puso el coach (lleva su marca) manda siempre, más alto o más bajo. Los programas de antes no la traen y en ese campo caía lo que
+     se levantó, que las copias arrastraban: si la sesión trae los pesos de otra (del plan o ya hecha), es copia y vale más lo último. */
+  const pesoDelPlan = (dx, prev) => {
+    const kg = Number(dx.weightRef);
+    if (!(kg > 0) || yaGuardadas.current[dx.id]) return null;
+    if (pesoDelCoach(dx) || !prev[dx.exerciseId]) return kg;
+    if (pctDescarga(dx.notes) && faseSemana !== 'descarga') return null;
+    const sinMarca = day.exercises.filter(e => Number(e.weightRef) > 0 && !pesoDelCoach(e)), hechas = {};
+    Object.entries(prev).forEach(([ex, p]) => Object.entries(p.topes || {}).forEach(([log, top]) => { (hechas[log] = hechas[log] || {})[ex] = top; }));
+    const otras = (program.weeks || []).filter(w => w.week !== week).flatMap(w => w.days.filter(d => d.dayIndex === dayBase.dayIndex)).map(d => Object.fromEntries(d.exercises.map(e => [e.exerciseId, Number(e.weightRef)])));
+    const copia = otras.concat(Object.values(hechas)).some(o => o[dx.exerciseId] === kg && sinMarca.filter(e => o[e.exerciseId] === Number(e.weightRef)).length >= Math.max(2, sinMarca.length * 0.6));
+    return copia ? null : kg;
+  };
+  const serieDe = (previa, n) => previa && (previa.series.find(x => x.n === n) || previa.series[previa.series.length - 1]) || null;
+  const pesoSugerido = (dx, n, prev, filas) => {
+    // Hoy ya cargó algo distinto de la vez pasada: sigue con eso
+    const hecha = filas.filter(r => r.done && r.setNumber < n && Number(r.weightKg) > 0).pop(), antes = hecha && serieDe(prev[dx.exerciseId], hecha.setNumber);
+    if (hecha && !(antes && antes.kg === Number(hecha.weightKg))) return hecha.weightKg;
+    const delPlan = pesoDelPlan(dx, prev);
+    if (delPlan) return delPlan;
+    const x = serieDe(prev[dx.exerciseId], n);
+    if (!x || !(x.kg > 0)) return '';
+    // En descarga se sugiere ya con la rebaja que pidió el coach
+    return descargaDe(dx) && !prev[dx.exerciseId].descarga ? Math.round(x.kg * (100 - descargaDe(dx)) / 50) / 2 : x.kg;
+  };
+  // Solo llena renglones que nadie ha tocado: lo que ya escribió el paciente no se cambia nunca.
+  const conPesos = (filas, prev) => Object.fromEntries(Object.entries(filas).map(([id, l]) => {
+    const dx = day.exercises.find(e => e.id === id);
+    return [id, dx ? l.map(r => r.done || r.typed || r.otro || r.weightKg !== '' && r.weightKg != null ? r : { ...r, weightKg: pesoSugerido(dx, r.setNumber, prev, l) }) : l];
+  }));
   const [loading, setLoading] = React.useState(true);
   const [sessionRpe, setSessionRpe] = React.useState('');
   // Duración: medida con el reloj hasta que el paciente la corrige (durTocada). El estimado del
@@ -4861,6 +5015,7 @@ function SessionLoggerSupa({
     }, 400);
     return () => draftTimer.current && clearTimeout(draftTimer.current);
   }, [rows, sessionRpe, durationMin, durTocada, notes, cardioMin, cardioRpe, loading]);
+  const logId = React.useRef(null);
   const [sessionDone, setSessionDone] = React.useState(false);
   const [sessionSummary, setSessionSummary] = React.useState(null);
 
@@ -4879,20 +5034,28 @@ function SessionLoggerSupa({
   const orphanSets = React.useRef([]);
   React.useEffect(() => {
     orphanSets.current = [];
+    yaGuardadas.current = {};
     const init = {};
     day.exercises.filter(dx => dx.section !== 'calentamiento' && dx.section !== 'enfriamiento').forEach(dx => {
       init[dx.id] = Array.from({
         length: dx.sets || 1
       }, (_, i) => ({
         setNumber: i + 1,
-        weightKg: dx.weightRef ?? '',
+        weightKg: '',
         reps: '',
         rir: dx.rir ?? '',
         velocityMs: '',
         done: false
       }));
     });
-    window.CBS.getWorkoutLog(day.id, week, client.id).then(async log => {
+    // Con mala señal la sesión abre a los 4 s aunque falte "la vez pasada"; cuando llega, se llena lo que siga vacío.
+    let abierta = false;
+    const buscar = window.CBS.ultimasVeces(client.id, program, week, dayBase, principalExercises.map(dx => dx.exerciseId)).catch(() => ({})).then(prev => {
+      setPrevias(prev);
+      if (abierta) setRows(filas => conPesos(filas, prev));
+      return prev;
+    });
+    Promise.all([window.CBS.getWorkoutLog(day.id, week, client.id), Promise.race([buscar, new Promise(ok => setTimeout(ok, 4000, {}))])]).then(async ([log, prev]) => {
       if (log && log.loadError) {
         let hasDraft = false;
         try {
@@ -4945,6 +5108,7 @@ function SessionLoggerSupa({
           init[dx.id] = init[dx.id].map(r => {
             const saved = mine.filter(m => m.set_number === r.setNumber)[nth];
             if (saved) used.add(saved);
+            if (saved) yaGuardadas.current[dx.id] = true;
             return saved ? {
               setNumber: r.setNumber,
               weightKg: saved.weight_kg ?? '',
@@ -4964,63 +5128,6 @@ function SessionLoggerSupa({
           velocityMs: x.velocity_ms ?? ''
         }));
         setSavedAt(Date.now());
-      } else {
-        // Sesión nueva: sugerir la carga usada la última vez en cada ejercicio (lee los propios
-        // registros del paciente). Importante: se ordena por NÚMERO DE SEMANA del programa (y
-        // solo semanas ANTERIORES a esta), no por fecha de calendario -- la fecha es simplemente
-        // el día en que se guardó cada sesión, así que si se captura la Semana 5 antes que la
-        // Semana 1 (atrasos, captura de varias semanas el mismo día, etc.), la fecha más reciente
-        // podía ser la de la Semana 5 y esta semana (la 1) terminaba "sugerida" con ese peso, como
-        // si se hubiera modificado. Al limitar a week_number < semana actual y ordenar por
-        // week_number, la Semana 1 nunca puede heredar un peso de una semana posterior.
-        try {
-          const exIds = day.exercises.filter(dx => dx.section !== 'calentamiento' && dx.section !== 'enfriamiento').map(dx => dx.exerciseId).filter(Boolean);
-          if (exIds.length) {
-            const {
-              data: wls
-            } = await window.CB_SUPA.from('workout_logs').select('id, week_number').eq('patient_id', client.id).eq('program_id', program.id).lt('week_number', week).order('week_number', {
-              ascending: false
-            }).limit(40);
-            if (wls && wls.length) {
-              const weekOf = {};
-              wls.forEach(w => {
-                weekOf[w.id] = w.week_number;
-              });
-              const {
-                data: sls
-              } = await window.CB_SUPA.from('set_logs').select('exercise_id, set_number, weight_kg, workout_log_id').eq('patient_id', client.id).in('workout_log_id', wls.map(w => w.id));
-              const best = {};
-              (sls || []).forEach(s => {
-                const w = parseFloat(s.weight_kg);
-                if (isNaN(w) || w <= 0) return;
-                const wk = weekOf[s.workout_log_id];
-                if (wk == null) return;
-                const k = s.exercise_id + '_' + s.set_number;
-                if (!best[k] || wk > best[k].wk) best[k] = {
-                  w,
-                  wk
-                };
-                const ka = s.exercise_id + '_any';
-                if (!best[ka] || wk > best[ka].wk) best[ka] = {
-                  w,
-                  wk
-                };
-              });
-              day.exercises.forEach(dx => {
-                if (!init[dx.id]) return;
-                init[dx.id] = init[dx.id].map(r => {
-                  if (r.weightKg !== '' && r.weightKg != null) return r;
-                  const hit = best[dx.exerciseId + '_' + r.setNumber] || best[dx.exerciseId + '_any'];
-                  // En descarga se sugiere ya con la rebaja que pidió el coach
-                  return hit ? {
-                    ...r,
-                    weightKg: descargaDe(dx) ? Math.round(hit.w * (100 - descargaDe(dx)) / 50) / 2 : hit.w
-                  } : r;
-                });
-              });
-            }
-          }
-        } catch (e) {/* la sugerencia es opcional; si falla, los campos quedan vacíos */}
       }
       // Si hay borrador reciente de esta misma sesión, manda sobre todo lo demás
       try {
@@ -5045,7 +5152,8 @@ function SessionLoggerSupa({
           localStorage.removeItem(DRAFT_KEY);
         }
       } catch (e) {}
-      setRows(init);
+      abierta = true;
+      setRows(conPesos(init, prev));
       setLoading(false);
     });
   }, [day.id, week, loadTry]);
@@ -5073,9 +5181,11 @@ function SessionLoggerSupa({
       notes: snap.notes,
       cardioMin: snap.cardioMin,
       cardioRpe: snap.cardioRpe,
-      sets
+      sets,
+      cierre: !silent
     });
     if (!silent) setBusy(false);
+    if (res.logId) logId.current = res.logId;
     if (res.error) {
       dirty.current = true;
       setErr(res.error);
@@ -5127,11 +5237,18 @@ function SessionLoggerSupa({
       window.removeEventListener('pagehide', onHide);
     };
   }, [rows, sessionRpe, durationMin, notes, cardioMin, cardioRpe]);
+  // Cambiar el peso de una serie lo pasa a las de abajo que iban a salir con el mismo y nadie ha tocado.
+  const siguenIgual = React.useRef(null);
+  const alTocarPeso = (dxId, idx) => {
+    const v = r => String(r.weightKg ?? ''), l = rows[dxId];
+    siguenIgual.current = { serie: dxId + idx, n: l.filter((r, j) => j > idx && !r.done && !r.typed && !r.otro && v(r) === v(l[idx])).map(r => r.setNumber) };
+  };
   const setCell = (dxId, idx, field, value) => {
     if (value && (field === 'reps' || field === 'done')) marcarHora();
+    const copian = field === 'weightKg' && (siguenIgual.current || {}).serie === dxId + idx ? siguenIgual.current.n : [];
     setRows({
       ...rows,
-      [dxId]: rows[dxId].map((r, i) => i === idx ? {
+      [dxId]: rows[dxId].map((r, i) => copian.includes(r.setNumber) && !r.done ? { ...r, weightKg: value } : i === idx ? {
         ...r,
         [field]: value,
         // Escribir las reps ya dice que la serie se hizo: se marca sola.
@@ -5145,6 +5262,68 @@ function SessionLoggerSupa({
       } : r)
     });
     dirty.current = true;
+  };
+  /* Las repeticiones las dice siempre el paciente: tocando el número o escribiéndolo. El círculo solo no marca una serie vacía,
+     abre sus números. Los números salen en una sola serie a la vez: la que sigue, o la que se eligió con el círculo. */
+  const [elegida, setElegida] = React.useState(null); // { dx, i, falta }
+  const [ultimo, setUltimo] = React.useState(null); // id del último ejercicio en que se marcó algo
+  const sinReps = r => r.reps === '' || r.reps == null;
+  const ultimoToque = React.useRef(0);
+  const marcarSerie = (dx, i, reps) => {
+    const r = rows[dx.id][i];
+    if (reps != null) {
+      if (Date.now() - ultimoToque.current < 400) return; // un doble toque no llena también la serie que sigue
+      ultimoToque.current = Date.now();
+    } else if (r.done || sinReps(r) && !esTiempoReps(dx.reps)) {
+      setElegida({ dx: dx.id, i, falta: !r.done });
+      return r.done ? setCell(dx.id, i, 'done', false) : undefined;
+    }
+    marcarHora();
+    const filas = { ...rows, [dx.id]: rows[dx.id].map((z, k) => k === i ? { ...z, reps: reps ?? z.reps, done: true, typed: false } : z) };
+    setRows(filas);
+    setElegida(null);
+    setUltimo(dx.id);
+    dirty.current = true;
+    descansar(dx, filas, i);
+  };
+  // Escribirlas también marca la serie; ahí el descanso arranca al soltar la casilla, no con el primer dígito.
+  const escribiendo = React.useRef(null);
+  const escribirReps = (dx, i, v) => {
+    if (v !== '' && !rows[dx.id][i].done) escribiendo.current = dx.id + i;
+    setCell(dx.id, i, 'reps', v);
+  };
+  const soltarReps = (dx, i) => {
+    if (escribiendo.current !== dx.id + i) return;
+    escribiendo.current = null;
+    if (!rows[dx.id][i].done) return;
+    setElegida(null);
+    setUltimo(dx.id);
+    descansar(dx, rows, i);
+  };
+  const serieActiva = () => {
+    const e = elegida && (rows[elegida.dx] || [])[elegida.i];
+    if (e && !e.done) return elegida;
+    const dx = ultimo ? siguiente(principalExercises.find(z => z.id === ultimo) || principalExercises[0], rows) : principalExercises.find(z => pendiente(z, rows));
+    return dx && dx.pillar !== 'sistemas_energeticos' && !esTiempoReps(dx.reps) ? { dx: dx.id, i: rows[dx.id].findIndex(r => !r.done) } : null;
+  };
+  const numerosDe = (dx, i, oscuro) => {
+    const a = serieActiva();
+    return a && a.dx === dx.id && a.i === i ? React.createElement(CuantasHiciste, { serie: rows[dx.id][i].setNumber, ejercicio: dx.name, numeros: numerosReps(dx.reps, previas[dx.exerciseId]), falta: a.falta, oscuro, onElegir: n => marcarSerie(dx, i, n) }) : null;
+  };
+  const esCombo = dx => !!dx.comboType && dx.comboType !== 'normal';
+  const grupoDe = dx => esCombo(dx) ? principalExercises.filter(e => esCombo(e) && e.comboGroup === dx.comboGroup) : [dx];
+  const pendiente = (dx, filas) => (filas[dx.id] || []).find(r => !r.done);
+  const siguiente = (dx, filas) => {
+    const k = principalExercises.findIndex(e => e.id === dx.id);
+    // En una biserie sigue el compañero que va una serie atrás, no el mismo ejercicio
+    return grupoDe(dx).filter(e => pendiente(e, filas)).sort((a, b) => pendiente(a, filas).setNumber - pendiente(b, filas).setNumber)[0] || principalExercises.find((e, j) => j > k && pendiente(e, filas)) || principalExercises.find(e => pendiente(e, filas));
+  };
+  // El descanso arranca solo. En biseries y triseries, hasta terminar la vuelta; y nunca después de la última serie del día.
+  const descansar = (dx, filas, i) => {
+    const g = grupoDe(dx), c = descanso.d;
+    if (!autoDescanso || !dx.restSec || !siguiente(dx, filas) || g[g.length - 1].id !== dx.id) return;
+    if (c && c.dx === dx.id && c.i === i && descanso.faltan > 0) return; // corrigió la misma serie: el descanso sigue donde iba
+    descanso.empieza(dx.restSec, { dx: dx.id, i });
   };
   const cambiarHoy = (dx, x) => {
     guardarCambios({ ...cambios, [dx.id]: { de: dx.exerciseId, nombreDe: dx.name, id: x.id, name: x.name, video: x.video_url || null, prev: rows[dx.id] } });
@@ -5182,7 +5361,7 @@ function SessionLoggerSupa({
     role: 'checkbox',
     'aria-checked': !!r.done,
     'aria-label': 'Serie ' + r.setNumber + ' de ' + dx.name + ' hecha',
-    onClick: () => setCell(dx.id, i, 'done', !r.done),
+    onClick: () => marcarSerie(dx, i),
     style: {
       width: 44,
       height: 44,
@@ -5281,31 +5460,27 @@ function SessionLoggerSupa({
   // Conversor lb<->kg para el campo de peso -- el dato SIEMPRE se guarda en kg (lo que ya usa
   // el resto de la app: tonelaje, weight_ref, histórico); la unidad es POR EJERCICIO (no global)
   // porque algunos clientes usan equipo en kg y otro en libras dentro de la misma sesión.
-  const [units, setUnits] = React.useState({});
-  const getUnit = dxId => units[dxId] || 'kg';
-  const toggleUnit = dxId => setUnits(u => ({
-    ...u,
-    [dxId]: getUnit(dxId) === 'lb' ? 'kg' : 'lb'
-  }));
-  // Botón global: cambia TODOS los ejercicios de la sesión de un jalón (atajo rápido);
-  // el toggle por ejercicio de arriba sigue disponible después para ajustar uno suelto.
-  const [globalUnit, setGlobalUnit] = React.useState('kg');
-  const toggleAllUnits = () => {
-    const next = globalUnit === 'kg' ? 'lb' : 'kg';
-    setGlobalUnit(next);
-    setUnits(() => {
-      const next_units = {};
-      principalExercises.forEach(dx => {
-        next_units[dx.id] = next;
-      });
-      return next_units;
-    });
-  };
+  // La unidad se recuerda en el teléfono, también la de un solo ejercicio (esa máquina en libras sigue en libras).
+  const UNIDAD_KEY = 'cb_unidad_' + client.id;
+  const [units, setUnits] = React.useState(() => { try { return JSON.parse(localStorage.getItem(UNIDAD_KEY) || '{}') || {}; } catch (e) { return {}; } });
+  const guardarUnidades = u => { setUnits(u); try { localStorage.setItem(UNIDAD_KEY, JSON.stringify(u)); } catch (e) {} };
+  const exDe = dxId => (day.exercises.find(e => e.id === dxId) || {}).exerciseId;
+  const globalUnit = units.todo || 'kg';
+  const getUnit = dxId => units[exDe(dxId)] || globalUnit;
+  const toggleUnit = dxId => guardarUnidades({ ...units, [exDe(dxId)]: getUnit(dxId) === 'lb' ? 'kg' : 'lb' });
+  // Botón global: cambia TODOS los ejercicios de un jalón; el de cada ejercicio sigue disponible.
+  const toggleAllUnits = () => guardarUnidades({ todo: globalUnit === 'kg' ? 'lb' : 'kg' });
   const LB_PER_KG = 2.2046226218;
   const kgToLb = kg => Math.round(kg * LB_PER_KG * 10) / 10;
   const lbToKg = lb => Math.round(lb / LB_PER_KG * 100) / 100;
   const weightDisplay = (kg, dxId) => kg === '' || kg == null ? '' : getUnit(dxId) === 'lb' ? kgToLb(kg) : kg;
-  const weightRefDisplay = dx => dx.weightRef == null ? null : getUnit(dx.id) === 'lb' ? kgToLb(dx.weightRef) + ' lb' : dx.weightRef + ' kg';
+  const lineaPrevia = dx => {
+    const p = previas[dx.exerciseId], u = getUnit(dx.id), nuevo = pesoDelPlan(dx, previas), en = nuevo && pesoEn(nuevo, u) + ' ' + u + '.';
+    const antes = p ? 'La vez pasada, ' + CB.fmtDate(p.fecha) + (p.descarga ? ' (descarga)' : '') + ': ' + textoSeries(p.series, u) : '';
+    const top = p ? Math.max(0, ...p.series.map(x => x.kg || 0)) : 0;
+    const coach = !nuevo || nuevo === top ? '' : !pesoDelCoach(dx) ? top ? 'En tu plan van ' + en : '' : top ? 'Tu coach te ' + (nuevo > top ? 'subió' : 'bajó') + ' a ' + en : 'Empieza con ' + en;
+    return { coach, antes };
+  };
   const setCellWeightKg = (dxId, idx, typedValue) => {
     if (typedValue === '') return setCell(dxId, idx, 'weightKg', '');
     const n = parseFloat(typedValue);
@@ -5324,77 +5499,46 @@ function SessionLoggerSupa({
     return null;
   }); // dx con el timer de intervalos abierto, o null
   const [muscleShow, setMuscleShow] = React.useState({});
-  const [restTimer, setRestTimer] = React.useState(() => {
-    // Restaurar timer si estaba corriendo al recargar
-    try {
-      const saved = JSON.parse(localStorage.getItem('cb_rest_timer') || 'null');
-      if (saved && saved.endsAt > Date.now()) {
-        return {
-          secs: Math.round((saved.endsAt - Date.now()) / 1000),
-          max: saved.max
-        };
-      }
-    } catch {}
-    return null;
+  const descanso = useDescanso();
+  const [autoDescanso, setAutoDescanso] = React.useState(() => { try { return localStorage.getItem('cb_descanso_auto') !== '0'; } catch (e) { return true; } });
+  const cambiarAuto = () => { const v = !autoDescanso; setAutoDescanso(v); try { localStorage.setItem('cb_descanso_auto', v ? '1' : '0'); } catch (e) {} };
+  // Cuando el descanso aparece, crece o se quita, la página se recorre lo mismo: los números se quedan donde está el dedo.
+  const bajoDescanso = React.useRef(null), dondeIba = React.useRef({});
+  React.useLayoutEffect(() => {
+    const e = bajoDescanso.current, y = e && e.offsetTop, antes = dondeIba.current;
+    if (e && antes.e === e && antes.y !== y) window.scrollBy(0, y - antes.y);
+    dondeIba.current = { e, y };
   });
-  const restRef = React.useRef(null);
-  const startRest = secs => {
-    if (restRef.current) clearInterval(restRef.current);
-    const endsAt = Date.now() + secs * 1000;
-    try {
-      localStorage.setItem('cb_rest_timer', JSON.stringify({
-        endsAt,
-        max: secs
-      }));
-    } catch {}
-    setRestTimer({
-      secs,
-      max: secs
-    });
-    restRef.current = setInterval(() => {
-      setRestTimer(r => {
-        if (!r || r.secs <= 1) {
-          clearInterval(restRef.current);
-          try {
-            localStorage.removeItem('cb_rest_timer');
-          } catch {}
-          return null;
-        }
-        return {
-          ...r,
-          secs: r.secs - 1
-        };
-      });
-    }, 1000);
+  // Al terminar el último renglón de un ejercicio, el descanso pregunta cuántas más podía: así el RIR guardado es real.
+  const barraDescanso = () => {
+    if (!descanso.d) return null;
+    const dx = principalExercises.find(e => e.id === descanso.d.dx);
+    const s = dx ? siguiente(dx, rows) : null, filas = dx && rows[dx.id] || [];
+    const pregunta = dx && filas.length && filas.every(r => r.done) && !['movilidad', 'activacion', 'core', 'balance', 'sistemas_energeticos'].includes(dx.pillar) && dx.rir != null;
+    return React.createElement(BarraDescanso, { descanso, rir: descanso.d.rir, sigue: s ? 'Sigue: ' + s.name + ', serie ' + pendiente(s, rows).setNumber + ' de ' + rows[s.id].length : 'Respira y toma agua',
+      onRir: pregunta ? n => { setCell(dx.id, filas.length - 1, 'rir', n); descanso.anota({ rir: n }); } : null });
   };
-  React.useEffect(() => {
-    // Si restauramos un timer al montar, arrancarlo
-    if (restTimer && restTimer.secs > 0 && !restRef.current) {
-      restRef.current = setInterval(() => {
-        setRestTimer(r => {
-          if (!r || r.secs <= 1) {
-            clearInterval(restRef.current);
-            try {
-              localStorage.removeItem('cb_rest_timer');
-            } catch {}
-            return null;
-          }
-          return {
-            ...r,
-            secs: r.secs - 1
-          };
-        });
-      }, 1000);
-    }
-    return () => restRef.current && clearInterval(restRef.current);
-  }, []);
-  const finish = async () => {
+  // Cardio: una sola tarjeta. Si el coach no lo pidió, queda cerrada por si el paciente hizo algo y lo quiere anotar.
+  const [verCardio, setVerCardio] = React.useState(false);
+  const tarjetaCardio = plan => {
+    const h = React.createElement;
+    const campos = h("div", { style: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 } }, h(Field, { label: 'Minutos que hiciste' }, h(NumInput, { value: cardioMin, onChange: e => setCardioMin(e.target.value) })), h(Field, { label: 'Esfuerzo, del 1 al 10' }, h(NumInput, { value: cardioRpe, onChange: e => setCardioRpe(e.target.value), step: '0.5', min: '1', max: '10' })));
+    if (!plan && !verCardio && !cardioMin && !cardioRpe) return h("button", { type: 'button', onClick: () => setVerCardio(true), style: { minHeight: 48, borderRadius: 16, border: '1px solid ' + cbColors.zinc200, background: cbColors.cardBg, color: cbColors.zinc700, fontFamily: 'inherit', fontSize: 15, fontWeight: 600, cursor: 'pointer' } }, '¿Hiciste cardio? Agrégalo');
+    return h(Card, { pad: 14 }, h("div", { style: { fontSize: 13.5, fontWeight: 700, marginBottom: plan ? 4 : 10 } }, 'Cardio'), plan ? h("div", { style: { fontSize: 15, color: cbColors.zinc600, marginBottom: 10 } }, plan) : null, campos);
+  };
+  // null | texto de la pregunta: terminar con series sin marcar se pregunta en la misma pantalla, no en una ventana
+  const [confirmar, setConfirmar] = React.useState(null);
+  const finish = async seguro => {
     if (!sessionRpe || !durFinal) {
-      alert('Antes de terminar, completa el RPE de la sesión y la duración — le ayudan mucho a tu coach a ajustar tu plan.');
+      setErr(!sessionRpe ? 'Falta decir qué tan pesada fue la sesión.' : 'Falta decir cuánto duró la sesión.');
+      const z = document.getElementById('cb-cierre-sesion');
+      if (z) z.scrollIntoView({ behavior: 'smooth', block: 'center' });
       return;
     }
+    setErr('');
     const missing = totalSets - completedSets;
-    if (missing > 0 && !window.confirm((completedSets === 0 ? 'No marcaste ninguna serie como hecha.' : 'Te ' + (missing === 1 ? 'falta 1 serie' : 'faltan ' + missing + ' series') + ' por marcar.') + (typedOnly > 0 ? ' En ' + typedOnly + (typedOnly === 1 ? ' escribiste datos sin marcarla' : ' escribiste datos sin marcarlas') + ': se guarda' + (typedOnly === 1 ? '' : 'n') + ' como est\u00e1' + (typedOnly === 1 ? '' : 'n') + '.' : '') + ' Las que no tocaste no se guardan. \u00bfTerminar as\u00ed?')) return;
+    if (missing > 0 && seguro !== true) return setConfirmar((completedSets === 0 ? 'No marcaste ninguna serie como hecha.' : 'Te ' + (missing === 1 ? 'falta 1 serie' : 'faltan ' + missing + ' series') + ' por marcar.') + (typedOnly > 0 ? ' En ' + typedOnly + (typedOnly === 1 ? ' escribiste datos sin marcarla' : ' escribiste datos sin marcarlas') + ': se guarda' + (typedOnly === 1 ? '' : 'n') + ' como est\u00e1' + (typedOnly === 1 ? '' : 'n') + '.' : '') + ' Las que no tocaste no se guardan.');
+    setConfirmar(null);
     if (timer.current) clearTimeout(timer.current); // el guardado de aquí ya incluye lo que iba a autoguardar
     setBusy(true);
     const ok = await persist(false);
@@ -5419,11 +5563,22 @@ function SessionLoggerSupa({
         tonnage: Math.round(totalKg),
         rpe: sessionRpe,
         duration: durFinal,
-        queuedOffline: queuedOfflineRef.current
+        queuedOffline: queuedOfflineRef.current,
+        // En descarga se baja el peso a propósito: no se compara.
+        filas: principalExercises.map(dx => {
+          const hoy = (rows[dx.id] || []).filter(r => r.done).map(r => ({ kg: parseFloat(r.weightKg) || null, reps: r.reps === '' || r.reps == null ? null : parseInt(r.reps) }));
+          const p = previas[dx.exerciseId];
+          return { ex: dx.exerciseId, name: dx.name, u: getUnit(dx.id), hoy, antes: p && p.series, c: p && !p.descarga && faseSemana !== 'descarga' ? comparaSeries(hoy, p.series) : null };
+        }).filter(f => f.hoy.length)
       });
       setSessionDone(true);
+      window.scrollTo(0, 0);
+      const ids = principalExercises.map(dx => dx.exerciseId);
+      if (logId.current) window.CBS.pesosMaximos(client.id, ids, logId.current).then(max => setSessionSummary(x => x && { ...x, max })).catch(() => {});
     }
   };
+  const preguntaCierre = oscuro => React.createElement("div", { role: 'alertdialog', 'aria-label': 'Terminar con series sin marcar', style: { background: oscuro ? '#1E293B' : cbColors.cardBg, color: oscuro ? '#fff' : cbColors.zinc900, border: '1px solid ' + (oscuro ? '#334155' : cbColors.zinc200), borderRadius: 22, padding: 18, fontSize: 15, lineHeight: 1.5 } }, confirmar,
+    React.createElement("div", { style: { display: 'flex', gap: 10, marginTop: 14 } }, React.createElement(Btn, { variant: 'outline', style: { flex: 1, minHeight: 50, justifyContent: 'center', fontSize: 15 }, onClick: () => setConfirmar(null) }, 'Seguir anotando'), React.createElement(Btn, { style: { flex: 1, minHeight: 50, justifyContent: 'center', fontSize: 15, background: cbColors.marca }, disabled: busy, onClick: () => finish(true) }, busy ? 'Guardando…' : 'Terminar así')));
   if (loadFailed) {
     return /*#__PURE__*/React.createElement("div", {
       style: {
@@ -5514,7 +5669,7 @@ function SessionLoggerSupa({
         fontSize: 13,
         color: cbColors.zinc600
       }
-    }, label)))), /*#__PURE__*/React.createElement(Btn, {
+    }, label)))), /*#__PURE__*/React.createElement(ComparaSesion, { resumen: sessionSummary }), /*#__PURE__*/React.createElement(Btn, {
       style: {
         width: '100%',
         maxWidth: 340,
@@ -5578,7 +5733,7 @@ function SessionLoggerSupa({
     }, err) : null, h(Btn, {
       size: "lg",
       style: { minHeight: 54, justifyContent: 'center', fontSize: 16, fontWeight: 700, background: cbColors.marca },
-      onClick: finish,
+      onClick: () => finish(),
       disabled: busy
     }, busy ? 'Guardando\u2026' : 'Terminar y guardar sesi\xF3n'));
   }
@@ -5590,7 +5745,8 @@ function SessionLoggerSupa({
         padding: 24,
         display: 'flex',
         flexDirection: 'column',
-        gap: 16
+        gap: 16,
+        overflowAnchor: 'none'
       },
       "data-screen-label": "Cliente \xB7 Sesi\xF3n (Tablet)"
     }, /*#__PURE__*/React.createElement("div", {
@@ -5650,43 +5806,8 @@ function SessionLoggerSupa({
         cursor: 'pointer',
         fontFamily: 'inherit'
       }
-    }, "\u22A1 Salir"))), restTimer ? /*#__PURE__*/React.createElement("div", {
-      style: {
-        background: restTimer.secs <= 5 ? '#047857' : '#1E293B',
-        borderRadius: 16,
-        padding: '20px 24px',
-        display: 'flex',
-        justifyContent: 'space-between',
-        alignItems: 'center'
-      }
-    }, /*#__PURE__*/React.createElement("div", {
-      style: {
-        color: '#fff',
-        fontSize: 48,
-        fontWeight: 800,
-        lineHeight: 1
-      }
-    }, restTimer.secs, "s"), /*#__PURE__*/React.createElement("div", {
-      style: {
-        color: '#94A3B8',
-        fontSize: 16
-      }
-    }, restTimer.secs <= 5 ? '¡Prepárate!' : 'Descansando…'), /*#__PURE__*/React.createElement("button", {
-      onClick: () => {
-        clearInterval(restRef.current);
-        setRestTimer(null);
-      },
-      style: {
-        border: '1px solid #475569',
-        background: '#334155',
-        color: '#fff',
-        borderRadius: 10,
-        padding: '10px 18px',
-        fontSize: 14,
-        cursor: 'pointer',
-        fontFamily: 'inherit'
-      }
-    }, "Saltar")) : null, /*#__PURE__*/React.createElement("div", {
+    }, "\u22A1 Salir"))), barraDescanso(), /*#__PURE__*/React.createElement("div", {
+      ref: bajoDescanso,
       style: {
         display: 'grid',
         gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))',
@@ -5712,7 +5833,7 @@ function SessionLoggerSupa({
         fontSize: 13,
         marginBottom: 14
       }
-    }, "Plan: ", dx.sets, "\xD7", dx.reps, ['movilidad', 'activacion', 'core', 'balance'].includes(dx.pillar) ? '' : ' · RIR ' + dx.rir, dx.weightRef ? ' · Ref. ' + weightRefDisplay(dx) : ''), dx.technique ? /*#__PURE__*/React.createElement("div", {
+    }, planEnPalabras(dx).series, /*#__PURE__*/React.createElement("div", null, planEnPalabras(dx).como), [lineaPrevia(dx).coach, lineaPrevia(dx).antes].filter(Boolean).map(l => /*#__PURE__*/React.createElement("div", { key: l, style: { color: '#E2E8F0', marginTop: 4, fontSize: 14, fontWeight: 600 } }, l))), dx.technique ? /*#__PURE__*/React.createElement("div", {
       style: {
         color: '#FBBF24',
         fontSize: 12.5,
@@ -5752,6 +5873,7 @@ function SessionLoggerSupa({
     }, r.setNumber), /*#__PURE__*/React.createElement("input", {
       type: "number",
       value: weightDisplay(r.weightKg, dx.id),
+      onFocus: () => alTocarPeso(dx.id, i),
       onChange: e => setCellWeightKg(dx.id, i, e.target.value),
       style: {
         background: '#0F172A',
@@ -5763,12 +5885,15 @@ function SessionLoggerSupa({
         fontWeight: 700,
         textAlign: 'center',
         width: '100%',
+        minWidth: 0,
+        boxSizing: 'border-box',
         fontFamily: 'inherit'
       }
     }), /*#__PURE__*/React.createElement("input", {
       type: "number",
       value: r.reps,
-      onChange: e => setCell(dx.id, i, 'reps', e.target.value),
+      onChange: e => escribirReps(dx, i, e.target.value),
+      onBlur: () => soltarReps(dx, i),
       style: {
         background: '#0F172A',
         border: '1px solid #334155',
@@ -5779,6 +5904,8 @@ function SessionLoggerSupa({
         fontWeight: 700,
         textAlign: 'center',
         width: '100%',
+        minWidth: 0,
+        boxSizing: 'border-box',
         fontFamily: 'inherit'
       }
     }), /*#__PURE__*/React.createElement("input", {
@@ -5795,6 +5922,8 @@ function SessionLoggerSupa({
         fontWeight: 700,
         textAlign: 'center',
         width: '100%',
+        minWidth: 0,
+        boxSizing: 'border-box',
         fontFamily: 'inherit'
       }
     }), dx.velocityZone ? /*#__PURE__*/React.createElement("input", {
@@ -5813,6 +5942,8 @@ function SessionLoggerSupa({
         fontWeight: 700,
         textAlign: 'center',
         width: '100%',
+        minWidth: 0,
+        boxSizing: 'border-box',
         fontFamily: 'inherit'
       }
     }) : null, doneButton(dx, r, i, true), velocitySetWarning(dx, i) ? /*#__PURE__*/React.createElement("div", {
@@ -5823,7 +5954,7 @@ function SessionLoggerSupa({
         fontWeight: 700,
         marginTop: -4
       }
-    }, velocitySetWarning(dx, i)) : null)), dx.velocityZone ? /*#__PURE__*/React.createElement("div", {
+    }, velocitySetWarning(dx, i)) : null, numerosDe(dx, i, true))), dx.velocityZone ? /*#__PURE__*/React.createElement("div", {
       style: {
         gridColumn: '1/-1',
         fontSize: 12,
@@ -5831,7 +5962,7 @@ function SessionLoggerSupa({
         marginBottom: 10
       }
     }, velocityTargetLine(dx)) : null) : blockDoneButton(dx, true), /*#__PURE__*/React.createElement("button", {
-      onClick: () => startRest(dx.restSec || 90),
+      onClick: () => descanso.empieza(dx.restSec || 90, { dx: dx.id }),
       style: {
         width: '100%',
         background: '#0EA5E9',
@@ -5844,7 +5975,7 @@ function SessionLoggerSupa({
         cursor: 'pointer',
         fontFamily: 'inherit'
       }
-    }, "Iniciar descanso ", dx.restSec || 90, "s"), dx.pillar === 'sistemas_energeticos' && dx.intervalRounds ? /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("div", {
+    }, "Iniciar descanso ", cbReloj(dx.restSec || 90)), dx.pillar === 'sistemas_energeticos' && dx.intervalRounds ? /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("div", {
       style: {
         color: '#94A3B8',
         fontSize: 12.5,
@@ -5869,8 +6000,8 @@ function SessionLoggerSupa({
         fontFamily: 'inherit',
         marginTop: 6
       }
-    }, "Timer de intervalos")) : null))), /*#__PURE__*/React.createElement("button", {
-      onClick: finish,
+    }, "Timer de intervalos")) : null))), err ? /*#__PURE__*/React.createElement("div", { style: { background: cbColors.red100, color: cbColors.red700, fontSize: 15, padding: '9px 13px', borderRadius: 12 } }, err, " Sal del modo tablet para anotarlo.") : null, confirmar ? preguntaCierre(true) : /*#__PURE__*/React.createElement("button", {
+      onClick: () => finish(),
       disabled: busy,
       style: {
         width: '100%',
@@ -5894,76 +6025,12 @@ function SessionLoggerSupa({
     style: {
       display: 'flex',
       flexDirection: 'column',
-      gap: 14
+      gap: 14,
+      overflowAnchor: 'none'
     },
     "data-screen-label": "Cliente \xB7 Registrar sesi\xF3n"
-  }, restTimer ? /*#__PURE__*/React.createElement("div", {
-    style: {
-      position: 'sticky',
-      top: 0,
-      zIndex: 20,
-      background: restTimer.secs <= 5 ? '#047857' : '#18181B',
-      color: '#fff',
-      borderRadius: 14,
-      padding: '12px 16px',
-      display: 'flex',
-      justifyContent: 'space-between',
-      alignItems: 'center',
-      boxShadow: '0 4px 16px rgba(0,0,0,0.2)'
-    }
-  }, /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("div", {
-    style: {
-      fontSize: 13,
-      opacity: 0.8,
-      fontWeight: 600,
-      textTransform: 'uppercase',
-      letterSpacing: '0.05em'
-    }
-  }, restTimer.secs <= 5 ? '¡Listo!' : 'Descansando…'), /*#__PURE__*/React.createElement("div", {
-    style: {
-      fontSize: 32,
-      fontWeight: 800,
-      lineHeight: 1
-    }
-  }, restTimer.secs, "s")), /*#__PURE__*/React.createElement("div", {
-    style: {
-      display: 'flex',
-      flexDirection: 'column',
-      alignItems: 'flex-end',
-      gap: 6
-    }
-  }, /*#__PURE__*/React.createElement("div", {
-    style: {
-      width: 80,
-      height: 6,
-      background: 'rgba(255,255,255,0.2)',
-      borderRadius: 9999,
-      overflow: 'hidden'
-    }
-  }, /*#__PURE__*/React.createElement("div", {
-    style: {
-      height: '100%',
-      width: Math.round((1 - restTimer.secs / restTimer.max) * 100) + '%',
-      background: cbColors.cardBg,
-      borderRadius: 9999,
-      transition: 'width 1s linear'
-    }
-  })), /*#__PURE__*/React.createElement("button", {
-    onClick: () => {
-      clearInterval(restRef.current);
-      setRestTimer(null);
-    },
-    style: {
-      border: 'none',
-      background: 'rgba(255,255,255,0.15)',
-      color: '#fff',
-      borderRadius: 8,
-      padding: '4px 10px',
-      fontSize: 13.5,
-      cursor: 'pointer',
-      fontFamily: 'inherit'
-    }
-  }, "Saltar"))) : null, /*#__PURE__*/React.createElement("div", {
+  }, barraDescanso(), /*#__PURE__*/React.createElement("div", {
+    ref: bajoDescanso,
     style: {
       display: 'flex',
       alignItems: 'center',
@@ -5991,24 +6058,11 @@ function SessionLoggerSupa({
       fontSize: 13.5,
       color: cbColors.zinc600
     }
-  }, "Semana ", week, ". Anota peso y repeticiones, y la serie se marca sola.")), !cerrada && relojInicio(reloj, Date.now()) ? /*#__PURE__*/React.createElement(RelojSesion, {
+  }, "Semana ", week, ". Al acabar cada serie, toca cu\xE1ntas repeticiones hiciste.")), !cerrada && relojInicio(reloj, Date.now()) ? /*#__PURE__*/React.createElement(RelojSesion, {
     desde: relojInicio(reloj, Date.now())
   }) : null), !cerrada && readiness && READINESS_RESULTS[readiness.level] ? /*#__PURE__*/React.createElement("div", {
     style: { flex: '1 1 100%', fontSize: 14, lineHeight: 1.45, background: cbColors.emerald50, color: cbColors.zinc800, borderRadius: 12, padding: '10px 13px' }
-  }, /*#__PURE__*/React.createElement("b", null, READINESS_RESULTS[readiness.level].label, ", ", readiness.total, " de 25. "), READINESS_RESULTS[readiness.level].text, window.CBS.pendingReadinessCount() ? ' Tu cuestionario está guardado en tu teléfono y se enviará solo cuando tengas señal.' : '') : null, savedAt ? (queuedOffline ? /*#__PURE__*/React.createElement("span", {
-    style: {
-      fontSize: 13,
-      color: cbColors.amber700,
-      whiteSpace: 'nowrap'
-    },
-    title: "Se guard\xF3 en tu tel\xE9fono y se enviar\xE1 solo en cuanto tengas se\xF1al otra vez"
-  }, "Guardado en tu tel\xE9fono") : /*#__PURE__*/React.createElement("span", {
-    style: {
-      fontSize: 13,
-      color: cbColors.ok600,
-      whiteSpace: 'nowrap'
-    }
-  }, "Guardado")) : null, /*#__PURE__*/React.createElement("button", {
+  }, /*#__PURE__*/React.createElement("b", null, READINESS_RESULTS[readiness.level].label, ", ", readiness.total, " de 25. "), READINESS_RESULTS[readiness.level].text, window.CBS.pendingReadinessCount() ? ' Tu cuestionario está guardado en tu teléfono y se enviará solo cuando tengas señal.' : '') : null, /*#__PURE__*/React.createElement("button", {
     onClick: () => setKiosk(!kiosk),
     title: kiosk ? 'Salir del modo tablet' : 'Modo tablet (pantalla completa)',
     style: {
@@ -6038,7 +6092,25 @@ function SessionLoggerSupa({
       color: cbColors.zinc600,
       fontFamily: 'inherit'
     }
-  }, globalUnit === 'kg' ? 'kg → lb' : 'lb → kg')), /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("div", {
+  }, globalUnit === 'kg' ? 'kg → lb' : 'lb → kg'), /*#__PURE__*/React.createElement("button", {
+    type: 'button',
+    role: 'switch',
+    'aria-checked': autoDescanso,
+    onClick: cambiarAuto,
+    title: 'El descanso empieza solo al marcar una serie',
+    style: {
+      border: '1px solid ' + cbColors.zinc200,
+      background: cbColors.cardBg,
+      borderRadius: 9999,
+      minHeight: 44,
+      padding: '0 14px',
+      whiteSpace: 'nowrap',
+      fontSize: 13.5,
+      cursor: 'pointer',
+      color: cbColors.zinc600,
+      fontFamily: 'inherit'
+    }
+  }, 'Descanso automático: ', autoDescanso ? 'sí' : 'no')), /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("div", {
     style: {
       display: 'flex',
       justifyContent: 'space-between',
@@ -6046,7 +6118,7 @@ function SessionLoggerSupa({
       color: cbColors.zinc600,
       marginBottom: 4
     }
-  }, /*#__PURE__*/React.createElement("span", null, "Progreso de la sesi\xF3n"), /*#__PURE__*/React.createElement("span", {
+  }, queuedOffline && savedAt ? /*#__PURE__*/React.createElement("span", { style: { color: cbColors.amber700 }, title: "Se guard\xF3 en tu tel\xE9fono y se enviar\xE1 solo en cuanto tengas se\xF1al otra vez" }, "Guardado en tu tel\xE9fono") : /*#__PURE__*/React.createElement("span", null, "Progreso de la sesi\xF3n", savedAt ? /*#__PURE__*/React.createElement("span", { style: { color: cbColors.ok600 } }, " \xB7 Guardado") : null), /*#__PURE__*/React.createElement("span", {
     style: {
       fontWeight: 700,
       color: progressPct === 100 ? cbColors.ok600 : cbColors.zinc700
@@ -6166,18 +6238,9 @@ function SessionLoggerSupa({
       color: cbColors.zinc600,
       marginBottom: 2
     }
-  }, "Plan: ", dx.sets, "\xD7", dx.reps, ['movilidad', 'activacion', 'core', 'balance'].includes(dx.pillar) ? '' : ' · RIR ' + dx.rir, dx.targetRpe ? ' · RPE ' + dx.targetRpe : ''), dx.weightRef ? /*#__PURE__*/React.createElement("div", {
-    style: {
-      fontSize: 13,
-      color: cbColors.emerald600,
-      fontWeight: 600,
-      marginBottom: 6
-    }
-  }, "Última vez: ", weightRefDisplay(dx)) : /*#__PURE__*/React.createElement("div", {
-    style: {
-      marginBottom: 6
-    }
-  }), /*#__PURE__*/React.createElement(IndicacionesEjercicio, { dx, descarga: descargaDe(dx) }), dx.pillar !== 'sistemas_energeticos' ? /*#__PURE__*/React.createElement("div", {
+  }, /*#__PURE__*/React.createElement("div", { style: { fontSize: 14.5, color: cbColors.zinc800 } }, planEnPalabras(dx).series), planEnPalabras(dx).como), /*#__PURE__*/React.createElement("div", {
+    style: { fontSize: 14.5, lineHeight: 1.45, marginBottom: 8, color: cbColors.zinc800 }
+  }, lineaPrevia(dx).coach ? /*#__PURE__*/React.createElement("div", { style: { fontWeight: 700 } }, lineaPrevia(dx).coach) : null, lineaPrevia(dx).antes ? /*#__PURE__*/React.createElement("div", { style: { fontWeight: 600 } }, lineaPrevia(dx).antes) : null), /*#__PURE__*/React.createElement(IndicacionesEjercicio, { dx, descarga: descargaDe(dx) }), dx.pillar !== 'sistemas_energeticos' ? /*#__PURE__*/React.createElement("div", {
     style: {
       display: 'grid',
       gridTemplateColumns: dx.velocityZone ? '22px 1fr 1fr 1fr 1fr 44px' : '26px 1fr 1fr 1fr 44px',
@@ -6236,6 +6299,7 @@ function SessionLoggerSupa({
     }
   }, r.setNumber), /*#__PURE__*/React.createElement(NumInput, {
     value: weightDisplay(r.weightKg, dx.id),
+    onFocus: () => alTocarPeso(dx.id, i),
     onChange: e => setCellWeightKg(dx.id, i, e.target.value),
     style: {
       padding: '6px 7px',
@@ -6244,7 +6308,8 @@ function SessionLoggerSupa({
     }
   }), /*#__PURE__*/React.createElement(NumInput, {
     value: r.reps,
-    onChange: e => setCell(dx.id, i, 'reps', e.target.value),
+    onChange: e => escribirReps(dx, i, e.target.value),
+    onBlur: () => soltarReps(dx, i),
     style: {
       padding: '6px 7px',
       minHeight: 44,
@@ -6275,7 +6340,7 @@ function SessionLoggerSupa({
       fontWeight: 700,
       marginTop: -2
     }
-  }, velocitySetWarning(dx, i)) : null)), dx.velocityZone ? /*#__PURE__*/React.createElement("div", {
+  }, velocitySetWarning(dx, i)) : null, numerosDe(dx, i, false))), dx.velocityZone ? /*#__PURE__*/React.createElement("div", {
     style: {
         gridColumn: '1/-1',
       fontSize: 13,
@@ -6326,7 +6391,7 @@ function SessionLoggerSupa({
       fontFamily: 'inherit'
     }
   }, muscleShow[dx.id] ? 'Ocultar músculo' : 'Ver músculo') : null, dx.restSec ? /*#__PURE__*/React.createElement("button", {
-    onClick: () => startRest(dx.restSec),
+    onClick: () => descanso.empieza(dx.restSec, { dx: dx.id }),
     style: {
       border: '1px solid ' + cbColors.zinc200,
       background: cbColors.zinc50,
@@ -6342,7 +6407,7 @@ function SessionLoggerSupa({
       cursor: 'pointer',
       fontFamily: 'inherit'
     }
-  }, /*#__PURE__*/React.createElement(CbIcon, { name: 'reloj', size: 18 }), "Descanso ", dx.restSec, " s") : null, dx.pillar === 'sistemas_energeticos' && dx.intervalRounds ? /*#__PURE__*/React.createElement("button", {
+  }, /*#__PURE__*/React.createElement(CbIcon, { name: 'reloj', size: 18 }), "Descanso ", cbReloj(dx.restSec)) : null, dx.pillar === 'sistemas_energeticos' && dx.intervalRounds ? /*#__PURE__*/React.createElement("button", {
     onClick: () => {
       cbEnsureAudio();
       setIvTimer(dx);
@@ -6389,40 +6454,7 @@ function SessionLoggerSupa({
       fontWeight: 700,
       color: cbColors.emerald600
     }
-  }, dx.group))) : null)), day.cardio ? /*#__PURE__*/React.createElement(Card, {
-    pad: 14
-  }, /*#__PURE__*/React.createElement("div", {
-    style: {
-      fontSize: 13.5,
-      fontWeight: 700,
-      marginBottom: 4
-    }
-  }, "Cardio"), /*#__PURE__*/React.createElement("div", {
-    style: {
-      fontSize: 15,
-      color: cbColors.zinc600,
-      marginBottom: 10
-    }
-  }, day.cardio), /*#__PURE__*/React.createElement("div", {
-    style: {
-      display: 'grid',
-      gridTemplateColumns: '1fr 1fr',
-      gap: 12
-    }
-  }, /*#__PURE__*/React.createElement(Field, {
-    label: "Tiempo real (min)"
-  }, /*#__PURE__*/React.createElement(NumInput, {
-    value: cardioMin,
-    onChange: e => setCardioMin(e.target.value)
-  })), /*#__PURE__*/React.createElement(Field, {
-    label: "Intensidad / RPE (1-10)"
-  }, /*#__PURE__*/React.createElement(NumInput, {
-    value: cardioRpe,
-    onChange: e => setCardioRpe(e.target.value),
-    step: "0.5",
-    min: "1",
-    max: "10"
-  })))) : null, day.exercises.filter(dx => dx.section === 'enfriamiento').length > 0 ? /*#__PURE__*/React.createElement(Card, {
+  }, dx.group))) : null)), day.cardio ? tarjetaCardio(day.cardio) : null, day.exercises.filter(dx => dx.section === 'enfriamiento').length > 0 ? /*#__PURE__*/React.createElement(Card, {
     pad: 14
   }, /*#__PURE__*/React.createElement("div", {
     style: {
@@ -6474,42 +6506,10 @@ function SessionLoggerSupa({
       gap: 6,
       textDecoration: 'none'
     }
-  }, /*#__PURE__*/React.createElement(CbIcon, { name: 'play', size: 18 }), "T\xE9cnica") : null))) : null, /*#__PURE__*/React.createElement(Card, {
+  }, /*#__PURE__*/React.createElement(CbIcon, { name: 'play', size: 18 }), "T\xE9cnica") : null))) : null, day.cardio ? null : tarjetaCardio(''), /*#__PURE__*/React.createElement(Card, {
     pad: 14
   }, /*#__PURE__*/React.createElement("div", {
-    style: {
-      fontSize: 13.5,
-      fontWeight: 700,
-      marginBottom: 4
-    }
-  }, "Cardio"), /*#__PURE__*/React.createElement("div", {
-    style: {
-      fontSize: 15,
-      color: cbColors.zinc600,
-      marginBottom: 10
-    }
-  }, day.cardio), /*#__PURE__*/React.createElement("div", {
-    style: {
-      display: 'grid',
-      gridTemplateColumns: '1fr 1fr',
-      gap: 12
-    }
-  }, /*#__PURE__*/React.createElement(Field, {
-    label: "Tiempo real (min)"
-  }, /*#__PURE__*/React.createElement(NumInput, {
-    value: cardioMin,
-    onChange: e => setCardioMin(e.target.value)
-  })), /*#__PURE__*/React.createElement(Field, {
-    label: "Intensidad / RPE (1-10)"
-  }, /*#__PURE__*/React.createElement(NumInput, {
-    value: cardioRpe,
-    onChange: e => setCardioRpe(e.target.value),
-    step: "0.5",
-    min: "1",
-    max: "10"
-  })))), /*#__PURE__*/React.createElement(Card, {
-    pad: 14
-  }, /*#__PURE__*/React.createElement("div", {
+    id: 'cb-cierre-sesion',
     style: {
       fontWeight: 700,
       fontSize: 15,
@@ -6551,10 +6551,10 @@ function SessionLoggerSupa({
       padding: '9px 13px',
       borderRadius: 12
     }
-  }, err) : null, /*#__PURE__*/React.createElement(Btn, {
+  }, err) : null, confirmar ? preguntaCierre(false) : /*#__PURE__*/React.createElement(Btn, {
     size: "lg",
     style: { minHeight: 54, justifyContent: 'center', fontSize: 16, fontWeight: 700, background: cbColors.marca },
-    onClick: finish,
+    onClick: () => finish(),
     disabled: busy
   }, busy ? 'Guardando…' : 'Terminar y guardar sesión'), ivTimer ? /*#__PURE__*/React.createElement(IntervalTimerModal, {
     dx: ivTimer,
@@ -6667,6 +6667,9 @@ function CProgress({
       id: 'peso',
       label: 'Peso'
     }, {
+      id: 'fuerza',
+      label: 'Fuerza'
+    }, {
       id: 'sesiones',
       label: 'Sesiones'
     }, {
@@ -6681,11 +6684,14 @@ function CProgress({
     }, {
       id: 'calendario',
       label: 'Calendario'
-    }].filter(t => !(t.id in suyas) || suyas[t.id] || conDatos[t.id]),
+    }].filter(t => { const de = t.id === 'fuerza' ? 'sesiones' : t.id; return !(de in suyas) || suyas[de] || conDatos[de]; }),
     active: view,
     onChange: setView
   }), view === 'peso' ? /*#__PURE__*/React.createElement(CWeight, {
     client: client
+  }) : null, view === 'fuerza' ? /*#__PURE__*/React.createElement(CFuerza, {
+    client: client,
+    program: program
   }) : null, view === 'sesiones' ? /*#__PURE__*/React.createElement(CSessionHistory, {
     client: client
   }) : null, view === 'medidas' ? /*#__PURE__*/React.createElement(CTape, {
@@ -6702,13 +6708,54 @@ function CProgress({
     patientId: client.id
   }));
 }
+// La unidad que el paciente usa en cada ejercicio (la misma que se recuerda en la sesión)
+const unidadDe = (clientId, exId) => { try { const u = JSON.parse(localStorage.getItem('cb_unidad_' + clientId) || '{}') || {}; return u[exId] || u.todo || 'kg'; } catch (e) { return 'kg'; } };
+/* Fuerza: cómo va en cada ejercicio, de todos sus bloques. La línea usa la mejor serie de cada sesión pasada a un solo
+   número (Epley), porque subir repeticiones con el mismo peso también es avanzar. Las descargas no se dibujan. */
+const ORDEN_MUSCULOS = ['Pecho', 'Espalda', 'Deltoide anterior', 'Deltoide lateral', 'Deltoide posterior', 'Bíceps', 'Tríceps', 'Cuádriceps', 'Isquiotibiales', 'Glúteo', 'Aductores', 'Abductores', 'Pantorrilla', 'Abdomen', 'Core'];
+// La serie con más peso; si empatan, la de más repeticiones
+const topeDe = series => series.reduce((m, s) => s.kg > m.kg || s.kg === m.kg && s.reps > m.reps ? s : m, { kg: 0, reps: 0 });
+function CFuerza({ client, program }) {
+  const h = React.createElement;
+  const [datos, setDatos] = React.useState(null);
+  const [abierto, setAbierto] = React.useState(null);
+  const [todos, setTodos] = React.useState(false);
+  React.useEffect(() => { window.CBS.historialEjercicios(client.id).then(setDatos); }, [client.id]);
+  if (datos === null) return h("div", { style: { padding: 24, textAlign: 'center', color: cbColors.zinc600 } }, 'Cargando…');
+  if (datos.error) return h(Empty, { icon: null, title: 'No se pudo cargar', sub: 'Revisa tu señal e intenta de nuevo.' });
+  const delPrograma = new Set(program ? program.weeks.flatMap(w => w.days.flatMap(d => d.exercises.filter(e => !['calentamiento', 'enfriamiento'].includes(e.section)).map(e => e.exerciseId))) : []);
+  const filas = datos.ejercicios.map(e => {
+    const u = unidadDe(client.id, e.id), ses = e.sesiones.filter(x => !x.descarga && mejorSerie(x.series)).map(x => ({ ...x, mejor: mejorSerie(x.series) }));
+    const bloque = ses.filter(x => program && x.programId === program.id), de = bloque.length ? bloque : ses;
+    const ini = de[0], fin = de[de.length - 1], record = ses.reduce((m, x) => { const t = topeDe(x.series); return !m || t.kg > m.tope.kg || t.kg === m.tope.kg && t.reps > m.tope.reps ? { ...x, tope: t } : m; }, null);
+    return { ...e, u, ses, ini, fin, record, actual: delPrograma.has(e.id), cambio: de.length > 1 ? 100 * (fuerzaDe(fin.mejor) / fuerzaDe(ini.mejor) - 1) : null };
+  }).filter(e => e.ses.length);
+  if (!filas.length) return h(Empty, { icon: null, title: 'Aquí vas a ver tu fuerza', sub: 'Anota peso y repeticiones en tus sesiones y aparecerá cómo vas en cada ejercicio.' });
+  const delBloque = filas.filter(e => e.actual && e.cambio != null), suben = delBloque.filter(e => e.cambio >= 1).length;
+  const desde = CB.addDays(CB.TODAY, -28), records = filas.filter(e => e.ses.length > 1 && e.record && e.record.fecha >= desde && e.record.tope.kg > topeDe(e.ses[0].series).kg).length;
+  const ver = filas.filter(e => todos || e.actual || !delPrograma.size), grupos = [...new Set(ver.map(e => e.grupo || 'Otros'))].sort((p, q) => (ORDEN_MUSCULOS.indexOf(p) + 1 || 99) - (ORDEN_MUSCULOS.indexOf(q) + 1 || 99));
+  const serie = (x, u) => pesoEn(x.kg, u) + ' ' + u + ' × ' + x.reps;
+  const detalle = e => h("div", { style: { padding: '0 0 12px' } },
+    e.ses.length > 1 ? h(LineChart, { width: 330, height: 150, data: e.ses.slice(-16).map(x => ({ x: CB.fmtDate(x.fecha), y: pesoEn(fuerzaDe(x.mejor), e.u) })), yFmt: v => Math.round(v) }) : null,
+    h("div", { style: { fontSize: 13, color: cbColors.zinc600, lineHeight: 1.45, margin: '2px 0 10px' } }, 'Fuerza estimada en ' + e.u + ': junta el peso y las repeticiones de tu mejor serie en un solo número.'),
+    h("div", { style: { fontSize: 14.5, fontWeight: 700, marginBottom: 6 } }, 'Tu récord: ' + serie(e.record.tope, e.u) + ', el ' + CB.fmtDate(e.record.fecha)),
+    e.ses.slice(-5).reverse().map(x => h("div", { key: x.id, style: { display: 'flex', gap: 12, fontSize: 14, lineHeight: 1.45, padding: '5px 0', borderTop: '1px solid ' + cbColors.zinc100 } }, h("span", { style: { width: 56, flexShrink: 0, color: cbColors.zinc600 } }, CB.fmtDate(x.fecha)), h("span", { style: { fontVariantNumeric: 'tabular-nums' } }, textoSeries(x.series, e.u)))));
+  return h("div", { style: { display: 'flex', flexDirection: 'column', gap: 14 } },
+    delBloque.length ? h(Card, { pad: 18, style: { borderRadius: 22 } }, h("div", { style: { fontSize: 14, color: cbColors.zinc600 } }, 'En este bloque'), h("div", { style: { fontSize: 24, fontWeight: 800, letterSpacing: '-0.02em', lineHeight: 1.2, marginTop: 2 } }, 'Subiste en ' + suben + ' de ' + delBloque.length + ' ejercicios'), records ? h("div", { style: { fontSize: 15, color: cbColors.ok700, fontWeight: 600, marginTop: 6 } }, (records === 1 ? '1 récord de peso' : records + ' récords de peso') + ' en las últimas 4 semanas') : null) : null,
+    grupos.map(g => h(Card, { key: g, pad: 0, style: { borderRadius: 22, padding: '14px 18px 4px' } }, h("div", { style: { fontSize: 14, color: cbColors.zinc600, marginBottom: 2 } }, g), ver.filter(e => (e.grupo || 'Otros') === g).map((e, i) => h("div", { key: e.id, style: { borderTop: i ? '1px solid ' + cbColors.zinc100 : 'none' } },
+      h("button", { type: 'button', 'aria-expanded': abierto === e.id, onClick: () => setAbierto(abierto === e.id ? null : e.id), style: { width: '100%', display: 'flex', alignItems: 'center', gap: 12, minHeight: 64, padding: '8px 0', border: 'none', background: 'none', textAlign: 'left', fontFamily: 'inherit', color: 'inherit', cursor: 'pointer' } },
+        h("span", { style: { flex: 1, minWidth: 0 } }, h("span", { style: { display: 'block', fontSize: 15, fontWeight: 700, lineHeight: 1.3 } }, e.name), h("span", { style: { display: 'block', fontSize: 14, color: cbColors.zinc600, marginTop: 2 } }, e.ini !== e.fin ? 'De ' + serie(e.ini.mejor, e.u) + ' a ' + serie(e.fin.mejor, e.u) : 'Vas en ' + serie(e.fin.mejor, e.u))),
+        h("span", { style: { flexShrink: 0, textAlign: 'right' } }, e.ses.length > 1 ? h(Spark, { data: e.ses.slice(-10).map(x => fuerzaDe(x.mejor)), width: 64, height: 24 }) : null, e.cambio == null ? null : h("span", { style: { display: 'block', fontSize: 14, fontWeight: 700, color: e.cambio >= 1 ? cbColors.ok700 : cbColors.zinc600 } }, e.cambio >= 1 ? '+' + Math.round(e.cambio) + '%' : e.cambio > -1 ? 'Igual' : Math.round(e.cambio) + '%'))),
+      abierto === e.id ? detalle(e) : null)))),
+    delPrograma.size && filas.some(e => !e.actual) ? h(Btn, { variant: 'outline', style: { minHeight: 48, justifyContent: 'center' }, onClick: () => setTodos(!todos) }, todos ? 'Ver solo los de mi programa' : 'Ver también los que hice antes') : null);
+}
 function CSessionHistory({
   client
 }) {
   const [logs, setLogs] = React.useState(null);
   const [open, setOpen] = React.useState(null);
   React.useEffect(() => {
-    window.CB_SUPA.from('workout_logs').select('id, date, week_number, program_day_id, session_rpe, duration_min, notes, cardio_min, cardio_rpe, set_logs(exercise_id, set_number, weight_kg, reps, rir, velocity_ms, exercises(name))').eq('patient_id', client.id).order('date', {
+    window.CB_SUPA.from('workout_logs').select('id, date, week_number, program_day_id, session_rpe, duration_min, notes, cardio_min, cardio_rpe, program_days(name), set_logs(exercise_id, set_number, weight_kg, reps, rir, velocity_ms, exercises(name))').eq('patient_id', client.id).order('date', {
       ascending: false
     }).limit(50).then(({
       data
@@ -6757,16 +6804,13 @@ function CSessionHistory({
         fontWeight: 700,
         fontSize: 15
       }
-    }, "Semana ", l.week_number, " \xB7 ", CB.fmtDate(l.date, {
-      day: 'numeric',
-      month: 'short'
-    })), /*#__PURE__*/React.createElement("div", {
+    }, l.program_days && l.program_days.name || 'Sesión'), /*#__PURE__*/React.createElement("div", {
       style: {
         fontSize: 13.5,
         color: cbColors.zinc600,
         marginTop: 2
       }
-    }, l.session_rpe ? 'RPE ' + l.session_rpe : '', l.duration_min ? (l.session_rpe ? ' · ' : '') + l.duration_min + ' min' : '', Object.keys(byEx).length ? ' · ' + Object.keys(byEx).length + ' ejercicios' : '')), /*#__PURE__*/React.createElement("span", {
+    }, CB.fmtDate(l.date, { weekday: 'long', day: 'numeric', month: 'short' }), ', semana ', l.week_number, l.session_rpe ? ' · RPE ' + l.session_rpe : '', l.duration_min ? ' · ' + l.duration_min + ' min' : '', Object.keys(byEx).length ? ' · ' + Object.keys(byEx).length + ' ejercicios' : '')), /*#__PURE__*/React.createElement("span", {
       style: {
         color: cbColors.zinc600
       }
@@ -6818,7 +6862,7 @@ function CSessionHistory({
         background: cbColors.emerald50,
         color: cbColors.emerald700
       }
-    }, "S", s.set_number, ": ", s.weight_kg ?? '—', "kg \xD7 ", s.reps ?? '—', s.rir != null ? ' · RIR ' + s.rir : '', s.velocity_ms != null ? ' · ' + s.velocity_ms + ' m/s' : '')))))) : null);
+    }, "S", s.set_number, ": ", s.weight_kg == null ? '—' : pesoEn(s.weight_kg, unidadDe(client.id, s.exercise_id)), ' ', unidadDe(client.id, s.exercise_id), " \xD7 ", s.reps ?? '—', s.rir != null ? ' · RIR ' + s.rir : '', s.velocity_ms != null ? ' · ' + s.velocity_ms + ' m/s' : '')))))) : null);
   }));
 }
 function CWeight({

@@ -79,13 +79,13 @@ const pruebas = {
       await p.getByRole('button', { name: 'Continuar', exact: true }).click();
       await p.getByRole('timer').waitFor();
     };
-    const reps = i => p.getByRole('checkbox', { name: /^Serie/ }).nth(i).click();
+    const reps = () => p.getByRole('group', { name: /^Repeticiones de la serie/ }).getByRole('button').nth(3).click(); // dice cuántas hizo
     const min = () => p.getByLabel('Duración en minutos').inputValue();
     await entrar();
     igual(await min(), '', 'el estimado del coach no se pone solo');
     await p.waitForTimeout(200);
-    await ctx.clock.fastForward('05:00'); await reps(0);
-    await ctx.clock.fastForward('20:00'); await reps(1);
+    await ctx.clock.fastForward('05:00'); await reps();
+    await ctx.clock.fastForward('20:00'); await reps();
     await ctx.clock.fastForward('02:00');
     const log = await p.evaluate(() => { const l = __T.workout_logs.at(-1); return [l.duration_min, l.session_rpe]; });
     igual(log, [null, null], 'el autoguardado no inventa minutos');
@@ -100,7 +100,8 @@ const pruebas = {
     await p.getByRole('radio', { name: /^RPE 8/ }).click();
     await p.getByRole('button', { name: 'y medio' }).click();
     if (process.env.FOTO) { await p.getByRole('button', { name: /^Terminar/ }).scrollIntoViewIfNeeded(); await p.screenshot({ path: process.env.FOTO + '-fin.png' }); await p.evaluate(() => scrollTo(0, 0)); await p.screenshot({ path: process.env.FOTO + '-ini.png' }); }
-    await p.getByRole('button', { name: /^Terminar/ }).click();
+    await p.getByRole('button', { name: 'Terminar y guardar sesión' }).click();
+    await p.getByRole('button', { name: 'Terminar así' }).click();
     await p.getByText('¡Sesión completada!').waitFor();
     igual(await p.evaluate(() => { const l = __T.workout_logs.at(-1); return [Number(l.duration_min), l.session_rpe, __T.set_logs.filter(s => s.workout_log_id === l.id).length, Object.keys(localStorage).filter(k => k.startsWith('cb_reloj_')).length]; }), [37, 8.5, 2, 0], 'guardado');
     // Casos difíciles, directo a la regla
@@ -168,6 +169,7 @@ const pruebas = {
     await p.getByText('Jorge Medina').first().click();
     await p.getByRole('tab', { name: 'Entrenamiento' }).or(p.getByRole('tab', { name: 'Entreno' })).first().click();
     await p.getByText('Analítica', { exact: true }).first().click();
+    await p.getByRole('button', { name: 'Ver todas las gráficas' }).click();
     await p.getByText('Cardio por semana').waitFor();
     const t = await p.locator('body').innerText();
     if (process.env.FOTO) await p.screenshot({ path: process.env.FOTO + '-an.png', fullPage: true });
