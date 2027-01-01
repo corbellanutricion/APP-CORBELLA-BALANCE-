@@ -1230,13 +1230,8 @@ function PlanEditor({
   // opción 1 como los macros de arriba) -- en la práctica el paciente va
   // rotando entre las opciones que le damos, así que el promedio refleja
   // mejor lo que realmente come en conjunto.
-  const filasDeOpcion = o => {
-    const menu = menuById(optId(o)), receta = menu && menu.items || [], propios = o.customItems || [];
-    if (!propios.length) return receta.map(it => ({ food: it.food, qty: it.qty * optScale(o) }));
-    return propios.map(ci => ({ food: (receta.find(it => it.foodId === ci.foodId) || {}).food || (allFoods || []).find(f => f.id === ci.foodId), qty: ci.qty }));
-  };
   const totMicros = cbJuntarMicros((p.meals || []).map(m => {
-    const opciones = (m.options || []).filter(o => o && menuById(optId(o))).map(o => cbMicros(filasDeOpcion(o)));
+    const opciones = (m.options || []).filter(o => o && menuById(optId(o))).map(o => cbMicros(cbFilasDeOpcion(o, menuById(optId(o)), porId)));
     return cbJuntarMicros(opciones, opciones.length);
   }));
   const pct = p.kcal ? Math.round(tot.kcal / p.kcal * 100) : 0;
