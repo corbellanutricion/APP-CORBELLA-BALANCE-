@@ -6,8 +6,8 @@
   "scope": "/APP-CORBELLA-BALANCE-/",
   "display": "standalone",
   "orientation": "portrait-primary",
-  "background_color": "#064E3B",
-  "theme_color": "#10B981",
+  "background_color": "#141414",
+  "theme_color": "#141414",
   "lang": "es",
   "icons": [
     {

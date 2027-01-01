@@ -318,7 +318,7 @@ function DTNutricion({
   }, "Cargando\u2026"));
   const adherenceDays = adherence.length;
   const adherencePct = Math.round(adherenceDays / 30 * 100);
-  const adherenceColor = adherencePct >= 70 ? cbColors.emerald600 : adherencePct >= 40 ? cbColors.amber700 : cbColors.red700;
+  const adherenceColor = adherencePct >= 70 ? cbColors.ok600 : adherencePct >= 40 ? cbColors.amber700 : cbColors.red700;
   return /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("div", {
     style: {
       display: 'flex',
@@ -372,7 +372,7 @@ function DTNutricion({
         width: 18,
         height: 18,
         borderRadius: 4,
-        background: log ? log.count >= 3 ? cbColors.emerald500 : cbColors.emerald200 : cbColors.zinc100
+        background: log ? log.count >= 3 ? cbColors.ok500 : cbColors.ok200 : cbColors.zinc100
       }
     });
   }))), /*#__PURE__*/React.createElement("div", {
@@ -387,7 +387,7 @@ function DTNutricion({
       width: 10,
       height: 10,
       borderRadius: 3,
-      background: cbColors.emerald500,
+      background: cbColors.ok500,
       marginRight: 4
     }
   }), "3+ comidas registradas", /*#__PURE__*/React.createElement("span", {
@@ -396,7 +396,7 @@ function DTNutricion({
       width: 10,
       height: 10,
       borderRadius: 3,
-      background: cbColors.emerald200,
+      background: cbColors.ok200,
       marginLeft: 12,
       marginRight: 4
     }
@@ -1632,7 +1632,7 @@ function PlanEditor({
     p: 0,
     c: 0,
     f: 5,
-    color: cbColors.emerald600
+    color: cbColors.ok600
   }, {
     key: 'verdura',
     label: 'Verdura',
@@ -2431,11 +2431,11 @@ function PlanEditor({
         padding: '8px 12px',
         textAlign: 'center',
         fontWeight: 800,
-        color: ok ? cbColors.emerald600 : Math.abs(diff) < p.kcal * 0.1 ? cbColors.amber : cbColors.red,
+        color: ok ? cbColors.ok600 : Math.abs(diff) < p.kcal * 0.1 ? cbColors.amber : cbColors.red,
         borderTop: '2px solid ' + cbColors.zinc200
       }
     }, totalKcal > 0 ? `${totalKcal} ${diff > 0 ? '↑' : diff < 0 ? '↓' : '✓'}` : '—');
-  })()), [['proteína', 'p', cbColors.blue], ['carbs', 'c', cbColors.amber], ['grasa', 'f', cbColors.emerald600]].map(([label, key, color]) => /*#__PURE__*/React.createElement("tr", {
+  })()), [['proteína', 'p', cbColors.blue], ['carbs', 'c', cbColors.amber], ['grasa', 'f', cbColors.ok600]].map(([label, key, color]) => /*#__PURE__*/React.createElement("tr", {
     key: key
   }, /*#__PURE__*/React.createElement("td", {
     style: {
@@ -2469,7 +2469,7 @@ function PlanEditor({
         textAlign: 'center',
         fontSize: 12,
         fontWeight: 700,
-        color: ok ? cbColors.emerald600 : cbColors.amber,
+        color: ok ? cbColors.ok600 : cbColors.amber,
         borderBottom: '1px solid ' + cbColors.zinc100
       }
     }, total > 0 ? `${total}g ${diff > 0 ? '↑' : diff < 0 ? '↓' : '✓'}` : '—');
@@ -2642,7 +2642,7 @@ function PlanEditor({
     const sumWM = p.meals.reduce((a, mx) => a + weightOfM(slotOf(mx.name)), 0) || 1;
     const targetKcalM = hasEqM ? EQ_GROUPS.reduce((t, g) => t + (parseFloat(eqOfM[g.key]) || 0) * g.kcal, 0) : p.kcal * weightOfM(slotOf(m.name)) / sumWM;
     const pctM = mm && targetKcalM ? Math.round(mm.kcal / targetKcalM * 100) : null;
-    const dotColor = pctM === null ? cbColors.zinc300 : pctM >= 90 && pctM <= 110 ? cbColors.emerald500 : pctM >= 80 && pctM <= 120 ? '#F59E0B' : '#EF4444';
+    const dotColor = pctM === null ? cbColors.zinc300 : pctM >= 90 && pctM <= 110 ? cbColors.ok500 : pctM >= 80 && pctM <= 120 ? '#F59E0B' : '#EF4444';
     return /*#__PURE__*/React.createElement("div", {
       key: oi,
       style: {
@@ -2709,7 +2709,7 @@ function PlanEditor({
       },
       title: "Ajustar este men\xFA",
       style: {
-        border: '1px solid ' + cbColors.emerald200,
+        border: '1px solid ' + cbColors.zinc200,
         background: cbColors.emerald50,
         cursor: 'pointer',
         color: cbColors.emerald600,
@@ -2722,7 +2722,7 @@ function PlanEditor({
       onClick: () => regenerateOption(mi, oi),
       title: "Generar otra opci\xF3n",
       style: {
-        border: '1px solid ' + cbColors.emerald200,
+        border: '1px solid ' + cbColors.zinc200,
         background: cbColors.emerald50,
         cursor: 'pointer',
         color: cbColors.emerald600,
@@ -3435,8 +3435,8 @@ function PlanEditor({
     }, "\xDAsalo para cambiar el carbohidrato, la fruta o la verdura de la receta por otra que prefieras.")), /*#__PURE__*/React.createElement("div", {
       style: {
         marginTop: 14,
-        background: kcalOk ? cbColors.emerald50 : kcalWarn ? cbColors.amber100 : cbColors.red100,
-        border: '1px solid ' + (kcalOk ? cbColors.emerald300 : kcalWarn ? cbColors.amber300 : cbColors.red300),
+        background: kcalOk ? cbColors.ok50 : kcalWarn ? cbColors.amber100 : cbColors.red100,
+        border: '1px solid ' + (kcalOk ? cbColors.ok300 : kcalWarn ? cbColors.amber300 : cbColors.red300),
         borderRadius: 10,
         padding: '10px 14px'
       }
@@ -3458,7 +3458,7 @@ function PlanEditor({
       style: {
         fontSize: 12,
         fontWeight: 800,
-        color: kcalOk ? cbColors.emerald700 : kcalWarn ? cbColors.amber700 : cbColors.red700
+        color: kcalOk ? cbColors.ok700 : kcalWarn ? cbColors.amber700 : cbColors.red700
       }
     }, kcalOk ? '✓ Cuadra con ' : kcalWarn ? 'Se aleja de ' : 'No cuadra con ', mm2Meal.name, " (", pct, "% de ", Math.round(target.kcal), " kcal)") : null), !kcalOk && pct !== null ? /*#__PURE__*/React.createElement("div", {
       style: {
@@ -3922,8 +3922,8 @@ const SESSION_TYPE_OPTS_ALL = {
   hipertrofia: {
     id: 'hipertrofia',
     label: 'Hipertrofia',
-    color: cbColors.emerald700,
-    bg: cbColors.emerald50
+    color: cbColors.ok700,
+    bg: cbColors.ok50
   },
   preparacion_fisica: {
     id: 'preparacion_fisica',
@@ -4172,8 +4172,8 @@ function DTCalendarioSupa({
       width: 36,
       height: 36,
       borderRadius: 10,
-      border: '1px solid ' + (w.week === week ? cbColors.emerald500 : cbColors.zinc200),
-      background: w.week === week ? cbColors.emerald500 : cbColors.cardBg,
+      border: '1px solid ' + (w.week === week ? cbColors.sel : cbColors.zinc200),
+      background: w.week === week ? cbColors.sel : cbColors.cardBg,
       color: w.week === week ? '#fff' : cbColors.zinc600,
       fontWeight: 700,
       fontSize: 12.5,
@@ -4443,8 +4443,8 @@ function DTPerfilAtletaSupa({
       fontFamily: 'inherit',
       fontWeight: 700,
       fontSize: 13,
-      border: '2px solid ' + (p[q.key] === n ? cbColors.emerald500 : cbColors.zinc200),
-      background: p[q.key] === n ? cbColors.emerald500 : cbColors.cardBg,
+      border: '2px solid ' + (p[q.key] === n ? cbColors.sel : cbColors.zinc200),
+      background: p[q.key] === n ? cbColors.sel : cbColors.cardBg,
       color: p[q.key] === n ? '#fff' : cbColors.zinc500,
       borderRadius: 8
     }
@@ -4670,7 +4670,7 @@ function PerfilClienteModal({ client, program, datos, extras, onClose, onSaved }
     return h("div", { key: id, style: { display: 'flex', alignItems: 'center', gap: 12, padding: '10px 0', borderTop: '1px solid ' + cbColors.zinc100 } },
       h("div", { style: { flex: 1, minWidth: 0 } }, h("div", { style: { fontWeight: 700, fontSize: 14 } }, nombre), h("div", { style: nota }, incluida && queIncluida || que, fijo ? h("b", { style: { display: 'block' } }, fijo) : null)),
       h("button", { type: 'button', role: 'switch', 'aria-checked': si, 'aria-label': nombre, disabled: !!fijo, onClick: () => setOn(on.includes(id) ? on.filter(x => x !== id) : [...on, id]), style: { width: 60, height: 44, flexShrink: 0, border: 'none', background: 'none', padding: 0, cursor: fijo ? 'default' : 'pointer', opacity: fijo ? 0.5 : 1 } },
-        h("span", { style: { display: 'block', width: 50, height: 28, margin: '0 auto', borderRadius: 9999, background: si ? cbColors.emerald600 : cbColors.zinc300, position: 'relative' } }, h("span", { style: { position: 'absolute', top: 3, left: si ? 25 : 3, width: 22, height: 22, borderRadius: 9999, background: '#fff', transition: 'left .15s' } }))));
+        h("span", { style: { display: 'block', width: 50, height: 28, margin: '0 auto', borderRadius: 9999, background: si ? cbColors.sel : cbColors.zinc300, position: 'relative' } }, h("span", { style: { position: 'absolute', top: 3, left: si ? 25 : 3, width: 22, height: 22, borderRadius: 9999, background: '#fff', transition: 'left .15s' } }))));
   }),
   h("p", { style: { ...nota, margin: '12px 0 0', background: cbColors.zinc50, borderRadius: 12, padding: '10px 12px' } }, 'Siempre a la vista para todos: peso, repeticiones, RIR, RPE, minutos, tonelaje, cuestionario, dolencias y check-in.'),
   err ? h("div", { role: 'alert', style: { marginTop: 10, background: cbColors.red100, color: cbColors.red700, fontSize: 13.5, padding: '10px 12px', borderRadius: 10 } }, err) : null);
@@ -5017,7 +5017,7 @@ function DTAnaliticaSupa({
   } : ratio <= 1.3 ? {
     nivel: 1,
     label: 'Carga estable',
-    color: cbColors.emerald600,
+    color: cbColors.ok600,
     text: 'La carga se parece a su promedio de las últimas 4 semanas.'
   } : ratio <= 1.5 ? {
     nivel: 2,
@@ -5117,7 +5117,7 @@ function DTAnaliticaSupa({
   } : null;
   const readinessZone = lastReadinessAvg == null ? null : lastReadinessAvg >= 21 ? {
     label: 'Óptima',
-    color: cbColors.emerald600
+    color: cbColors.ok600
   } : lastReadinessAvg >= 15 ? {
     label: 'Normal',
     color: cbColors.amber
@@ -5156,7 +5156,7 @@ function DTAnaliticaSupa({
   // El promedio usa semanas completas; la que va en curso se ve en su barra. En la primera semana aún no hay promedio.
   const adherenceDone = adherenceRows.filter(r => cbSemanaCompleta(program, logs, r.w));
   const avgAdherence = adherenceDone.length ? Math.round(adherenceDone.reduce((a, r) => a + r.pct, 0) / adherenceDone.length) : null;
-  const adherenceColorOf = pct => pct >= 100 ? cbColors.emerald500 : pct >= 50 ? '#F59E0B' : '#EF4444';
+  const adherenceColorOf = pct => pct >= 100 ? cbColors.ok500 : pct >= 50 ? '#F59E0B' : '#EF4444';
   // ── Récords personales por ejercicio (mejor peso y mejor e1RM) -- igual, se reutiliza
   // tanto en su tarjeta como en el resumen ──
   const prByExercise = {};
@@ -5404,7 +5404,7 @@ function DTAnaliticaSupa({
       alignItems: 'flex-start',
       fontSize: 13,
       fontWeight: 600,
-      color: h.tone === 'error' ? cbColors.red : h.tone === 'warning' ? cbColors.amber700 || cbColors.amber : h.tone === 'success' ? cbColors.emerald700 : cbColors.zinc600
+      color: h.tone === 'error' ? cbColors.red : h.tone === 'warning' ? cbColors.amber700 || cbColors.amber : h.tone === 'success' ? cbColors.ok700 : cbColors.zinc600
     }
   }, /*#__PURE__*/React.createElement("span", {
     style: { marginTop: 1 }
@@ -6094,7 +6094,7 @@ function DTHistorialSupa({
   const cmpTon = tonByWeek[cmpW];
   const prevTon = tonByWeek[cmpPrevW];
   const progPct = cmpTon && prevTon ? Math.round((cmpTon - prevTon) / prevTon * 100) : null;
-  const progColor = progPct == null ? cbColors.zinc400 : progPct >= 5 ? cbColors.emerald600 : progPct >= 0 ? cbColors.amber : cbColors.red;
+  const progColor = progPct == null ? cbColors.zinc400 : progPct >= 5 ? cbColors.ok600 : progPct >= 0 ? cbColors.amber : cbColors.red;
   const progLabel = progPct == null ? '—' : progPct > 0 ? '+' + progPct + '%' : progPct + '%';
   return /*#__PURE__*/React.createElement("div", {
     style: {
@@ -6236,7 +6236,7 @@ function DTHistorialSupa({
     }
   }, lastKg, " kg")), gainKg !== null ? /*#__PURE__*/React.createElement("span", null, "Ganancia: ", /*#__PURE__*/React.createElement("b", {
     style: {
-      color: gainKg >= 0 ? cbColors.emerald600 : cbColors.red
+      color: gainKg >= 0 ? cbColors.ok600 : cbColors.red
     }
   }, gainKg >= 0 ? '+' : '', gainKg, " kg")) : null)) : exProgression.length === 1 ? /*#__PURE__*/React.createElement("div", {
     style: {
@@ -6306,7 +6306,7 @@ function DTHistorialSupa({
     }
   }, mgLastSets)), mgGainPct !== null ? /*#__PURE__*/React.createElement("span", null, "Tonelaje vs. inicio: ", /*#__PURE__*/React.createElement("b", {
     style: {
-      color: mgGainPct >= 0 ? cbColors.emerald600 : cbColors.red
+      color: mgGainPct >= 0 ? cbColors.ok600 : cbColors.red
     }
   }, mgGainPct >= 0 ? '+' : '', mgGainPct, "%")) : null)) : mgProgression.length === 1 ? /*#__PURE__*/React.createElement("div", {
     style: {
@@ -6779,8 +6779,8 @@ function DTDosificacionSupa({
       borderRadius: 8,
       fontWeight: 700,
       fontSize: 12.5,
-      background: v ? `rgba(16,185,129,${0.12 + 0.45 * v / (max || 1)})` : 'transparent',
-      color: v ? cbColors.emerald900 : cbColors.zinc300
+      background: v ? `rgba(113,113,122,${0.12 + 0.45 * v / (max || 1)})` : 'transparent',
+      color: v ? cbColors.zinc900 : cbColors.zinc300
     }
   }, v || '·');
   const th = (txt, extra) => /*#__PURE__*/React.createElement("th", {
@@ -6851,8 +6851,8 @@ function DTDosificacionSupa({
       /*#__PURE__*/React.createElement("span", {
         style: {
           fontSize: 11.5, fontWeight: 700, padding: '2px 8px', borderRadius: 9999,
-          background: row.estado === 'ok' ? cbColors.emerald50 : cbColors.amber100,
-          color: row.estado === 'ok' ? cbColors.emerald700 : cbColors.amber700
+          background: row.estado === 'ok' ? cbColors.ok50 : cbColors.amber100,
+          color: row.estado === 'ok' ? cbColors.ok700 : cbColors.amber700
         }
       }, row.sesiones, "/sem (recomendado ", row.range.min, "-", row.range.max, ")"),
       /*#__PURE__*/React.createElement("span", {
@@ -6919,8 +6919,8 @@ function DTDosificacionSupa({
         fontWeight: 700,
         padding: '2px 8px',
         borderRadius: 9999,
-        background: rc.rows.find(x => x.role === r).actual >= rc.rows.find(x => x.role === r).planned ? cbColors.emerald50 : cbColors.amber100,
-        color: rc.rows.find(x => x.role === r).actual >= rc.rows.find(x => x.role === r).planned ? cbColors.emerald700 : cbColors.amber700
+        background: rc.rows.find(x => x.role === r).actual >= rc.rows.find(x => x.role === r).planned ? cbColors.ok50 : cbColors.amber100,
+        color: rc.rows.find(x => x.role === r).actual >= rc.rows.find(x => x.role === r).planned ? cbColors.ok700 : cbColors.amber700
       }
     }, ROLE_LABEL[r], " ", rc.rows.find(x => x.role === r).actual, "/", rc.rows.find(x => x.role === r).planned)) : null));
   })) : null;
@@ -7034,8 +7034,8 @@ function DTDosificacionSupa({
     style: {
       padding: '5px 11px',
       borderRadius: 9,
-      border: '1px solid ' + (program.level === lv ? cbColors.emerald500 : cbColors.zinc200),
-      background: program.level === lv ? cbColors.emerald500 : cbColors.cardBg,
+      border: '1px solid ' + (program.level === lv ? cbColors.sel : cbColors.zinc200),
+      background: program.level === lv ? cbColors.sel : cbColors.cardBg,
       color: program.level === lv ? '#fff' : cbColors.zinc600,
       fontWeight: 700,
       fontSize: 12,
@@ -7161,8 +7161,8 @@ function DTDosificacionSupa({
       minWidth: 38,
       height: 38,
       borderRadius: 11,
-      border: '1px solid ' + (x.week === week ? cbColors.emerald500 : cbColors.zinc200),
-      background: x.week === week ? cbColors.emerald500 : cbColors.cardBg,
+      border: '1px solid ' + (x.week === week ? cbColors.sel : cbColors.zinc200),
+      background: x.week === week ? cbColors.sel : cbColors.cardBg,
       color: x.week === week ? '#fff' : cbColors.zinc600,
       fontWeight: 700,
       fontSize: 12.5,
@@ -7593,7 +7593,7 @@ function DTDosificacionSupa({
       style: {
         fontSize: 9.5,
         fontWeight: 700,
-        color: Math.abs(diff) <= 2 ? cbColors.emerald600 : diff < 0 ? cbColors.amber : cbColors.violet600
+        color: Math.abs(diff) <= 2 ? cbColors.ok600 : diff < 0 ? cbColors.amber : cbColors.violet600
       }
     }, diff === 0 ? '✓' : diff > 0 ? '+' + diff : diff));
   }), /*#__PURE__*/React.createElement("td", null))))), /*#__PURE__*/React.createElement("div", {
@@ -9230,8 +9230,8 @@ function ProgramEditorSupa({
       width: 36,
       height: 36,
       borderRadius: 10,
-      border: '1px solid ' + (w.week === week ? cbColors.emerald500 : cbColors.zinc200),
-      background: w.week === week ? cbColors.emerald500 : cbColors.cardBg,
+      border: '1px solid ' + (w.week === week ? cbColors.sel : cbColors.zinc200),
+      background: w.week === week ? cbColors.sel : cbColors.cardBg,
       color: w.week === week ? '#fff' : cbColors.zinc600,
       fontWeight: 700,
       fontSize: 12.5,
@@ -9421,8 +9421,8 @@ function ProgramEditorSupa({
         fontWeight: 700,
         padding: '2px 8px',
         borderRadius: 9999,
-        background: roleCov.rows.find(x => x.role === r).actual >= roleCov.rows.find(x => x.role === r).planned ? cbColors.emerald50 : cbColors.amber100,
-        color: roleCov.rows.find(x => x.role === r).actual >= roleCov.rows.find(x => x.role === r).planned ? cbColors.emerald700 : cbColors.amber700
+        background: roleCov.rows.find(x => x.role === r).actual >= roleCov.rows.find(x => x.role === r).planned ? cbColors.ok50 : cbColors.amber100,
+        color: roleCov.rows.find(x => x.role === r).actual >= roleCov.rows.find(x => x.role === r).planned ? cbColors.ok700 : cbColors.amber700
       }
     }, ROLE_LABEL[r], " ", roleCov.rows.find(x => x.role === r).actual, "/", roleCov.rows.find(x => x.role === r).planned, " +")) : null) : null, dayShowsPerf(program, day) ? /*#__PURE__*/React.createElement("div", {
       style: {
@@ -9555,8 +9555,8 @@ function ProgramEditorSupa({
         fontWeight: 700,
         padding: '3px 9px',
         borderRadius: 9999,
-        background: r.actual >= r.planned ? cbColors.emerald50 : cbColors.amber100,
-        color: r.actual >= r.planned ? cbColors.emerald700 : cbColors.amber700
+        background: r.actual >= r.planned ? cbColors.ok50 : cbColors.amber100,
+        color: r.actual >= r.planned ? cbColors.ok700 : cbColors.amber700
       }
     }, r.g, " ", r.actual, "/", r.planned, " +"))) : null, day.exercises.filter(dx => dx.section === 'calentamiento').length > 0 ? /*#__PURE__*/React.createElement("div", {
       style: {
@@ -11440,8 +11440,8 @@ function renderDoseAlerts(day) {
     const range = PERF_SESSION_RANGE[pillar];
     const label = pillar === 'pliometria' ? 'contactos' : 'lanzamientos';
     const estado = contacts < range.min ? 'bajo' : contacts > range.max ? 'alto' : 'ok';
-    const bg = estado === 'alto' ? cbColors.red100 : estado === 'bajo' ? cbColors.zinc100 : cbColors.emerald50;
-    const color = estado === 'alto' ? cbColors.red700 : estado === 'bajo' ? cbColors.zinc500 : cbColors.emerald700;
+    const bg = estado === 'alto' ? cbColors.red100 : estado === 'bajo' ? cbColors.zinc100 : cbColors.ok50;
+    const color = estado === 'alto' ? cbColors.red700 : estado === 'bajo' ? cbColors.zinc500 : cbColors.ok700;
     const expTitle = pillar === 'pliometria' ? 'Volumen inicial por experiencia (contactos/sesión): ' + PLIO_VOLUME_BY_EXPERIENCE.map(e => e.label + ' ' + e.min + '-' + e.max).join(' · ') : undefined;
     rows.push(React.createElement("span", {
       key: pillar,
@@ -11560,8 +11560,8 @@ const GOAL_OPTS = [{
   label: CB_PERFILES.hipertrofia.nombre,
   sub: 'Series por músculo, carga, RIR y RPE',
   icon: 'entreno',
-  color: cbColors.emerald700,
-  bg: cbColors.emerald50
+  color: cbColors.ok700,
+  bg: cbColors.ok50
 }, {
   id: 'rendimiento',
   label: 'Alto rendimiento',
@@ -12309,7 +12309,7 @@ function DTHabitos({
         borderRadius: 9999,
         border: 'none',
         cursor: 'pointer',
-        background: on ? cbColors.emerald500 : cbColors.zinc300,
+        background: on ? cbColors.sel : cbColors.zinc300,
         position: 'relative',
         transition: 'background .2s'
       }
@@ -12348,7 +12348,7 @@ function DTHabitos({
           flex: 1,
           aspectRatio: '1',
           borderRadius: 6,
-          background: ok ? cbColors.emerald500 : log ? cbColors.emerald100 : cbColors.zinc100
+          background: ok ? cbColors.ok500 : log ? cbColors.ok100 : cbColors.zinc100
         }
       }));
     }
@@ -12634,7 +12634,7 @@ function WeeklyTrainingSummary({
     style: thStyle
   }, "RPE sesi\xF3n"))), /*#__PURE__*/React.createElement("tbody", null, weeks.map(w => {
     const d = byWeek[w];
-    const adherenceColor = !planned ? cbColors.zinc500 : d.sessions >= planned ? cbColors.emerald600 : d.sessions >= planned - 1 ? cbColors.amber : cbColors.red;
+    const adherenceColor = !planned ? cbColors.zinc500 : d.sessions >= planned ? cbColors.ok600 : d.sessions >= planned - 1 ? cbColors.amber : cbColors.red;
     return /*#__PURE__*/React.createElement("tr", {
       key: w
     }, /*#__PURE__*/React.createElement("td", {
@@ -13209,7 +13209,7 @@ function DTSeguimiento({
       loadCheckins();
     });
   };
-  const scoreColor = (v, invert) => v == null ? cbColors.zinc300 : (invert ? v <= 2 : v >= 4) ? cbColors.emerald600 : v === 3 ? cbColors.amber : cbColors.red;
+  const scoreColor = (v, invert) => v == null ? cbColors.zinc300 : (invert ? v <= 2 : v >= 4) ? cbColors.ok600 : v === 3 ? cbColors.amber : cbColors.red;
   return /*#__PURE__*/React.createElement("div", {
     style: {
       display: 'flex',
@@ -13278,7 +13278,7 @@ function DTSeguimiento({
     }, sorted.map((c, i) => {
       const v = c.scores[q.key];
       const h = v != null ? v / 5 * 100 : 10;
-      const col = v == null ? cbColors.zinc100 : (q.bad ? v <= 2 : v >= 4) ? cbColors.emerald500 : v === 3 ? cbColors.amber : cbColors.red;
+      const col = v == null ? cbColors.zinc100 : (q.bad ? v <= 2 : v >= 4) ? cbColors.ok500 : v === 3 ? cbColors.amber : cbColors.red;
       return /*#__PURE__*/React.createElement("div", {
         key: i,
         title: `Sem ${c.week_number}: ${v ?? '—'}`,
@@ -13296,7 +13296,7 @@ function DTSeguimiento({
         textAlign: 'right',
         fontSize: 13,
         fontWeight: 700,
-        color: trendGood ? cbColors.emerald600 : trendBad ? cbColors.red : cbColors.zinc400
+        color: trendGood ? cbColors.ok600 : trendBad ? cbColors.red : cbColors.zinc400
       }
     }, trend > 0 ? '↑' : trend < 0 ? '↓' : '→', Math.abs(Math.round(trend * 10) / 10)), /*#__PURE__*/React.createElement("div", {
       style: {
@@ -13641,7 +13641,7 @@ function DTSeguimiento({
       width: 8,
       height: 8,
       borderRadius: 9999,
-      background: cbColors.emerald500,
+      background: cbColors.ok500,
       display: 'inline-block',
       verticalAlign: 'middle'
     },
@@ -13685,7 +13685,7 @@ function DTSeguimiento({
       }
     }, /*#__PURE__*/React.createElement("div", {
       style: {
-        background: mine ? cbColors.emerald500 : cbColors.zinc100,
+        background: mine ? cbColors.sel : cbColors.zinc100,
         color: mine ? '#fff' : cbColors.zinc900,
         padding: '9px 13px',
         borderRadius: mine ? '14px 14px 4px 14px' : '14px 14px 14px 4px',

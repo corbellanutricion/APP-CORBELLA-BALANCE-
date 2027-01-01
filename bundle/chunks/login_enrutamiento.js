@@ -187,7 +187,7 @@ function LoginScreen({
       fontFamily: 'inherit',
       fontSize: 14,
       fontWeight: 600,
-      color: espera > 0 ? '#56605B' : '#04603F'
+      color: espera > 0 ? '#52525B' : '#18181B'
     }
   }, espera > 0 ? `Pedir otro en ${espera} s` : conCodigo ? 'Pedir otro código' : 'Pedir otro correo'));
   if (mode === 'signup_sent') {
@@ -232,7 +232,7 @@ function LoginScreen({
       flexDirection: 'column',
       alignItems: 'center',
       justifyContent: 'center',
-      background: '#064E3B'
+      background: '#141414'
     }
   }, /*#__PURE__*/React.createElement("div", {
     className: "cb-entrada"
@@ -313,7 +313,7 @@ function LoginScreen({
       padding: '10px 14px',
       background: 'none',
       border: 'none',
-      color: '#04603F',
+      color: '#18181B',
       cursor: 'pointer',
       fontSize: 15,
       fontWeight: 600,
@@ -354,7 +354,7 @@ function LoginScreen({
       textAlign: 'center',
       marginTop: 18,
       fontSize: 14,
-      color: '#04603F',
+      color: '#18181B',
       display: mode === 'login' && !window.CB_REGISTRO_VISIBLE ? 'none' : 'block'
     }
   }, mode === 'login' ? !window.CB_REGISTRO_VISIBLE ? null : /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("div", {
@@ -425,7 +425,7 @@ function LoadingScreen({
     className: "cb-aviso"
   }, tarda ? 'Está tardando más de lo normal. Puedes esperar o intentar de nuevo.' : label || ''), tarda ? /*#__PURE__*/React.createElement("button", {
     onClick: () => window.location.reload(),
-    style: { marginTop: 14, padding: '12px 22px', borderRadius: 12, border: 'none', background: '#047857', color: '#fff', fontSize: 15, fontWeight: 600, fontFamily: 'inherit', cursor: 'pointer' }
+    style: { marginTop: 14, padding: '12px 22px', borderRadius: 12, border: 'none', background: cbColors.marca, color: '#fff', fontSize: 15, fontWeight: 600, fontFamily: 'inherit', cursor: 'pointer' }
   }, "Reintentar") : null);
 }
 // ¿El error de una consulta vino de la SESIÓN (token vencido/inválido) o de la RED?
@@ -480,7 +480,7 @@ class CbErrorBoundary extends React.Component {
         window.location.reload();
       },
       style: {
-        background: '#10B981',
+        background: cbColors.marca,
         color: '#fff',
         border: 'none',
         borderRadius: 12,
