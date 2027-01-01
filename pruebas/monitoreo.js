@@ -79,13 +79,13 @@ const pruebas = {
       await p.getByRole('button', { name: 'Continuar', exact: true }).click();
       await p.getByRole('timer').waitFor();
     };
-    const reps = i => p.getByRole('checkbox', { name: /^Serie/ }).nth(i).click();
+    const reps = () => p.getByRole('group', { name: /^Repeticiones de la serie/ }).getByRole('button').nth(3).click(); // dice cuántas hizo
     const min = () => p.getByLabel('Duración en minutos').inputValue();
     await entrar();
     igual(await min(), '', 'el estimado del coach no se pone solo');
     await p.waitForTimeout(200);
-    await ctx.clock.fastForward('05:00'); await reps(0);
-    await ctx.clock.fastForward('20:00'); await reps(1);
+    await ctx.clock.fastForward('05:00'); await reps();
+    await ctx.clock.fastForward('20:00'); await reps();
     await ctx.clock.fastForward('02:00');
     const log = await p.evaluate(() => { const l = __T.workout_logs.at(-1); return [l.duration_min, l.session_rpe]; });
     igual(log, [null, null], 'el autoguardado no inventa minutos');
