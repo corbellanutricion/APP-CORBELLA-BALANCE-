@@ -1276,6 +1276,11 @@ function PlanEditor({
     if (n.includes('cena')) return 'Cena';
     return 'Colación';
   };
+  // Las kcal que le tocan a una comida: las de sus porciones o, si no tiene, su parte del día.
+  const kcalDeComida = m => {
+    const eq = mealEq[m.id] || mealEq[m.name] || {}, peso = x => slotOf(x.name) === 'Colación' ? 0.4 : 1;
+    return EQ_GROUPS.reduce((t, g) => t + (parseFloat(eq[g.key]) || 0) * g.kcal, 0) || (p.kcal || 0) * peso(m) / (p.meals.reduce((t, x) => t + peso(x), 0) || 1);
+  };
   // Adivina el "estilo" de un alimento por palabras clave en su nombre — para que la
   // combinación no mezcle cosas raras juntas (ej. salmón con coco fresco). No es perfecto
   // (se basa en el nombre, no en una etiqueta real), pero evita las combinaciones más obvias.
@@ -1612,7 +1617,7 @@ function PlanEditor({
       const targetF = hasEq ? EQ_GROUPS.reduce((t, g) => t + (parseFloat(eq[g.key]) || 0) * g.f, 0) : null;
       const cands = availableMenus.filter(x => x.slot === slot);
       const requiredGroupsEarly = hasEq ? EQ_GROUPS.filter(g => parseFloat(eq[g.key]) > 0) : [];
-      const pool = (cands.length ? cands : availableMenus).map(x => {
+      const pool = cbVariar((cands.length ? cands : availableMenus).map(x => {
         const base = menuMacros(x, 1);
         if (!base.kcal) return null;
         const scale = Math.round(targetKcal / base.kcal * 100) / 100;
@@ -1633,7 +1638,7 @@ function PlanEditor({
           missingGroupsCount,
           choque: evitar.menu(x)
         };
-      }).filter(Boolean).sort((a, b) => cbAlFinal(a) - cbAlFinal(b) || a.score - b.score).slice(0, 5);
+      }).filter(Boolean).sort((a, b) => cbAlFinal(a) - cbAlFinal(b) || a.score - b.score), 5, x => menuById(x.id), cbAlFinal, slot);
       const requiredGroups = requiredGroupsEarly;
 
       const options = pool.map((x, xi) => {
@@ -3058,16 +3063,23 @@ function PlanEditor({
         fontSize: 13
       }
     }, "\u2715")), ingredientes(mi + '-' + oi));
-  })), addingTo === m.id ? /*#__PURE__*/React.createElement(Select, {
-    autoFocus: true,
-    value: "",
-    onChange: e => {
-      if (!e.target.value) return;
+  })), addingTo === m.id ? cbE(ElegirMenu, {
+    menus: menus.filter(x => !exclusions.includes(x.id)),
+    comida: m.name,
+    tiempo: slotOf(m.name),
+    meta: kcalDeComida(m),
+    puestos: m.options.map(optId),
+    evitar: x => {
+      const choque = evitar.menu(x);
+      return choque && CB_MOTIVO[choque.tipo] + (choque.que.length ? ': ' + choque.que.map(name => cbNombreCorto({ name })).join(', ') : '');
+    },
+    onClose: () => setAddingTo(null),
+    onElegir: selMenu => {
       const meals = [...p.meals];
       meals[mi] = {
         ...m,
         options: [...m.options, {
-          id: e.target.value,
+          id: selMenu.id,
           scale: 1
         }]
       };
@@ -3077,51 +3089,42 @@ function PlanEditor({
       });
       setAddingTo(null);
       // Actualizar porciones de la tabla basado en los macros del menú seleccionado
-      const selMenu = menus.find(x => x.id === e.target.value);
-      if (selMenu) {
-        const mm2 = menuMacros(selMenu, 1);
-        // Estimar porciones por grupo a partir de los macros del menú
-        const protPorciones = Math.round(mm2.protein / 7 * 2) / 2;
-        const grasaPorciones = Math.round((mm2.fat - protPorciones * 3) / 5 * 2) / 2;
-        const carbPorciones = Math.round(mm2.carbs / 15 * 2) / 2;
-        const verdPorciones = Math.round(mm2.kcal < 200 ? 0 : 1);
-        const newEq = {
-          proteina: Math.max(0, protPorciones),
-          carbohidrato: Math.max(0, carbPorciones),
-          grasa: Math.max(0, grasaPorciones),
-          verdura: verdPorciones
+      const mm2 = menuMacros(selMenu, 1);
+      // Estimar porciones por grupo a partir de los macros del menú
+      const protPorciones = Math.round(mm2.protein / 7 * 2) / 2;
+      const grasaPorciones = Math.round((mm2.fat - protPorciones * 3) / 5 * 2) / 2;
+      const carbPorciones = Math.round(mm2.carbs / 15 * 2) / 2;
+      const verdPorciones = Math.round(mm2.kcal < 200 ? 0 : 1);
+      const newEq = {
+        proteina: Math.max(0, protPorciones),
+        carbohidrato: Math.max(0, carbPorciones),
+        grasa: Math.max(0, grasaPorciones),
+        verdura: verdPorciones
+      };
+      setMealEq(prev => {
+        // Si el coach ya definió una distribución para esta comida (en la tabla de
+        // arriba), la respetamos y NO la pisamos al agregar un menú. Solo autocompletamos
+        // cuando la comida todavía no tiene ningún equivalente asignado.
+        const existing = prev[m.id] || prev[m.name] || {};
+        const yaTieneDistribucion = ['carbohidrato', 'proteina', 'grasa', 'verdura', 'fruta', 'lacteo', 'azucar'].some(k => parseFloat(existing[k]) > 0);
+        if (yaTieneDistribucion) return prev;
+        return {
+          ...prev,
+          [m.id]: {
+            ...(prev[m.id] || {}),
+            ...newEq
+          },
+          [m.name]: {
+            ...(prev[m.name] || {}),
+            ...newEq
+          }
         };
-        setMealEq(prev => {
-          // Si el coach ya definió una distribución para esta comida (en la tabla de
-          // arriba), la respetamos y NO la pisamos al agregar un menú. Solo autocompletamos
-          // cuando la comida todavía no tiene ningún equivalente asignado.
-          const existing = prev[m.id] || prev[m.name] || {};
-          const yaTieneDistribucion = ['carbohidrato', 'proteina', 'grasa', 'verdura', 'fruta', 'lacteo', 'azucar'].some(k => parseFloat(existing[k]) > 0);
-          if (yaTieneDistribucion) return prev;
-          return {
-            ...prev,
-            [m.id]: {
-              ...(prev[m.id] || {}),
-              ...newEq
-            },
-            [m.name]: {
-              ...(prev[m.name] || {}),
-              ...newEq
-            }
-          };
-        });
-      }
-    },
-    options: [['', 'Elegir menú…'], ...menus.filter(x => !exclusions.includes(x.id)).map(x => {
-      const mm = menuMacros(x, 1);
-      return [x.id, `${x.name} (${x.slot} · ${mm.kcal} kcal)`];
-    })],
-    style: {
-      width: 300
+      });
     }
-  }) : /*#__PURE__*/React.createElement("div", {
+  }) : null, /*#__PURE__*/React.createElement("div", {
     style: {
       display: 'flex',
+      flexWrap: 'wrap',
       gap: 8
     }
   }, /*#__PURE__*/React.createElement("button", {

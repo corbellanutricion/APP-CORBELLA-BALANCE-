@@ -1939,6 +1939,256 @@ function BulkMenuGenerator({
   }, err) : null);
 }
 
+/* ── De qué es un menú ──
+   Su proteína principal: el alimento de proteína o lácteo que más calorías le aporta, leído por su nombre. Con eso se
+   filtran los menús y "Generar menús" evita dar cinco opciones de lo mismo. */
+const CB_PROTEINAS = { huevo: 'Huevo', pollo: 'Pollo', res: 'Res', cerdo: 'Cerdo', pescado: 'Pescado y atún', queso: 'Jamón y quesos', lacteo: 'Yogurt y leche', otro: 'Otros' };
+const CB_PROTEINA_POR_NOMBRE = [
+  ['otro', /soya|tofu|seitan|vegetal/],
+  ['queso', /jamon|salchicha|queso|requeson|cottage|panela/], // antes que pollo: el "jamón de pavo" va en sándwiches
+  ['huevo', /huevo|\bclaras?\b/],
+  ['lacteo', /yogur|\bleche\b|kefir|jocoque|whey|proteina|caseina/],
+  ['pescado', /pescado|atun|salmon|tilapia|mojarra|sardina|merluza|trucha|bacalao|camaron|pulpo|calamar|mejillon|surimi/],
+  ['pollo', /pollo|pavo|gallina/],
+  ['cerdo', /cerdo|puerco|carnitas|cochinita|tocino|chorizo|longaniza/],
+  ['res', /\bres\b|\bcarne\b|arrachera|birria|bistec|cecina|machaca|ternera/]
+];
+function cbProteinaMenu(menu) {
+  let cual = 'otro', mayor = 0;
+  (menu && menu.items || []).forEach(({ food, qty }) => {
+    if (!food || !/^(proteina|lacteo|otro|)$/.test(cbSinAcentos(food.category))) return;
+    const nombre = cbSinAcentos(food.name), tipo = CB_PROTEINA_POR_NOMBRE.find(x => x[1].test(nombre)), kcal = (food.kcal || 0) * (qty || 0);
+    if (tipo && kcal > mayor) { cual = tipo[0]; mayor = kcal; }
+  });
+  return cual;
+}
+/* Las `n` opciones que más le quedan a una comida, sin repetir tanto: 2 de la misma proteína como máximo (3 si es huevo en el
+   desayuno; yogurt y batido cuentan aparte). `lista` ya viene de la mejor a la peor. `nivel`: nunca se adelanta una de un
+   nivel peor (le falta un grupo, no le gusta a la persona) solo por variar. */
+function cbVariar(lista, n, menuDe, nivel, tiempo) {
+  const tipo = x => {
+    const m = menuDe(x), p = cbProteinaMenu(m);
+    return p === 'lacteo' && /batido|licuado|frappe|malteada|smoothie/.test(cbSinAcentos(m && m.name)) ? 'batido' : p;
+  };
+  const van = [], veces = {};
+  [...new Set(lista.map(nivel))].sort((a, b) => a - b).forEach(k => {
+    const deEste = lista.filter(x => nivel(x) === k), caben = deEste.filter(x => {
+      const t = tipo(x);
+      if (van.length >= n || (veces[t] || 0) >= (t === 'huevo' && tiempo === 'Desayuno' ? 3 : 2)) return false;
+      veces[t] = (veces[t] || 0) + 1;
+      return van.push(x);
+    });
+    deEste.forEach(x => { if (van.length < n && !caben.includes(x)) van.push(x); });
+  });
+  return lista.filter(x => van.includes(x)); // en el orden en que venían
+}
+const cbMacrosDe = items => items.reduce((t, { food, qty }) => {
+  if (food) ['kcal', 'protein', 'carbs', 'fat'].forEach(k => { t[k] += (food[k] || 0) * (qty || 0) / 100; });
+  return t;
+}, { kcal: 0, protein: 0, carbs: 0, fat: 0 });
+
+/* ── Encontrar un menú ──
+   Lo comparten Catálogos, "Menús nuevos" y "+ Opción": tiempo de comida, proteína, y nombre del platillo o de un ingrediente. */
+const CB_TIEMPOS = ['Desayuno', 'Comida', 'Cena', 'Colación'];
+function Pastillas({ etiqueta, opciones, activa, onChange }) {
+  return cbE("div", { role: 'group', 'aria-label': etiqueta, style: { display: 'flex', flexWrap: 'wrap', gap: 6 } }, opciones.map(([clave, texto, cuantos]) => {
+    const si = clave === activa;
+    return cbE("button", {
+      key: clave, type: 'button', className: 'cb-btn', 'aria-pressed': si, onClick: () => onChange(clave),
+      style: { border: '1px solid ' + (si ? 'transparent' : cbColors.zinc200), background: si ? cbColors.sel : cbColors.cardBg, color: si ? '#fff' : cbColors.zinc700, borderRadius: 9999, padding: '6px 13px', minHeight: 34, fontSize: 13, fontWeight: 600, fontFamily: 'inherit', cursor: 'pointer', whiteSpace: 'nowrap' }
+    }, texto, cuantos == null ? null : cbE("span", { style: { fontWeight: 500, opacity: .7, marginLeft: 5 } }, cuantos));
+  }));
+}
+function useFiltroMenus(menus, tiempoInicial = '', enfocar) {
+  const [tiempo, setTiempo] = React.useState(tiempoInicial);
+  const [proteina, setProteina] = React.useState('');
+  const [busca, setBusca] = React.useState('');
+  const fichas = React.useMemo(() => (menus || []).map(m => ({
+    m, proteina: cbProteinaMenu(m),
+    texto: ' ' + cbSinAcentos([m.name, ...(m.items || []).map(it => it.food ? it.food.name : '')].join(' ')).replace(/[^a-z0-9]+/g, ' ')
+  })), [menus]);
+  // Por el inicio de cada palabra, en singular o plural: "huevos nopal" encuentra "Huevo con nopales".
+  const palabras = cbSinAcentos(busca).split(/[^a-z0-9]+/).filter(Boolean).map(p => p.length > 3 ? p.replace(/e?s$/, '') : p);
+  const conTexto = fichas.filter(x => palabras.every(p => x.texto.includes(' ' + p)));
+  const delTiempo = conTexto.filter(x => !tiempo || x.m.slot === tiempo), deProteina = conTexto.filter(x => !proteina || x.proteina === proteina);
+  const proteinas = Object.entries(CB_PROTEINAS).map(([k, t]) => [k, t, delTiempo.filter(x => x.proteina === k).length]).filter(x => x[2] || x[0] === proteina);
+  return {
+    lista: delTiempo.filter(x => deProteina.includes(x)).map(x => x.m),
+    busca,
+    barra: cbE("div", { style: { display: 'grid', gap: 10, marginBottom: 14 } }, cbE(TextInput, {
+      type: 'search', autoFocus: enfocar, value: busca, onChange: e => setBusca(e.target.value), placeholder: "Buscar por platillo o ingrediente…", 'aria-label': 'Buscar menú'
+    }), cbE(Pastillas, {
+      etiqueta: 'Tiempo de comida', activa: tiempo, onChange: setTiempo, opciones: [['', 'Todos', deProteina.length], ...CB_TIEMPOS.map(t => [t, t, deProteina.filter(x => x.m.slot === t).length])]
+    }), cbE(Pastillas, { etiqueta: 'Proteína', activa: proteina, onChange: setProteina, opciones: [['', 'Cualquier proteína'], ...proteinas] }))
+  };
+}
+// Un menú en un renglón: foto, nombre, lo que lleva y sus números. `antes`: lo que va a la izquierda de la foto.
+function RenglonMenu({ menu, antes, cantidades, aviso, children }) {
+  const narrow = useCoachNarrow(), t = cbMacrosDe(menu.items), ancho = { flexShrink: 0, textAlign: 'right' };
+  const numeros = cbE("span", { style: { display: 'block', fontSize: 12.5, color: cbColors.zinc500, whiteSpace: 'nowrap', ...(narrow ? { marginTop: 4 } : ancho) } },
+    cbE("b", { style: { color: cbColors.zinc900, fontSize: 13.5, display: narrow ? 'inline' : 'block', marginRight: narrow ? 8 : 0 } }, Math.round(t.kcal), " kcal"), `P ${Math.round(t.protein)} · C ${Math.round(t.carbs)} · G ${Math.round(t.fat)}`);
+  const lleva = menu.items.map((it, i) => {
+    const nombre = it.food ? it.food.name.replace(/\s*\([^)]*\)/g, '') : it.falta || '—', medida = cantidades && it.food && foodMeasureText(it.food, it.qty);
+    return cbE(React.Fragment, { key: i }, i ? ', ' : '', nombre, cantidades ? cbE("span", { style: { whiteSpace: 'nowrap', color: cbColors.zinc700 } }, ` ${it.qty} ${it.food && it.food.base_unit || 'g'}${medida ? ` (${medida})` : ''}`) : null);
+  });
+  return cbE(React.Fragment, null, antes, cbE(MenuPhoto, { menu, size: 46, style: { borderRadius: 11 } }), cbE("span", { style: { flex: 1, minWidth: 0 } },
+    cbE("span", { style: { display: 'block', fontWeight: 700, fontSize: 14.5, color: cbColors.zinc900 } }, menu.name),
+    cbE("span", { style: { display: 'block', fontSize: 12.5, lineHeight: 1.5, color: cbColors.zinc500, marginTop: 2 } }, lleva),
+    aviso ? cbE("span", { style: { display: 'block', fontSize: 12.5, fontWeight: 600, color: cbColors.red700, marginTop: 2 } }, aviso) : null, narrow ? numeros : null, children), narrow ? null : numeros);
+}
+/* "+ Opción" del editor de planes. Abre con los menús de ese tiempo de comida. `evitar(menu)` regresa null o el letrero de lo que
+   la persona no puede o no quiere comer: esos se van al final y avisan, pero el coach los puede elegir. */
+function ElegirMenu({ menus, comida, tiempo, meta, puestos, evitar, onElegir, onClose }) {
+  const { lista, barra, busca } = useFiltroMenus(menus, tiempo, !useCoachNarrow()); // en el celular no se abre el teclado solo
+  React.useEffect(() => {
+    const esc = e => e.key === 'Escape' && onClose();
+    document.addEventListener('keydown', esc);
+    return () => document.removeEventListener('keydown', esc);
+  }, []);
+  const conAviso = lista.map(m => ({ m, aviso: evitar ? evitar(m) : null }));
+  const orden = [...conAviso.filter(x => !x.aviso), ...conAviso.filter(x => x.aviso)];
+  return cbE(Modal, { title: 'Agregar opción a ' + comida, width: 760, onClose }, barra, meta ? cbE("div", { style: { fontSize: 13, color: cbColors.zinc500, marginBottom: 8 } }, "Esta comida lleva ", Math.round(meta), " kcal. Al agregar un menú entra con sus cantidades de siempre; después lo ajustas.") : null, orden.map(({ m, aviso }) => cbE("button", {
+    key: m.id, type: 'button', onClick: () => onElegir(m),
+    style: { display: 'flex', gap: 12, alignItems: 'center', width: '100%', textAlign: 'left', border: 'none', borderTop: '1px solid ' + cbColors.zinc100, background: 'none', padding: '10px 2px', fontFamily: 'inherit', cursor: 'pointer' }
+  }, cbE(RenglonMenu, { menu: m, aviso }, puestos.includes(m.id) ? cbE("span", { style: { display: 'block', fontSize: 12.5, fontWeight: 600, color: cbColors.zinc600, marginTop: 2 } }, "Ya está en esta comida") : null))), orden.length ? null : cbE("div", { style: { padding: '22px 0', textAlign: 'center', fontSize: 13.5, color: cbColors.zinc500 } }, busca ? `No hay menús con "${busca}" aquí.` : 'No hay menús con esos filtros.'));
+}
+
+/* ── Menús nuevos ──
+   La biblioteca de platillos mexicanos (bundle/chunks/menus_mexicanos.js). El coach la revisa, quita los que no quiera y agrega
+   los demás a su base. Solo agrega: no edita ni borra menús, ni toca el plan de nadie. */
+let cbBibliotecaMenus = null; // se baja una sola vez, y solo si se abre esta pantalla
+function cbCargarMenusMX() {
+  if (window.CB_MENUS_MX) return Promise.resolve(window.CB_MENUS_MX);
+  if (!cbBibliotecaMenus) cbBibliotecaMenus = new Promise((listo, falla) => {
+    const s = document.createElement('script');
+    s.src = 'bundle/dist/menus_mexicanos.js';
+    s.onload = () => window.CB_MENUS_MX ? listo(window.CB_MENUS_MX) : falla();
+    s.onerror = () => { s.remove(); falla(); };
+    document.body.appendChild(s);
+  }).catch(() => { cbBibliotecaMenus = null; throw new Error('No se pudieron cargar los menús nuevos.'); });
+  return cbBibliotecaMenus;
+}
+// Cada menú con los alimentos de SU base: por id y, si no está o es otro alimento, por nombre. Así sus calorías son las de su catálogo.
+function cbMenusConAlimentos(mx, foods) {
+  const limpio = t => cbSinAcentos(t).replace(/[^a-z0-9]+/g, ' ').trim(), palabras = t => limpio(t).split(' ').filter(p => p.length > 3);
+  const porId = new Map(foods.map(f => [f.id, f])), porNombre = new Map(foods.filter(f => !cbEsImportado(f)).map(f => [limpio(f.name), f]));
+  const esEl = (f, a) => f && (cbSinAcentos(f.category) === a.category || palabras(f.name).some(p => palabras(a.name).includes(p)));
+  const de = {};
+  Object.entries(mx.alimentos).forEach(([corto, a]) => {
+    const f = porId.get(a.id);
+    de[corto] = esEl(f, a) ? f : porNombre.get(limpio(a.name)) || (a.nuevo ? a : null);
+  });
+  return mx.menus.map(m => {
+    const items = m.items.map(({ alimento, qty }) => ({ foodId: de[alimento] && de[alimento].id, qty, food: de[alimento], grupo: mx.alimentos[alimento].category, falta: de[alimento] ? null : mx.alimentos[alimento].name }));
+    return { ...m, dish_type: m.foto, items, completo: items.every(it => it.food) };
+  });
+}
+/* Guarda los menús elegidos por tandas. Si se corta a la mitad no se pierde ni se repite nada: cada menú lleva siempre el mismo id
+   (mx_…), así que al tocar otra vez el botón sigue con los que faltan. Lanza un error si algo no se guardó. */
+async function cbGuardarMenusMX(menus, avance) {
+  const db = window.CB_SUPA, bien = ({ data, error }) => { if (error) throw new Error(error.message); return data || []; };
+  // Se pregunta en este momento qué hay ya: pudo agregarlos en otra pestaña.
+  const hay = new Map(bien(await db.from('menus').select('id, menu_items(food_id)').in('id', menus.map(m => m.id))).map(m => [m.id, (m.menu_items || []).length]));
+  const nuevos = [...new Map(menus.flatMap(m => m.items).filter(it => it.food.nuevo).map(it => [it.food.id, it.food])).values()];
+  const estan = nuevos.length ? bien(await db.from('foods').select('id').in('id', nuevos.map(f => f.id))).map(f => f.id) : [];
+  const faltan = nuevos.filter(f => !estan.includes(f.id)).map(({ nuevo, fuente, ...f }) => f);
+  if (faltan.length) {
+    bien(await db.from('foods').insert(faltan));
+    window.CBS.forgetFoods();
+  }
+  for (let i = 0; i < menus.length; i += 25) {
+    const tanda = menus.slice(i, i + 25), sinFila = tanda.filter(m => !hay.has(m.id)), sinAlimentos = tanda.filter(m => !hay.get(m.id));
+    if (sinFila.length) bien(await db.from('menus').insert(sinFila.map(m => ({ id: m.id, name: m.name, slot: m.slot, dish_type: m.dish_type, image_url: null }))));
+    if (sinAlimentos.length) bien(await db.from('menu_items').insert(sinAlimentos.flatMap(m => m.items.map(it => ({ menu_id: m.id, food_id: it.foodId, qty: it.qty })))));
+    avance(Math.min(i + 25, menus.length));
+  }
+  return faltan.length;
+}
+const CB_GRUPO = { proteina: 'Proteína', carbohidrato: 'Carbohidrato', lacteo: 'Lácteo', grasa: 'Grasa', verdura: 'Verdura', fruta: 'Fruta', azucar: 'Azúcar', otro: 'Otro' };
+function MenusNuevos({ menus, catalogo, onVolver, onAgregados, onEditarAlimento }) {
+  const [mx, setMx] = React.useState(null);
+  const [falla, setFalla] = React.useState('');
+  const [avance, setAvance] = React.useState(null); // { van, son } mientras guarda
+  const [hecho, setHecho] = React.useState(null); // { menus, alimentos } al terminar
+  const [verAlimentos, setVerAlimentos] = React.useState(false);
+  const [cambiando, setCambiando] = React.useState(null);
+  // Los que va quitando se guardan en esta computadora: puede revisar una parte hoy y otra mañana. null = no ha quitado ninguno.
+  const [quitados, setQuitados] = React.useState(() => { try { const q = JSON.parse(localStorage.getItem('cb_menus_mx_quitados')); return Array.isArray(q) ? q : null; } catch (e) { return null; } });
+  const cargar = () => { setFalla(''); cbCargarMenusMX().then(setMx, e => setFalla(e.message)); };
+  React.useEffect(() => { cargar(); }, []);
+  const todos = React.useMemo(() => mx && catalogo.suyos && catalogo.foods ? cbMenusConAlimentos(mx, catalogo.foods) : null, [mx, catalogo.suyos, catalogo.foods]);
+  const clave = m => m.slot + ' ' + cbSinAcentos(m.name).trim();
+  const { pendientes, yaEstan } = React.useMemo(() => {
+    // Un menú que se quedó sin alimentos (se cortó al guardar) sigue pendiente, para poder terminarlo.
+    const ids = new Set((menus || []).filter(m => m.items.length).map(m => m.id)), nombres = new Set((menus || []).filter(m => m.items.length).map(clave));
+    const pendientes = (todos || []).filter(m => !ids.has(m.id) && !nombres.has(clave(m)));
+    return { pendientes, yaEstan: (todos || []).length - pendientes.length };
+  }, [todos, menus]);
+  const filtro = useFiltroMenus(pendientes, 'Desayuno');
+  // Si ya agregó una parte, los que dejó fuera no regresan elegidos.
+  const fuera = new Set(quitados || (yaEstan ? pendientes.map(m => m.id) : []));
+  const elegido = m => m.completo && !fuera.has(m.id);
+  const elegidos = pendientes.filter(elegido), ocupado = !!avance;
+  const poner = (ms, si) => {
+    const q = new Set(fuera);
+    ms.forEach(m => si ? q.delete(m.id) : q.add(m.id));
+    setQuitados([...q]);
+    try { localStorage.setItem('cb_menus_mx_quitados', JSON.stringify([...q])); } catch (e) {}
+  };
+  const agregar = async () => {
+    setFalla('');
+    setHecho(null);
+    setAvance({ van: 0, son: elegidos.length });
+    try {
+      const alimentos = await cbGuardarMenusMX(elegidos, van => setAvance({ van, son: elegidos.length }));
+      setHecho({ menus: elegidos.length, alimentos });
+      window.scrollTo(0, 0);
+    } catch (e) {
+      setFalla('Se cortó antes de terminar: ' + e.message + '. Lo que alcanzó a entrar está bien guardado. Toca el botón otra vez para agregar los que faltan.');
+    }
+    await onAgregados();
+    setAvance(null);
+  };
+  const cambiarGrupo = async (f, category) => {
+    setCambiando(f.id);
+    const { error } = await window.CB_SUPA.from('foods').update({ category }).eq('id', f.id);
+    window.CBS.forgetFoods();
+    if (error) setFalla('No se pudo cambiar el grupo de ' + f.name + ': ' + error.message);
+    else await catalogo.recargar();
+    setCambiando(null);
+  };
+  const caja = { border: '1px solid ' + cbColors.zinc200, borderRadius: 14, padding: '12px 16px', fontSize: 13.5, lineHeight: 1.5, marginBottom: 14, background: cbColors.cardBg };
+  const cabeza = cbE(PageHead, {
+    title: 'Menús nuevos', sub: 'Platillos habituales en México, con los alimentos de tu catálogo. Agregarlos no cambia el plan de ningún paciente.',
+    right: cbE(Btn, { variant: 'outline', onClick: onVolver }, cbE(CbIcon, { name: 'volver', size: 16 }), 'Volver a tus menús')
+  });
+  const error = falla ? cbE("div", { role: 'alert', style: { ...caja, border: 'none', background: cbColors.red100, color: cbColors.red700 } }, falla, !mx ? cbE(Btn, { size: 'sm', variant: 'outline', onClick: cargar, style: { marginLeft: 10 } }, 'Reintentar') : null) : null;
+  if (!todos) return cbE("div", null, cabeza, error || cbE("div", { style: { padding: 28, textAlign: 'center', color: cbColors.zinc400, fontSize: 13.5 } }, mx ? cbE(AvisoCatalogo, { catalogo, style: { justifyContent: 'center', fontSize: 14 } }) : 'Cargando…'));
+
+  const usados = [...new Map(pendientes.filter(elegido).flatMap(m => m.items).map(it => [it.foodId, it])).values()];
+  const nuevos = usados.filter(it => it.food.nuevo).map(it => it.food);
+  // Con otro grupo, o sin lo que pesa 1 porción, "Generar menús" no puede ajustar ese alimento.
+  const otroGrupo = usados.filter(it => cbSinAcentos(it.food.category) !== it.grupo), sinPorcion = usados.filter(it => it.grupo !== 'otro' && !(it.food.portion_g > 0)).map(it => it.food);
+  const porRevisar = (key, texto, boton, onClick, disabled) => cbE("div", { key, style: { display: 'flex', gap: 12, alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', padding: '9px 0', borderTop: '1px solid ' + cbColors.zinc100, marginTop: -1 } }, cbE("span", { style: { flex: '1 1 300px' } }, texto), cbE(Btn, { size: 'sm', variant: 'outline', onClick, disabled }, boton));
+  const familias = [...new Set(filtro.lista.map(m => m.slot + '|' + m.familia))].map(k => filtro.lista.filter(m => m.slot + '|' + m.familia === k));
+  const th = { textAlign: 'left', padding: '8px 10px', fontSize: 11, color: cbColors.zinc500, textTransform: 'uppercase', borderBottom: '1px solid ' + cbColors.zinc200, whiteSpace: 'nowrap' }, td = { padding: '8px 10px', borderBottom: '1px solid ' + cbColors.zinc100 };
+  return cbE("div", { "data-screen-label": "Admin · Menús nuevos" }, cabeza, error, hecho ? cbE("div", { role: 'status', style: { ...caja, border: 'none', background: cbColors.ok100, color: cbColors.ok700, display: 'flex', gap: 12, alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap' } }, cbE("b", null, `Listo. Se agregaron ${hecho.menus} menús${hecho.alimentos ? ` y ${hecho.alimentos} alimentos` : ''} a tu base.`), cbE(Btn, { size: 'sm', onClick: onVolver }, 'Ver mis menús')) : null, !pendientes.length ? cbE(Empty, { icon: 'ok', title: 'Ya tienes todos estos menús en tu base', sub: 'Los encuentras en Nutrición, en la lista de menús. Ahí los puedes editar.' }) : cbE(React.Fragment, null, nuevos.length || otroGrupo.length || sinPorcion.length ? cbE("div", { style: { ...caja, padding: '2px 16px' } }, nuevos.length ? cbE(React.Fragment, null, porRevisar('nuevos', cbE(React.Fragment, null, cbE("b", null, nuevos.length === 1 ? 'Entra 1 alimento nuevo' : `Entran ${nuevos.length} alimentos nuevos`), ' que no estaban en tu catálogo. También saldrán en los equivalentes de tus pacientes.'), verAlimentos ? 'Ocultar valores' : 'Revisar sus valores', () => setVerAlimentos(!verAlimentos)), verAlimentos ? cbE("div", { style: { overflowX: 'auto', paddingBottom: 10 } }, cbE("table", { style: { width: '100%', borderCollapse: 'collapse', fontSize: 13 } }, cbE("thead", null, cbE("tr", null, ['Alimento', 'Grupo', 'kcal/100 g', 'Prot', 'Carbs', 'Grasa', '1 equivalente', 'Medida', 'De dónde sale'].map(t => cbE("th", { key: t, style: th }, t)))), cbE("tbody", null, nuevos.map(f => cbE("tr", { key: f.id }, cbE("td", { style: { ...td, fontWeight: 600 } }, f.name), cbE("td", { style: td }, CB_GRUPO[f.category]), cbE("td", { style: td }, f.kcal), cbE("td", { style: td }, f.protein), cbE("td", { style: td }, f.carbs), cbE("td", { style: td }, f.fat), cbE("td", { style: td }, f.portion_g, ' g'), cbE("td", { style: { ...td, whiteSpace: 'nowrap' } }, f.household_measure ? `${f.household_measure} = ${f.household_measure_g} g` : '—'), cbE("td", { style: { ...td, color: cbColors.zinc500 } }, f.fuente)))))) : null) : null, otroGrupo.map(({ food: f, grupo }) => porRevisar(f.id, cbE(React.Fragment, null, cbE("b", null, `${f.name} está en ${CB_GRUPO[cbSinAcentos(f.category)] || f.category || 'ningún grupo'}`), ` en tu catálogo. Si lo pasas a ${CB_GRUPO[grupo]}, "Generar menús" ajusta bien su cantidad.`), cambiando === f.id ? 'Cambiando…' : 'Pasar a ' + CB_GRUPO[grupo], () => cambiarGrupo(f, grupo), !!cambiando)), sinPorcion.map(f => porRevisar(f.id + 'p', cbE(React.Fragment, null, cbE("b", null, `A ${f.name} le falta cuánto pesa 1 porción.`), ' Sin eso, "Generar menús" lo deja fuera del platillo.'), 'Ponerlo', () => onEditarAlimento(f)))) : null, filtro.barra, familias.map(ms => {
+    const van = ms.filter(elegido).length;
+    return cbE(Card, { key: ms[0].slot + ms[0].familia, pad: 0, style: { marginBottom: 14, overflow: 'hidden' } }, cbE("div", { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap', padding: '12px 16px' } }, cbE("h2", { style: { margin: 0, fontSize: 15.5, fontWeight: 700 } }, ms[0].familia, cbE("span", { style: { fontWeight: 500, fontSize: 12.5, color: cbColors.zinc500, marginLeft: 8 } }, ms[0].slot, ' · ', van === ms.length ? ms.length : `${van} de ${ms.length}`)), cbE(Btn, { size: 'sm', variant: 'ghost', disabled: ocupado, onClick: () => poner(ms, van < ms.length) }, van < ms.length ? 'Elegir todos' : 'Quitar todos')), ms.map(m => cbE("label", {
+      key: m.id,
+      style: { display: 'flex', gap: 12, alignItems: 'center', padding: '10px 16px', borderTop: '1px solid ' + cbColors.zinc100, cursor: m.completo ? 'pointer' : 'default', opacity: elegido(m) ? 1 : .5 }
+    }, cbE(RenglonMenu, {
+      menu: m, cantidades: true, aviso: m.completo ? null : 'Falta en tu catálogo: ' + m.items.filter(it => it.falta).map(it => it.falta).join(', '),
+      antes: cbE("input", { type: 'checkbox', checked: elegido(m), disabled: !m.completo || ocupado, onChange: e => poner([m], e.target.checked), style: { width: 20, height: 20, margin: 0, flexShrink: 0, accentColor: cbColors.sel, cursor: 'inherit' } })
+    }))));
+  }), familias.length ? null : cbE("div", { style: { padding: 24, textAlign: 'center', color: cbColors.zinc500, fontSize: 13.5 } }, 'No hay menús con esos filtros.'), cbE(PieAgregar, { elegidos: elegidos.length, total: pendientes.length, avance, onAgregar: agregar })));
+}
+// Siempre a la vista mientras revisa la lista. En el celular va arriba del menú de abajo.
+function PieAgregar({ elegidos, total, avance, onAgregar }) {
+  const narrow = useCoachNarrow();
+  return cbE("div", { style: { position: 'sticky', bottom: narrow ? 'calc(64px + env(safe-area-inset-bottom))' : 12, zIndex: 5, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', background: cbColors.cardBg, border: '1px solid ' + cbColors.zinc200, borderRadius: 16, boxShadow: '0 8px 28px rgba(0,0,0,.14)', padding: '12px 16px' } }, avance ? cbE("div", { role: 'status', style: { flex: 1 } }, cbE("div", { style: { fontSize: 13.5, fontWeight: 600, marginBottom: 6 } }, `Agregando ${avance.van} de ${avance.son}. No cierres la app.`), cbE(PBar, { value: avance.van, max: avance.son || 1 })) : cbE(React.Fragment, null, cbE("span", { style: { flex: '1 1 260px', fontSize: 13.5, lineHeight: 1.45, color: cbColors.zinc600 } }, cbE("b", { style: { color: cbColors.zinc900 } }, `${elegidos} de ${total} elegidos.`), ' La app no tiene botón para borrar un menú: quita antes los que no quieras.'), cbE(Btn, { onClick: onAgregar, disabled: !elegidos }, elegidos === 1 ? 'Agregar 1 menú a mi base' : `Agregar ${elegidos} menús a mi base`)));
+}
+
 /* ── Catálogo: Nutrición (Supabase) ── */
 function AdmCatalogNutricion({
   refresh
@@ -1954,17 +2204,14 @@ function AdmCatalogNutricion({
   const [busy, setBusy] = React.useState(false);
   const [foodSearch, setFoodSearch] = React.useState('');
   const [foodCat, setFoodCat] = React.useState('todas');
-  const [menuSearch, setMenuSearch] = React.useState('');
-  const [menuSlot, setMenuSlot] = React.useState('todos');
+  const [verNuevos, setVerNuevos] = React.useState(false); // la pantalla "Menús nuevos"
+  const [topeMenus, setTopeMenus] = React.useState(60); // con cientos de menús, los demás salen al tocar "Ver más"
+  const filtroMenus = useFiltroMenus(menus);
+  const menusFiltered = filtroMenus.lista;
   const foodsFiltered = (foods || []).filter(f => {
     const matchSearch = !foodSearch || f.name.toLowerCase().includes(foodSearch.toLowerCase());
     const matchCat = foodCat === 'todas' || f.category === foodCat;
     return matchSearch && matchCat;
-  });
-  const menusFiltered = (menus || []).filter(m => {
-    const matchSearch = !menuSearch || m.name.toLowerCase().includes(menuSearch.toLowerCase());
-    const matchSlot = menuSlot === 'todos' || m.slot === menuSlot;
-    return matchSearch && matchSlot;
   });
   const loadMenus = async () => setMenus(await window.CBS.listMenus());
   React.useEffect(() => {
@@ -2011,6 +2258,118 @@ function AdmCatalogNutricion({
   };
   // Cada pestaña espera solo lo suyo: antes los menús no salían hasta que bajaban los 8,000 alimentos.
   const loading = tab === 'menus' ? menus === null : foods === null;
+  const fichaAlimento = foodForm ? /*#__PURE__*/React.createElement(Modal, {
+    title: foodForm.id ? 'Editar alimento' : 'Nuevo alimento',
+    onClose: () => setFoodForm(null),
+    footer: /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement(Btn, {
+      variant: "outline",
+      onClick: () => setFoodForm(null)
+    }, "Cancelar"), /*#__PURE__*/React.createElement(Btn, {
+      onClick: saveFood,
+      disabled: busy
+    }, busy ? 'Guardando…' : 'Guardar'))
+  }, /*#__PURE__*/React.createElement("div", {
+    style: {
+      display: 'grid',
+      gridTemplateColumns: '1fr 1fr',
+      gap: 12
+    }
+  }, /*#__PURE__*/React.createElement(Field, {
+    label: "Nombre",
+    style: {
+      gridColumn: '1/-1'
+    }
+  }, /*#__PURE__*/React.createElement(TextInput, {
+    value: foodForm.name || '',
+    onChange: e => setFoodForm({
+      ...foodForm,
+      name: e.target.value
+    })
+  })), /*#__PURE__*/React.createElement(Field, {
+    label: "Categor\xEDa"
+  }, /*#__PURE__*/React.createElement(Select, {
+    options: ['proteina', 'carbohidrato', 'lacteo', 'grasa', 'verdura', 'fruta', 'azucar', 'otro'],
+    value: foodForm.category || 'otro',
+    onChange: e => setFoodForm({
+      ...foodForm,
+      category: e.target.value
+    })
+  })), /*#__PURE__*/React.createElement(Field, {
+    label: "Unidad base"
+  }, /*#__PURE__*/React.createElement(Select, {
+    options: ['g', 'ml', 'pieza'],
+    value: foodForm.base_unit || 'g',
+    onChange: e => setFoodForm({
+      ...foodForm,
+      base_unit: e.target.value
+    })
+  })), [['kcal', 'kcal / 100'], ['protein', 'Proteína (g)'], ['carbs', 'Carbs (g)'], ['fat', 'Grasa (g)']].map(p => /*#__PURE__*/React.createElement(Field, {
+    key: p[0],
+    label: p[1]
+  }, /*#__PURE__*/React.createElement(NumInput, {
+    value: foodForm[p[0]] ?? '',
+    onChange: e => setFoodForm({
+      ...foodForm,
+      [p[0]]: e.target.value
+    })
+  }))), /*#__PURE__*/React.createElement(Field, {
+    label: "Medida casera",
+    style: {
+      gridColumn: '1/-1'
+    }
+  }, /*#__PURE__*/React.createElement(TextInput, {
+    value: foodForm.household_measure || '',
+    onChange: e => setFoodForm({
+      ...foodForm,
+      household_measure: e.target.value
+    }),
+    placeholder: "ej. 1 pieza, \xBD taza, 3 cucharadas\u2026"
+  })), /*#__PURE__*/React.createElement(Field, {
+    label: "Porci\xF3n est\xE1ndar (g)",
+    style: {
+      gridColumn: '1/-1'
+    }
+  }, /*#__PURE__*/React.createElement("div", {
+    style: {
+      display: 'flex',
+      gap: 8,
+      alignItems: 'center'
+    }
+  }, /*#__PURE__*/React.createElement(NumInput, {
+    value: foodForm.portion_g ?? '',
+    placeholder: foodForm.porcionCalculada,
+    onChange: e => setFoodForm({
+      ...foodForm,
+      portion_g: e.target.value
+    }),
+    style: {
+      width: 100
+    }
+  }), /*#__PURE__*/React.createElement("span", {
+    style: {
+      fontSize: 12,
+      color: cbColors.zinc400
+    }
+  }, foodForm.porcionCalculada ? `Viene de USDA: la app usa ${foodForm.porcionCalculada} g. Escribe otro número solo si quieres cambiarlo.` : "gramos que equivalen a 1 porci\xF3n del grupo (para intercambios)")))), /*#__PURE__*/React.createElement(MicroPanel, {
+    micros: foodForm.micros,
+    title: "Micronutrientes (por 100 g)"
+  }), err ? /*#__PURE__*/React.createElement("div", {
+    style: {
+      marginTop: 12,
+      background: cbColors.red100,
+      color: cbColors.red700,
+      fontSize: 13,
+      padding: '9px 13px',
+      borderRadius: 12
+    }
+  }, err) : null) : null;
+  if (verNuevos) return /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement(MenusNuevos, {
+    menus: menus,
+    catalogo: catalogo,
+    onVolver: () => setVerNuevos(false),
+    onAgregados: () => Promise.all([loadMenus(), catalogo.recargar()]).then(refresh),
+    onEditarAlimento: setFoodForm
+  }), fichaAlimento);
   return /*#__PURE__*/React.createElement("div", {
     "data-screen-label": "Admin \xB7 Nutrici\xF3n (cat\xE1logo)"
   }, /*#__PURE__*/React.createElement(PageHead, {
@@ -2018,7 +2377,12 @@ function AdmCatalogNutricion({
     sub: "Cat\xE1logo de alimentos y men\xFAs estandarizados \u2014 la base para armar planes",
     right: tab === 'alimentos' ? /*#__PURE__*/React.createElement(Btn, {
       onClick: () => setFoodForm({})
-    }, "+ Nuevo alimento") : /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement(Btn, {
+    }, "+ Nuevo alimento") : /*#__PURE__*/React.createElement("div", {
+      style: { display: 'flex', flexWrap: 'wrap', gap: 8 }
+    }, /*#__PURE__*/React.createElement(Btn, {
+      variant: "outline",
+      onClick: () => setVerNuevos(true)
+    }, "Men\xFAs nuevos"), /*#__PURE__*/React.createElement(Btn, {
       variant: "outline",
       onClick: () => setBulkGen(true)
     }, "Generar varias con IA"), /*#__PURE__*/React.createElement(Btn, {
@@ -2049,41 +2413,13 @@ function AdmCatalogNutricion({
   }, tab === 'menus' ? "Cargando\u2026" : /*#__PURE__*/React.createElement(AvisoCatalogo, {
     catalogo: catalogo,
     style: { justifyContent: 'center', fontSize: 14 }
-  })) : tab === 'menus' ? /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("div", {
-    style: {
-      display: 'flex',
-      gap: 10,
-      marginBottom: 14,
-      flexWrap: 'wrap',
-      alignItems: 'center'
-    }
-  }, /*#__PURE__*/React.createElement(TextInput, {
-    value: menuSearch,
-    onChange: e => setMenuSearch(e.target.value),
-    placeholder: "Buscar men\xFA\u2026",
-    style: {
-      flex: 1,
-      minWidth: 180
-    }
-  }), /*#__PURE__*/React.createElement(Select, {
-    options: [['todos', 'Todos los slots'], ['Desayuno', 'Desayuno'], ['Comida', 'Comida'], ['Cena', 'Cena'], ['Colación', 'Colación']],
-    value: menuSlot,
-    onChange: e => setMenuSlot(e.target.value),
-    style: {
-      width: 160
-    }
-  }), /*#__PURE__*/React.createElement("span", {
-    style: {
-      fontSize: 12,
-      color: cbColors.zinc400
-    }
-  }, menusFiltered.length, " men\xFAs")), /*#__PURE__*/React.createElement("div", {
+  })) : tab === 'menus' ? /*#__PURE__*/React.createElement("div", null, filtroMenus.barra, /*#__PURE__*/React.createElement("div", {
     style: {
       display: 'grid',
       gridTemplateColumns: 'repeat(auto-fill, minmax(300px, 1fr))',
       gap: 14
     }
-  }, menusFiltered.map(m => {
+  }, menusFiltered.slice(0, topeMenus).map(m => {
     const mm = m.items.reduce((a, it) => {
       const f = it.food;
       if (!f) return a;
@@ -2125,9 +2461,7 @@ function AdmCatalogNutricion({
       style: {
         fontWeight: 700,
         fontSize: 14,
-        overflow: 'hidden',
-        textOverflow: 'ellipsis',
-        whiteSpace: 'nowrap'
+        lineHeight: 1.3
       }
     }, m.name)), /*#__PURE__*/React.createElement("div", {
       style: {
@@ -2187,7 +2521,11 @@ function AdmCatalogNutricion({
       color: cbColors.zinc400,
       fontSize: 13
     }
-  }, "Sin resultados para \"", menuSearch, "\"") : null)) : /*#__PURE__*/React.createElement(Card, {
+  }, filtroMenus.busca ? 'No hay menús con "' + filtroMenus.busca + '" aquí.' : 'No hay menús con esos filtros.') : null), menusFiltered.length > topeMenus ? /*#__PURE__*/React.createElement(Btn, {
+    variant: "outline",
+    onClick: () => setTopeMenus(Infinity),
+    style: { margin: '16px auto 0', display: 'flex' }
+  }, "Ver los ", menusFiltered.length - topeMenus, " que faltan") : null) : /*#__PURE__*/React.createElement(Card, {
     pad: 0
   }, /*#__PURE__*/React.createElement("div", {
     style: {
@@ -2321,111 +2659,7 @@ function AdmCatalogNutricion({
       color: cbColors.zinc400,
       fontSize: 13
     }
-  }, "Sin resultados para \"", foodSearch, "\"")) : null)))), foodForm ? /*#__PURE__*/React.createElement(Modal, {
-    title: foodForm.id ? 'Editar alimento' : 'Nuevo alimento',
-    onClose: () => setFoodForm(null),
-    footer: /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement(Btn, {
-      variant: "outline",
-      onClick: () => setFoodForm(null)
-    }, "Cancelar"), /*#__PURE__*/React.createElement(Btn, {
-      onClick: saveFood,
-      disabled: busy
-    }, busy ? 'Guardando…' : 'Guardar'))
-  }, /*#__PURE__*/React.createElement("div", {
-    style: {
-      display: 'grid',
-      gridTemplateColumns: '1fr 1fr',
-      gap: 12
-    }
-  }, /*#__PURE__*/React.createElement(Field, {
-    label: "Nombre",
-    style: {
-      gridColumn: '1/-1'
-    }
-  }, /*#__PURE__*/React.createElement(TextInput, {
-    value: foodForm.name || '',
-    onChange: e => setFoodForm({
-      ...foodForm,
-      name: e.target.value
-    })
-  })), /*#__PURE__*/React.createElement(Field, {
-    label: "Categor\xEDa"
-  }, /*#__PURE__*/React.createElement(Select, {
-    options: ['proteina', 'carbohidrato', 'lacteo', 'grasa', 'verdura', 'fruta', 'azucar', 'otro'],
-    value: foodForm.category || 'otro',
-    onChange: e => setFoodForm({
-      ...foodForm,
-      category: e.target.value
-    })
-  })), /*#__PURE__*/React.createElement(Field, {
-    label: "Unidad base"
-  }, /*#__PURE__*/React.createElement(Select, {
-    options: ['g', 'ml', 'pieza'],
-    value: foodForm.base_unit || 'g',
-    onChange: e => setFoodForm({
-      ...foodForm,
-      base_unit: e.target.value
-    })
-  })), [['kcal', 'kcal / 100'], ['protein', 'Proteína (g)'], ['carbs', 'Carbs (g)'], ['fat', 'Grasa (g)']].map(p => /*#__PURE__*/React.createElement(Field, {
-    key: p[0],
-    label: p[1]
-  }, /*#__PURE__*/React.createElement(NumInput, {
-    value: foodForm[p[0]] ?? '',
-    onChange: e => setFoodForm({
-      ...foodForm,
-      [p[0]]: e.target.value
-    })
-  }))), /*#__PURE__*/React.createElement(Field, {
-    label: "Medida casera",
-    style: {
-      gridColumn: '1/-1'
-    }
-  }, /*#__PURE__*/React.createElement(TextInput, {
-    value: foodForm.household_measure || '',
-    onChange: e => setFoodForm({
-      ...foodForm,
-      household_measure: e.target.value
-    }),
-    placeholder: "ej. 1 pieza, \xBD taza, 3 cucharadas\u2026"
-  })), /*#__PURE__*/React.createElement(Field, {
-    label: "Porci\xF3n est\xE1ndar (g)",
-    style: {
-      gridColumn: '1/-1'
-    }
-  }, /*#__PURE__*/React.createElement("div", {
-    style: {
-      display: 'flex',
-      gap: 8,
-      alignItems: 'center'
-    }
-  }, /*#__PURE__*/React.createElement(NumInput, {
-    value: foodForm.portion_g ?? '',
-    placeholder: foodForm.porcionCalculada,
-    onChange: e => setFoodForm({
-      ...foodForm,
-      portion_g: e.target.value
-    }),
-    style: {
-      width: 100
-    }
-  }), /*#__PURE__*/React.createElement("span", {
-    style: {
-      fontSize: 12,
-      color: cbColors.zinc400
-    }
-  }, foodForm.porcionCalculada ? `Viene de USDA: la app usa ${foodForm.porcionCalculada} g. Escribe otro número solo si quieres cambiarlo.` : "gramos que equivalen a 1 porci\xF3n del grupo (para intercambios)")))), /*#__PURE__*/React.createElement(MicroPanel, {
-    micros: foodForm.micros,
-    title: "Micronutrientes (por 100 g)"
-  }), err ? /*#__PURE__*/React.createElement("div", {
-    style: {
-      marginTop: 12,
-      background: cbColors.red100,
-      color: cbColors.red700,
-      fontSize: 13,
-      padding: '9px 13px',
-      borderRadius: 12
-    }
-  }, err) : null) : null, menuForm ? /*#__PURE__*/React.createElement(MenuBuilder, {
+  }, "Sin resultados para \"", foodSearch, "\"")) : null)))), fichaAlimento, menuForm ? /*#__PURE__*/React.createElement(MenuBuilder, {
     initial: menuForm,
     catalogo: catalogo,
     onClose: () => setMenuForm(null),

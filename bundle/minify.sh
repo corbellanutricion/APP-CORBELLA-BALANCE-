@@ -6,7 +6,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-CHUNKS=(store_legacy ui_compartida app_cliente panel_admin_shell panel_admin_expediente login_enrutamiento)
+CHUNKS=(store_legacy ui_compartida app_cliente panel_admin_shell panel_admin_expediente menus_mexicanos login_enrutamiento)
 
 mkdir -p bundle/dist
 for name in "${CHUNKS[@]}"; do
