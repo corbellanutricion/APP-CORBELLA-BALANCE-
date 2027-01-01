@@ -48,7 +48,7 @@ const CB_LIGHT_COLORS = {
   modalBg: '#fff' // siempre sólido: cardBg es translúcido en Pulso/Constelación
 };
 const CB_DARK_COLORS = {
-  marca: '#C8102E', sel: '#55555D',
+  marca: '#C8102E', sel: '#55555D', fondo: '#121214', cta: '#29292E',
   ok50: '#173C2D', ok100: '#1F4A38', ok200: '#2C6B50', ok300: '#4FBE86', ok500: '#22C98D', ok600: '#4ADE9F', ok700: '#6EE7B7',
   emerald50: '#29292E',
   emerald100: '#36363C',
@@ -94,37 +94,36 @@ const CB_DARK_COLORS = {
 // oscuro a propósito: el efecto de brillo que las define no se lee sobre
 // blanco, así que si el paciente tiene modo claro activo simplemente no
 // aplican (ver applyCbStyle) y sigue viendo CB_LIGHT_COLORS de siempre.
+// Pulso: negro cálido, tarjetas de vidrio y un resplandor rojo suave. El acento
+// de letra y gráficas es rosado claro: no se confunde con el rojo de alerta.
 const CB_STYLE_PULSO = {
-  marca: '#047857', sel: '#047857',
-  ok50: '#12261F', ok100: '#173C2D', ok200: '#1E5A43', ok300: '#5FE8B4', ok500: '#2FE8A6', ok600: '#22B87F', ok700: '#8FF0C8',
-  emerald50: '#12261F', emerald100: '#173C2D', emerald300: '#5FE8B4',
-  emerald500: '#2FE8A6', emerald600: '#22B87F', emerald700: '#8FF0C8', emerald900: '#04140F',
-  violet100: '#241A3D', violet500: '#B98CFF', violet600: '#D2B8FF', violet300: '#8A6FE0',
-  zinc50: '#071310', zinc100: '#0E1D18', zinc200: '#16281F', zinc300: '#22392E',
-  zinc400: '#7E9E90', zinc500: '#8FB0A3', zinc600: '#9BC0B2', zinc700: '#C4E4D8', zinc900: '#E7F5EF',
-  amber: '#FFB454', amber100: '#3D2A10', amber300: '#C98F2E', amber700: '#FFD199',
-  blue: '#2FE8A6', blue100: '#12261F', blue300: '#22B87F', blue700: '#8FF0C8',
-  red: '#FF6B6B', red100: '#3D1616', red300: '#8A3535', red700: '#FFADAD',
-  orange: '#FFB454',
-  cardBg: 'rgba(18,38,31,.72)', cardBorder: '1px solid rgba(180,255,220,.16)',
-  cardShadow: 'none', inputBg: 'rgba(18,38,31,.6)',
-  modalBg: '#0E1D18'
+  marca: '#C8102E', sel: '#6E2B36', fondo: '#120D0F', cta: 'linear-gradient(135deg, #4A1420 0%, #22151A 78%)',
+  ok50: '#173C2D', ok100: '#1F4A38', ok200: '#2C6B50', ok300: '#4FBE86', ok500: '#22C98D', ok600: '#4ADE9F', ok700: '#6EE7B7',
+  emerald50: '#2C1B20', emerald100: '#3C232A', emerald300: '#B56A76',
+  emerald500: '#F2B3BC', emerald600: '#F2C4CB', emerald700: '#FBDDE1', emerald900: '#2C1B20',
+  zinc50: '#171113', zinc100: '#271D20', zinc200: '#35282C', zinc300: '#4D3B40',
+  zinc400: '#A08F94', zinc500: '#B3A3A8', zinc600: '#C6B8BC', zinc700: '#DDD2D5', zinc900: '#F7F1F2',
+  amber: '#F5B942', amber100: '#4A3510', amber300: '#8A6416', amber700: '#FCD34D',
+  blue: '#60A5FA', blue100: '#1E3A5F', blue300: '#3B6EA8', blue700: '#93C5FD',
+  orange: '#FB923C',
+  cardBg: 'rgba(38,27,31,.78)', cardBorder: '1px solid rgba(255,190,200,.13)',
+  cardShadow: 'none', inputBg: 'rgba(24,17,19,.75)',
+  modalBg: '#1E1619'
 };
+// Constelación: negro puro de noche, líneas finas plateadas y esquinas marcadas.
 const CB_STYLE_CONSTELACION = {
-  marca: '#0F766E', sel: '#0F766E',
-  ok50: '#0E2229', ok100: '#123540', ok200: '#1C5560', ok300: '#6FE8DC', ok500: '#4CE0D4', ok600: '#33B0A6', ok700: '#A0F0E8',
-  emerald50: '#0E2229', emerald100: '#123540', emerald300: '#6FE8DC',
-  emerald500: '#4CE0D4', emerald600: '#33B0A6', emerald700: '#A0F0E8', emerald900: '#03100F',
-  violet100: '#241A3D', violet500: '#B98CFF', violet600: '#D2B8FF', violet300: '#8A6FE0',
-  zinc50: '#060A10', zinc100: '#0D1620', zinc200: '#132433', zinc300: '#1C3444',
-  zinc400: '#7F9FAD', zinc500: '#8DAEBA', zinc600: '#93B4BC', zinc700: '#BFE0E6', zinc900: '#D7F3F1',
-  amber: '#FFB454', amber100: '#3D2A10', amber300: '#C98F2E', amber700: '#FFD199',
-  blue: '#4CE0D4', blue100: '#0E2229', blue300: '#33B0A6', blue700: '#A0F0E8',
-  red: '#FF6B6B', red100: '#3D1616', red300: '#8A3535', red700: '#FFADAD',
-  orange: '#FFB454',
-  cardBg: 'rgba(13,22,32,.72)', cardBorder: '1px solid rgba(76,224,212,.22)',
-  cardShadow: 'none', inputBg: 'rgba(13,22,32,.6)',
-  modalBg: '#0D1620'
+  marca: '#C8102E', sel: '#4B4E57', fondo: '#08080A', cta: '#17181C',
+  ok50: '#173C2D', ok100: '#1F4A38', ok200: '#2C6B50', ok300: '#4FBE86', ok500: '#22C98D', ok600: '#4ADE9F', ok700: '#6EE7B7',
+  emerald50: '#1B1C21', emerald100: '#2A2C33', emerald300: '#8B8F9B',
+  emerald500: '#DCDEE5', emerald600: '#E3E5EA', emerald700: '#F3F4F7', emerald900: '#1B1C21',
+  zinc50: '#0D0E11', zinc100: '#1C1D22', zinc200: '#2A2C32', zinc300: '#43464F',
+  zinc400: '#9295A0', zinc500: '#A7AAB4', zinc600: '#BBBEC7', zinc700: '#D5D7DD', zinc900: '#F4F5F7',
+  amber: '#F5B942', amber100: '#4A3510', amber300: '#8A6416', amber700: '#FCD34D',
+  blue: '#60A5FA', blue100: '#1E3A5F', blue300: '#3B6EA8', blue700: '#93C5FD',
+  orange: '#FB923C',
+  cardBg: 'rgba(18,19,23,.86)', cardBorder: '1px solid rgba(220,224,235,.16)',
+  cardShadow: 'none', inputBg: 'rgba(11,12,15,.8)',
+  modalBg: '#131418'
 };
 const CB_STYLES = { pulso: CB_STYLE_PULSO, constelacion: CB_STYLE_CONSTELACION };
 // Objeto mutable: Card/Btn/inputs y todo lo demás leen cbColors.X en cada render,

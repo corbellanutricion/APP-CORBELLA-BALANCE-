@@ -2083,8 +2083,8 @@
      elige desde el botón junto al de modo claro/oscuro. Solo tienen efecto
      visible en modo oscuro; cbColors ya se encarga de eso (ver applyCbStyle),
      aquí solo van los detalles que no son color: brillo, tipografía y forma. */
-  body[data-cb-style="pulso"] .cb-card { box-shadow: 0 0 28px -14px rgba(47,232,166,.35) !important; -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); }
-  body[data-cb-style="pulso"] .cb-btn { box-shadow: 0 4px 16px -6px rgba(47,232,166,.45); }
+  body[data-cb-style="pulso"] .cb-card { box-shadow: 0 0 30px -14px rgba(226,48,76,.42) !important; -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); }
+  body[data-cb-style="pulso"] .cb-btn { box-shadow: 0 4px 16px -7px rgba(226,48,76,.5); }
   body[data-cb-style="constelacion"] * { font-family: 'Rajdhani', -apple-system, sans-serif !important; }
   body[data-cb-style="constelacion"] .cb-card {
     border-radius: 4px !important; position: relative;
@@ -2092,8 +2092,8 @@
   }
   body[data-cb-style="constelacion"] .cb-card::before,
   body[data-cb-style="constelacion"] .cb-card::after { content: ''; position: absolute; width: 10px; height: 10px; pointer-events: none; }
-  body[data-cb-style="constelacion"] .cb-card::before { top: -1px; left: -1px; border-top: 2px solid #4CE0D4; border-left: 2px solid #4CE0D4; }
-  body[data-cb-style="constelacion"] .cb-card::after { bottom: -1px; right: -1px; border-bottom: 2px solid #4CE0D4; border-right: 2px solid #4CE0D4; }
+  body[data-cb-style="constelacion"] .cb-card::before { top: -1px; left: -1px; border-top: 2px solid #D9DCE4; border-left: 2px solid #D9DCE4; }
+  body[data-cb-style="constelacion"] .cb-card::after { bottom: -1px; right: -1px; border-bottom: 2px solid #E0405A; border-right: 2px solid #E0405A; }
 
   /* Diagrama orbital de Constelación: el anillo de kcal se vuelve un núcleo
      con tres satélites (proteína/carbo/grasa) girando -- solo decorativo el
@@ -2101,9 +2101,9 @@
      clásico que reemplaza, para no mover el layout de CNutrition/CHome. */
   .morbit-wrap { position: relative; width: 92px; height: 92px; flex-shrink: 0; }
   .morbit-guide { position: absolute; top: 50%; left: 50%; border-radius: 50%; border: 1px dashed; transform: translate(-50%,-50%); }
-  .morbit-guide.r1 { width: 40px; height: 40px; border-color: rgba(76,224,212,.35); }
-  .morbit-guide.r2 { width: 62px; height: 62px; border-color: rgba(255,180,84,.3); }
-  .morbit-guide.r3 { width: 84px; height: 84px; border-color: rgba(185,140,255,.28); }
+  .morbit-guide.r1 { width: 40px; height: 40px; border-color: rgba(16,185,129,.45); }
+  .morbit-guide.r2 { width: 62px; height: 62px; border-color: rgba(245,158,11,.4); }
+  .morbit-guide.r3 { width: 84px; height: 84px; border-color: rgba(139,92,246,.45); }
   .morbit-ring { position: absolute; top: 50%; left: 50%; transform: translate(-50%,-50%); }
   .morbit-ring.r1 { width: 40px; height: 40px; }
   .morbit-ring.r2 { width: 62px; height: 62px; }
@@ -2115,16 +2115,16 @@
   }
   @keyframes cbmspin { from { transform: translate(-50%,-50%) rotate(0deg); } to { transform: translate(-50%,-50%) rotate(360deg); } }
   .morbit-ring .sat { position: absolute; top: -2.5px; left: 50%; transform: translate(-50%,0); width: 5px; height: 5px; border-radius: 50%; }
-  .morbit-ring.r1 .sat { background: #4CE0D4; box-shadow: 0 0 5px #4CE0D4; }
-  .morbit-ring.r2 .sat { background: #FFB454; box-shadow: 0 0 5px #FFB454; }
-  .morbit-ring.r3 .sat { background: #B98CFF; box-shadow: 0 0 5px #B98CFF; }
+  .morbit-ring.r1 .sat { background: #10B981; box-shadow: 0 0 5px #10B981; }
+  .morbit-ring.r2 .sat { background: #F59E0B; box-shadow: 0 0 5px #F59E0B; }
+  .morbit-ring.r3 .sat { background: #A78BFA; box-shadow: 0 0 5px #A78BFA; }
   .morbit-nucleus {
     position: absolute; top: 50%; left: 50%; transform: translate(-50%,-50%); width: 62px; height: 62px; border-radius: 50%;
-    background: rgba(13,22,32,.85); border: 1.5px solid #4CE0D4; display: flex; flex-direction: column;
-    align-items: center; justify-content: center; z-index: 2; box-shadow: 0 0 14px rgba(76,224,212,.3) inset;
+    background: rgba(13,14,17,.9); border: 1.5px solid #D9DCE4; display: flex; flex-direction: column;
+    align-items: center; justify-content: center; z-index: 2; box-shadow: 0 0 14px rgba(220,224,235,.2) inset;
   }
-  .morbit-nucleus .n { font-family: 'Share Tech Mono', monospace !important; font-weight: 700; font-size: 15px; color: #4CE0D4; line-height: 1; text-shadow: 0 0 6px rgba(76,224,212,.6); }
-  .morbit-nucleus .u { font-size: 8px; color: #6E8E96; letter-spacing: .05em; margin-top: 2px; }
+  .morbit-nucleus .n { font-family: 'Share Tech Mono', monospace !important; font-weight: 700; font-size: 15px; color: #F4F5F7; line-height: 1; text-shadow: 0 0 6px rgba(220,224,235,.45); }
+  .morbit-nucleus .u { font-size: 10px; color: #A7AAB4; letter-spacing: .05em; margin-top: 2px; }
 </style>
 <script>
   // Con señal débil, un solo <script> que falla puede disparar este evento

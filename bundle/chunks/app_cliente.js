@@ -797,13 +797,13 @@ function ClientApp({
     id: 'progreso',
     label: 'Progreso'
   }].filter(Boolean).filter(t => !(svc === 'nutricion' && t.id === 'entreno') && !(svc === 'entreno' && t.id === 'nutricion'));
-  const shellBg = theme === 'dark' ? cbActiveStyle ? '#0A1712' : '#121214' : '#F7F7F8';
-  const shellHeaderBg = theme === 'dark' ? cbActiveStyle ? 'rgba(10,23,18,0.85)' : 'rgba(18,18,20,0.88)' : 'rgba(247,247,248,0.92)';
+  const shellBg = theme === 'dark' ? cbColors.fondo : '#F7F7F8';
+  const shellHeaderBg = theme === 'dark' ? cbColors.fondo + 'E0' : 'rgba(247,247,248,0.92)';
   const shellBtnBg = theme === 'dark' ? 'rgba(255,255,255,0.06)' : '#fff';
   const shellBtnBorder = theme === 'dark' ? '1px solid rgba(255,255,255,0.10)' : '1px solid ' + cbColors.zinc200;
-  const shellText = theme === 'dark' ? cbActiveStyle ? '#F3FBF7' : '#F4F4F5' : cbColors.zinc900;
-  const shellTextSoft = theme === 'dark' ? cbActiveStyle ? '#A3BFB3' : '#B4B4BB' : '#52525B';
-  const navOn = theme === 'dark' ? cbActiveStyle ? '#6EE7B7' : '#FFFFFF' : cbColors.marca;
+  const shellText = theme === 'dark' ? '#F4F4F5' : cbColors.zinc900;
+  const shellTextSoft = theme === 'dark' ? '#B4B4BB' : '#52525B';
+  const navOn = theme === 'dark' ? '#FFFFFF' : cbColors.marca;
   return /*#__PURE__*/React.createElement("div", {
     style: {
       maxWidth: 430,
@@ -1663,29 +1663,29 @@ function CHome({
     fat: 0
   });
   const T = theme === 'dark' ? {
-    card: 'rgba(255,255,255,0.045)',
-    cardBorder: '1px solid rgba(255,255,255,0.08)',
+    card: cbColors.cardBg,
+    cardBorder: cbColors.cardBorder,
     cardShadow: 'none',
-    text: cbActiveStyle ? '#F3FBF7' : '#F4F4F5',
-    textSoft: cbActiveStyle ? '#A3BFB3' : '#B4B4BB',
-    icon: cbActiveStyle ? '#6EE7B7' : '#E4E4E7',
-    link: cbActiveStyle ? '#6EE7B7' : '#FFFFFF',
+    text: '#F4F4F5',
+    textSoft: '#B4B4BB',
+    icon: cbColors.emerald700,
+    link: cbColors.emerald700,
     warn: '#FBBF24',
     ringTrack: 'rgba(255,255,255,0.10)',
-    kcalGradFrom: cbActiveStyle ? '#22D3EE' : '#A1A1AA',
-    kcalGradTo: cbActiveStyle ? '#34D399' : '#F4F4F5',
-    accent: cbActiveStyle ? '#34D399' : '#F4F4F5',
-    accentSoftText: cbActiveStyle ? '#6EE7B7' : '#E4E4E7',
-    ctaTextMuted: cbActiveStyle ? 'rgba(243,251,247,0.7)' : '#C6C6CC',
-    welcomeBg: cbActiveStyle ? 'rgba(52,211,153,0.10)' : 'rgba(255,255,255,0.06)',
-    welcomeBorder: cbActiveStyle ? '1px solid rgba(52,211,153,0.25)' : '1px solid rgba(255,255,255,0.14)',
-    welcomeTitle: cbActiveStyle ? '#6EE7B7' : '#F4F4F5',
-    welcomeText: cbActiveStyle ? '#A9D9C2' : '#D4D4D8',
-    ctaBg: cbActiveStyle ? '#0F2A20' : '#29292E',
+    kcalGradFrom: cbColors.emerald300,
+    kcalGradTo: cbColors.emerald500,
+    accent: '#F4F4F5',
+    accentSoftText: '#E4E4E7',
+    ctaTextMuted: '#C6C6CC',
+    welcomeBg: 'rgba(255,255,255,0.06)',
+    welcomeBorder: '1px solid rgba(255,255,255,0.14)',
+    welcomeTitle: '#F4F4F5',
+    welcomeText: '#D4D4D8',
+    ctaBg: cbColors.cta,
     doneBg: 'rgba(52,211,153,0.08)',
     doneBorder: '1px solid rgba(52,211,153,0.18)',
     doneTitle: '#6EE7B7',
-    doneText: cbActiveStyle ? '#7FA898' : '#B4B4BB',
+    doneText: '#B4B4BB',
     coachFbBg: 'rgba(139,92,246,0.12)',
     coachFbText: '#C4B5FD',
     divider: 'rgba(255,255,255,0.08)'
