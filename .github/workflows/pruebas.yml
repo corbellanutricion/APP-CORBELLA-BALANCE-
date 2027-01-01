@@ -41,6 +41,8 @@ jobs:
         run: node pruebas/menus.js
       - name: El entrenamiento guarda lo que hizo la persona y el peso del coach manda
         run: node pruebas/entrenamiento.js
+      - name: La ficha pide el sexo, sin él la calculadora no da resultado y ningún plan hecho cambia solo
+        run: node pruebas/sexo.js
       - name: Abrir la app y probarla
         run: |
           APP="index.html sw.js supabase.js manifest.json bundle"

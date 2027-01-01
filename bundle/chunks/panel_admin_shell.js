@@ -512,6 +512,7 @@ function AdmDashboard({
   unreadMsgs.forEach(m => (unreadBy[m.patient_id] = unreadBy[m.patient_id] || []).push(m));
   // Todo lo que espera algo de ti, en UNA lista y en orden de urgencia.
   const todo = [];
+  if (cbSexoPorRevisar(patients).length) todo.push({ key: 'sexo', icon: 'persona', tone: 'amber', name: 'Tus clientes', text: 'Revisa quién es hombre: la ficha se abría sola en Femenino y eso le baja las calorías.', onClick: () => go('clientes') });
   alerts.forEach(a => a.alerts.forEach((x, i) => todo.push({ key: 'al' + a.patientId + i, icon: 'alerta', tone: x.severity === 'high' ? 'red' : 'amber', name: a.patientName, text: x.text, onClick: () => go('clientes', a.patientId, 'entreno') })));
   signups.forEach(s => todo.push({ key: 'su' + s.id, icon: 'persona', tone: 'violet', name: s.name, text: 'Cuenta nueva por aprobar', onClick: () => go('seguimiento', null, 'cuentas') }));
   Object.keys(unreadBy).forEach(id => {
@@ -579,9 +580,10 @@ function ClientForm({
   });
   const [err, setErr] = React.useState('');
   const [loading, setLoading] = React.useState(false);
+  const [faltaSexo, setFaltaSexo] = React.useState(0);
   const [f, setF] = React.useState(isNew ? {
     name: '',
-    sex: 'Femenino',
+    sex: '', // se elige siempre: antes abría en "Femenino" y un hombre podía quedarse así sin querer
     birth_date: '',
     height_cm: '',
     weight_kg: '',
@@ -596,7 +598,7 @@ function ClientForm({
     foodPhotoAiEnabled: false
   } : {
     name: initial.name || '',
-    sex: initial.sex || 'Femenino',
+    sex: CB_SEXOS.includes(initial.sex) ? initial.sex : '',
     birth_date: initial.birth_date || '',
     height_cm: initial.height_cm || '',
     weight_kg: initial.weight_kg || '',
@@ -674,6 +676,7 @@ function ClientForm({
   };
   const save = async () => {
     setErr('');
+    if (!f.sex) return setFaltaSexo(n => n + 1);
     setLoading(true);
     const ficha = {
       sex: f.sex,
@@ -873,21 +876,19 @@ function ClientForm({
   }))), /*#__PURE__*/React.createElement("div", {
     style: {
       display: 'grid',
-      gridTemplateColumns: '1fr 1fr',
+      gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)',
       gap: 14
     }
-  }, /*#__PURE__*/React.createElement(Field, {
+  }, cbE("div", { style: { gridColumn: '1/-1' } }, cbE(ElegirSexo, {
+    value: f.sex, onChange: sex => setF({ ...f, sex }), falta: faltaSexo
+  }), !isNew && f.sex && CB_SEXOS.includes(initial.sex) && f.sex !== initial.sex && f.services !== 'entreno' ? cbE("div", {
+    role: 'status', style: { fontSize: 12.5, lineHeight: 1.45, color: cbColors.zinc600, marginTop: 6 }
+  }, "Si ya tiene un plan de nutrición, no cambia solo. Ábrelo y la calculadora te dice cuánto cambian sus calorías.") : null), /*#__PURE__*/React.createElement(Field, {
     label: "Fecha de inicio"
   }, /*#__PURE__*/React.createElement(TextInput, {
     type: "date",
     value: f.start_date,
     onChange: set('start_date')
-  })), /*#__PURE__*/React.createElement(Field, {
-    label: "Sexo"
-  }, /*#__PURE__*/React.createElement(Select, {
-    options: ['Femenino', 'Masculino'],
-    value: f.sex,
-    onChange: set('sex')
   })), /*#__PURE__*/React.createElement(Field, {
     label: 'Fecha de nacimiento' + (CB.ageFrom(f.birth_date) != null ? ' · ' + CB.ageFrom(f.birth_date) + ' años' : '')
   }, /*#__PURE__*/React.createElement(TextInput, {
@@ -1038,6 +1039,47 @@ function ClientForm({
     }
   }, err) : null);
 }
+/* ── ¿Quién de ellos es hombre? ──
+   Hasta la v44 la ficha nueva abría en "Femenino", y como mujer la calculadora da menos calorías. Un "Femenino" guardado puede ser
+   real o haberse quedado así sin querer, y eso solo lo sabe el coach: aquí toca a los hombres. No mueve ningún plan: los que cambia y
+   tienen plan quedan en lista hasta que los abre. Se recuerda en este navegador: sin guardar = falta revisar, [ids] = planes por
+   abrir, [] = terminado. */
+const cbSexoPlanes = () => { try { const l = JSON.parse(localStorage.getItem('cb_sexo_planes')); return Array.isArray(l) ? l : null; } catch (e) { return null; } };
+const cbSexoPorRevisar = clientes => cbSexoPlanes() ? [] : (clientes || []).filter(c => c.sex === 'Femenino');
+function RevisarSexo({ clientes, plans, go, onCambio }) {
+  const [porAbrir, setPorAbrir] = React.useState(cbSexoPlanes);
+  const [hombres, setHombres] = React.useState([]);
+  const [busy, setBusy] = React.useState(false);
+  const [err, setErr] = React.useState('');
+  const recordar = ids => { setPorAbrir(ids); try { localStorage.setItem('cb_sexo_planes', JSON.stringify(ids)); } catch (e) {} };
+  const orden = { active: 0, paused: 1 }, lista = (porAbrir ? clientes.filter(c => porAbrir.includes(c.id)) : clientes.filter(c => c.sex === 'Femenino'))
+    .sort((a, b) => (orden[a.status] ?? 2) - (orden[b.status] ?? 2) || a.name.localeCompare(b.name, 'es'));
+  const marcados = lista.filter(c => hombres.includes(c.id)).map(c => c.id);
+  if (!lista.length) return null;
+  const guardar = async () => {
+    setBusy(true);
+    setErr('');
+    const res = await Promise.all(marcados.map(id => window.CBS.updatePatient(id, { sex: 'Masculino' })));
+    setBusy(false);
+    // Si uno no se guardó, todos siguen marcados: volver a tocar el botón no repite ni cambia nada de más.
+    if (res.some(r => r.error)) return setErr('No se guardaron todos. Revisa tu conexión y vuelve a tocar el botón.');
+    recordar(marcados.filter(id => (!plans || plans[id]) && (clientes.find(c => c.id === id).services || 'ambos') !== 'entreno'));
+    onCambio();
+  };
+  const nombre = (c, on, onClick, icon) => cbE("button", {
+    key: c.id, type: 'button', className: 'cb-btn', title: c.email, 'aria-pressed': porAbrir ? undefined : on, disabled: busy, onClick,
+    style: { display: 'inline-flex', alignItems: 'center', gap: 6, minHeight: 38, padding: '0 14px', borderRadius: 9999, cursor: 'pointer', fontFamily: 'inherit', fontSize: 13.5, fontWeight: 600, border: '1px solid ' + (on ? cbColors.sel : cbColors.zinc300), background: on ? cbColors.sel : cbColors.cardBg, color: on ? '#fff' : cbColors.zinc700 }
+  }, on ? cbE(CbIcon, { name: 'ok', size: 15, width: 2.4 }) : null, c.name === '(sin nombre)' ? c.email || c.name : c.name, icon ? cbE(CbIcon, { name: icon, size: 15 }) : null);
+  return cbE(Card, { style: { marginBottom: 16, border: '1px solid ' + cbColors.amber300 } }, cbE(SectionTitle, { style: { marginBottom: 4 } }, porAbrir ? 'Falta revisar sus calorías' : '¿Quién de ellos es hombre?'),
+    cbE("div", { style: { fontSize: 13.5, lineHeight: 1.5, color: cbColors.zinc600, maxWidth: 720 } }, porAbrir ? 'Ya dicen Masculino, pero su plan sigue con las calorías de antes. Abre cada uno en Editar y la calculadora te dice cuánto cambia.'
+      : 'La ficha nueva se abría sola en Femenino, y a un hombre eso le baja las calorías. Estos clientes dicen Femenino: toca a los que son hombres. Sus planes no cambian solos.'),
+    cbE("div", { role: 'group', 'aria-label': porAbrir ? 'Planes por revisar' : 'Clientes que dicen Femenino', style: { display: 'flex', flexWrap: 'wrap', gap: 8, margin: '12px 0' } }, lista.map(c => porAbrir
+      ? nombre(c, false, () => { recordar(porAbrir.filter(id => id !== c.id)); go('clientes', c.id, 'nutricion'); }, 'ir')
+      : nombre(c, hombres.includes(c.id), () => setHombres(h => h.includes(c.id) ? h.filter(id => id !== c.id) : [...h, c.id])))),
+    err ? cbE("div", { role: 'alert', style: { fontSize: 13, color: cbColors.red700, marginBottom: 10 } }, err) : null,
+    porAbrir ? cbE(Btn, { size: 'sm', variant: 'ghost', onClick: () => recordar([]) }, 'Quitar este aviso')
+      : cbE(Btn, { disabled: busy, onClick: guardar }, busy ? 'Guardando…' : !marcados.length ? 'Ninguno, todas son mujeres' : marcados.length === 1 ? 'Guardar: 1 es hombre' : 'Guardar: ' + marcados.length + ' son hombres'));
+}
 function AdmClientes({
   go,
   refresh,
@@ -1116,7 +1158,7 @@ function AdmClientes({
     title: "Clientes",
     sub: "Vincula y administra los expedientes de tus pacientes",
     right: cbE(Btn, { onClick: () => setForm({}) }, "+ Nuevo paciente")
-  }), cbE("div", { style: { display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'center', marginBottom: 14 } }, cbE(TextInput, {
+  }), rows ? cbE(RevisarSexo, { clientes: rows, plans, go, onCambio: saved }) : null, cbE("div", { style: { display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'center', marginBottom: 14 } }, cbE(TextInput, {
     value: search, onChange: e => setSearch(e.target.value), placeholder: "Buscar por nombre o correo…", style: { maxWidth: narrow ? '100%' : 300 }
   }), cbE(CoachTabs, { active: filter, onChange: setFilter, tabs: [['todos', 'Todos', (rows || []).length], ['activos', 'Activos', countOf('activos')], ['pausa', 'En pausa', countOf('pausa')], ['archivados', 'Archivados', countOf('archivados')]].map(([id, label, count]) => ({ id, label, count })) })), body, form ? /*#__PURE__*/React.createElement(ClientForm, {
     initial: form,

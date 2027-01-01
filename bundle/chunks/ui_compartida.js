@@ -586,7 +586,7 @@ function SelfSignupOnboarding({
   const [step, setStep] = React.useState('ficha'); // 'ficha' | 'expediente'
   const [f, setF] = React.useState({
     name: '',
-    sex: 'Femenino',
+    sex: '', // la persona lo elige: nunca se supone
     birth_date: '',
     height_cm: '',
     weight_kg: '',
@@ -603,6 +603,7 @@ function SelfSignupOnboarding({
   const [labFile, setLabFile] = React.useState(null);
   const [busy, setBusy] = React.useState(false);
   const [err, setErr] = React.useState('');
+  const [faltaSexo, setFaltaSexo] = React.useState(0);
   const set = k => e => setF({
     ...f,
     [k]: e.target.value
@@ -657,6 +658,7 @@ function SelfSignupOnboarding({
   const goNext = () => {
     if (!f.name.trim()) return setErr('Escribe tu nombre');
     setErr('');
+    if (!f.sex) return setFaltaSexo(n => n + 1);
     if (coached) setStep('expediente');else saveSelfManaged();
   };
   const finishCoached = async () => {
@@ -777,14 +779,17 @@ function SelfSignupOnboarding({
       gap: 12,
       marginTop: 12
     }
-  }, /*#__PURE__*/React.createElement(Field, {
-    label: "Sexo"
-  }, /*#__PURE__*/React.createElement(Select, {
-    options: ['Femenino', 'Masculino'],
+  }, /*#__PURE__*/React.createElement(ElegirSexo, {
     value: f.sex,
-    onChange: set('sex')
-  })), /*#__PURE__*/React.createElement(Field, {
-    label: "Fecha de nacimiento"
+    onChange: sex => setF({ ...f, sex }),
+    falta: faltaSexo,
+    alto: 46,
+    style: { gridColumn: '1/-1' }
+  }), /*#__PURE__*/React.createElement(Field, {
+    label: "Fecha de nacimiento",
+    style: {
+      gridColumn: '1/-1'
+    }
   }, /*#__PURE__*/React.createElement(TextInput, {
     type: "date",
     value: f.birth_date,
@@ -1486,6 +1491,21 @@ function Select({
     value: o
   }, o)));
 }
+/* Femenino o Masculino, sin nada marcado hasta que alguien lo elige: de esto dependen sus calorías y sus vitaminas.
+   `falta` = cuántas veces se quiso seguir sin elegir; cada una lo marca en rojo y lo trae a la vista.
+   No va dentro de Field: en un <label>, tocar el título elegiría solo el primer botón. */
+const CB_SEXOS = ['Femenino', 'Masculino'];
+function ElegirSexo({ value, onChange, falta, alto = 40, style }) {
+  const e = React.createElement, caja = React.useRef(null), mal = falta > 0 && !value;
+  React.useEffect(() => { if (falta) caja.current.scrollIntoView({ block: 'center' }); }, [falta]);
+  return e("div", { ref: caja, role: 'radiogroup', 'aria-label': 'Sexo', style },
+    e("div", { style: { fontSize: 12, fontWeight: 600, color: mal ? cbColors.red700 : cbColors.zinc500, marginBottom: 5, letterSpacing: '0.02em' } }, "Sexo"),
+    e("div", { style: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 } }, CB_SEXOS.map(s => e("button", {
+      key: s, type: 'button', role: 'radio', 'aria-checked': value === s, onClick: () => onChange(s),
+      style: { minHeight: alto, padding: '0 10px', borderRadius: 12, cursor: 'pointer', fontFamily: 'inherit', fontSize: 14, fontWeight: value === s ? 700 : 500, border: '2px solid ' + (value === s ? cbColors.emerald500 : mal ? cbColors.red700 : cbColors.zinc200), background: value === s ? cbColors.emerald50 : cbColors.inputBg, color: value === s ? cbColors.emerald700 : cbColors.zinc700 }
+    }, s))),
+    mal ? e("div", { role: 'alert', style: { fontSize: 12.5, color: cbColors.red700, marginTop: 6 } }, "Elige una de las dos: de esto dependen las calorías.") : null);
+}
 function TextArea(props) {
   return /*#__PURE__*/React.createElement("textarea", _extends({
     rows: props.rows || 3
@@ -2138,9 +2158,11 @@ function driBracketIndex(age) {
   }
   return DRI_BRACKETS.length - 1;
 }
-function driTargetsFor(age, male) {
+// null si no se sabe el sexo: sin él no hay con qué comparar (el hierro, por ejemplo, es 18 mg en mujeres y 8 en hombres).
+function driTargetsFor(age, sex) {
   const idx = driBracketIndex(age);
-  const sexKey = male ? 'M' : 'F';
+  const sexKey = { Femenino: 'F', Masculino: 'M' }[sex];
+  if (!sexKey) return null;
   const out = {};
   Object.keys(DRI_TABLE).forEach(k => out[k] = DRI_TABLE[k][sexKey][idx]);
   out.sodium_mg = SODIUM_CAP_MG;
