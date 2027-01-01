@@ -228,6 +228,22 @@ const pruebas = {
     igual(await p.evaluate(() => JSON.parse(localStorage.getItem('cb_mymenu_p6'))), { [comida + '_carbohidrato_rows']: [{ f: 'pan', p: 4 }] }, 'su plato');
   },
 
+  async '"+ Agregar otro alimento" siempre está a la vista y reparte las porciones'(abrir) {
+    const { p } = await abrir();
+    await p.getByRole('button', { name: 'Prefiero armar otro plato' }).click();
+    const agregar = p.getByRole('button', { name: '+ Agregar otro alimento' });
+    igual(await agregar.count(), 3, 'uno por grupo');
+    const porciones = () => p.getByLabel('Porciones').evaluateAll(e => e.map(x => x.value));
+    igual(await porciones(), ['4', '4', '2'], 'al abrir');
+    await agregar.nth(1).click();
+    igual(await porciones(), ['4', '2', '2', '2'], 'se reparten');
+    await p.getByRole('button', { name: 'Quitar alimento' }).last().click();
+    igual(await porciones(), ['4', '4', '2'], 'al quitarlo regresan');
+    await p.getByLabel('Porciones').nth(1).fill('1.5');
+    await agregar.nth(1).click();
+    igual(await porciones(), ['4', '1.5', '2.5', '2'], 'toma las que faltan');
+  },
+
   async 'una comida sin platillo conserva sus equivalentes, y la marca guarda lo que armó'(abrir) {
     const { p } = await abrir({ antes: id => { __T.plan_meal_options = __T.plan_meal_options.filter(o => o.plan_meal_id !== id); } });
     await dice(p, 'Comida, 14:30 Arma tu comida con equivalentes');

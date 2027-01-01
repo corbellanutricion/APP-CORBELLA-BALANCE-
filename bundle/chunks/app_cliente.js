@@ -3303,6 +3303,19 @@ function CNutrition({
         [g.rowsKey]: rows
       }));
     };
+    // Otro alimento del mismo grupo: toma las porciones que falten por repartir y, si ya están todas, la mitad del que más
+    // lleva. null = ya no hay de dónde. Al quitarlo, sus porciones regresan al primero que quede.
+    const porciones = rows => rows.reduce((a, r) => a + (parseFloat(r.p) || 0), 0);
+    const conOtro = g => {
+      const falta = Math.round((g.portions - porciones(g.rows)) * 2) / 2;
+      if (falta >= 0.5) return [...g.rows, { f: '', p: falta }];
+      const ps = g.rows.map(r => parseFloat(r.p) || 0), mas = Math.max(...ps), i = ps.indexOf(mas), mitad = Math.floor(mas) / 2;
+      return mitad ? [...g.rows.map((r, j) => j === i ? { ...r, p: mas - mitad } : r), { f: '', p: mitad }] : null;
+    };
+    const sinEse = (g, ri) => {
+      const quedan = g.rows.filter((_, j) => j !== ri), libres = Math.min(parseFloat(g.rows[ri].p) || 0, g.portions - porciones(quedan));
+      return libres > 0 ? quedan.map((r, j) => j ? r : { ...r, p: (parseFloat(r.p) || 0) + libres }) : quedan;
+    };
     const contenido = enLugar || open ? /*#__PURE__*/React.createElement("div", {
       style: {
         padding: enLugar ? 0 : '10px 12px',
@@ -3317,7 +3330,7 @@ function CNutrition({
       }
     }, "Reparte tus porciones entre los alimentos que quieras. Puedes combinar varios del mismo grupo."), groups.map(g => {
       const ok = Math.abs(g.assigned - g.portions) < 0.25;
-      const over = g.assigned > g.portions + 0.24;
+      const over = g.assigned > g.portions + 0.24, conUnoMas = conOtro(g);
       return /*#__PURE__*/React.createElement("div", {
         key: g.eq.group_name,
         style: {
@@ -3378,14 +3391,12 @@ function CNutrition({
         }), "porc."), g.rows.length > 1 ? /*#__PURE__*/React.createElement("button", {
           type: 'button',
           'aria-label': 'Quitar alimento',
-          onClick: () => setGRows(g, g.rows.filter((_, j) => j !== ri)),
+          onClick: () => setGRows(g, sinEse(g, ri)),
           style: { border: 'none', background: 'none', cursor: 'pointer', color: cbColors.zinc500, padding: '12px 2px', flexShrink: 0 }
         }, /*#__PURE__*/React.createElement(CbIcon, { name: 'cerrar', size: 18 })) : null);
-      }), g.assigned < g.portions - 0.24 && g.rows.every(r => r.f) ? /*#__PURE__*/React.createElement("button", {
-        onClick: () => setGRows(g, [...g.rows, {
-          f: '',
-          p: Math.round((g.portions - g.assigned) * 2) / 2
-        }]),
+      }), conUnoMas ? /*#__PURE__*/React.createElement("button", {
+        type: 'button',
+        onClick: () => setGRows(g, conUnoMas),
         style: {
           border: '1px dashed ' + cbColors.zinc300,
           background: 'none',
