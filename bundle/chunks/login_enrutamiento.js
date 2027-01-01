@@ -652,7 +652,7 @@ function App() {
       padding: '12px 22px',
       borderRadius: 12,
       border: 'none',
-      background: '#12b57c',
+      background: cbColors.marca,
       color: '#fff',
       fontSize: 15,
       fontWeight: 600
@@ -662,7 +662,7 @@ function App() {
     style: {
       background: 'none',
       border: 'none',
-      color: '#9fe3c8',
+      color: '#C6C6CC',
       textDecoration: 'underline',
       fontSize: 13
     }
