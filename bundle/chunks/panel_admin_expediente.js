@@ -853,14 +853,17 @@ function cbPlatillos(meals, menus, porId) {
     return menu ? [{ clave: mi + '-' + oi, o, menu, donde: m.name + ' · Opción ' + (oi + 1), nombre: o.customName || menu.name, filas: cbFilasDeOpcion(o, menu, porId) }] : [];
   }));
 }
-// Cuánto poner del nuevo: las mismas porciones de su grupo. En verdura, los mismos gramos, como en los menús del coach (50 g de
-// jitomate, de pepino o de zanahoria), salvo ajo o chile seco. Si es de otro grupo o no se sabe cuánto es una porción, las mismas
-// kcal, sin pasar del doble ni bajar de la mitad de los gramos que había.
+// Cuánto poner del nuevo: las mismas porciones de su grupo, también en verdura (media de jitomate por media de zanahoria). Si es de
+// otro grupo o no se sabe cuánto es una porción, las mismas kcal, sin pasar del doble ni bajar de la mitad de los gramos que había.
 function cbGramosDeCambio(de, g, por) {
-  const a = cbGramosParaPorciones(de, 1), b = cbGramosParaPorciones(por, 1), grupo = cbSinAcentos(por.category), mismo = cbSinAcentos(de.category) === grupo;
-  const n = mismo && grupo === 'verdura' && de.kcal <= 60 && por.kcal <= 60 ? g : mismo && a && b ? g / a * b
-    : por.kcal > 0 ? Math.min(g * 2, Math.max(g / 2, g * (de.kcal || 0) / por.kcal)) : g;
-  return Math.max(1, cbRedondearG(n));
+  const a = cbGramosParaPorciones(de, 1), b = cbGramosParaPorciones(por, 1), grupo = cbSinAcentos(por.category);
+  const n = cbSinAcentos(de.category) === grupo && a && b ? g / a * b : por.kcal > 0 ? Math.min(g * 2, Math.max(g / 2, g * (de.kcal || 0) / por.kcal)) : g;
+  return Math.max(1, grupo === 'verdura' && n >= 10 ? Math.round(n / 5) * 5 : cbRedondearG(n)); // 18 g de zanahoria son 20
+}
+// La medida casera de lo que se va a poner: "½ taza", o "¼ a ½ taza" si cambia de un platillo a otro. null = solo hay gramos.
+function cbMedidaDeCambio(food, min, max) {
+  const a = foodMeasureText(food, min), b = foodMeasureText(food, max);
+  return a && b ? a === b ? a : (/^[\d¼½¾⅓⅔⅛⅜⅝⅞]/.test(a) ? a.split(' ')[0] : a) + ' a ' + b : null;
 }
 // Alimentos que se cocinan o se sirven igual. Dentro de un grupo, primero van los de la misma línea: pescado por pescado, tortilla por tostada.
 const CB_PARECIDOS = [
@@ -952,7 +955,7 @@ function CambiarAlimento({ de, clave, platillos, foods, menus, catalogo, evitar,
     document.addEventListener('keydown', esc);
     return () => document.removeEventListener('keydown', esc);
   }, []);
-  const van = todos ? platillos : platillos.filter(x => x.clave === clave), filas = van.map(x => x.filas);
+  const van = todos ? platillos : platillos.filter(x => x.clave === clave), filas = van.map(x => x.filas), lleva = x => x.find(f => f.foodId === de.id).qty;
   const usos = React.useMemo(() => cbUsosEnMenus(menus), [menus]);
   const parecidos = React.useMemo(() => cbSustitutos(de, filas, foods || [], menus, usos, evitar), [todos, foods, menus, evitar]);
   const indice = React.useMemo(() => (foods || []).map(f => [f, ' ' + cbSinAcentos(f.name).replace(/[^a-z0-9]+/g, ' ')]), [foods]);
@@ -964,16 +967,17 @@ function CambiarAlimento({ de, clave, platillos, foods, menus, catalogo, evitar,
   const lista = hallados ? hallados.slice(0, CB_TOPE_BUSCAR).map(food => ({ food, kcal: cbKcalDeCambioEn(filas, de, food) })) : mas ? parecidos : parecidos.slice(0, CB_PRIMEROS_SUSTITUTOS);
   const claves = van.map(x => x.clave), sePuedeQuitar = van.filter(x => x.filas.length > 1).map(x => x.clave);
   const renglon = ({ food, kcal }) => {
-    const g = filas.map(x => cbGramosDeCambio(de, x.find(f => f.foodId === de.id).qty, food)), min = Math.min(...g), max = Math.max(...g);
+    const g = filas.map(x => cbGramosDeCambio(de, lleva(x), food)), min = Math.min(...g), max = Math.max(...g);
     const no = evitar.alimento(food.name), ya = filas.filter(x => x.some(f => f.foodId === food.id)).length;
-    const nota = [min === max && foodMeasureText(food, max), cbSinAcentos(food.category) !== grupo && (CB_GRUPO_NOMBRE[food.category] || food.category),
+    const gramos = (min === max ? '' : min + ' a ') + max + ' ' + (food.base_unit || 'g'), medida = cbMedidaDeCambio(food, min, max);
+    const nota = [cbSinAcentos(food.category) !== grupo && (CB_GRUPO_NOMBRE[food.category] || food.category),
       kcal && (filas.length > 1 ? 'hasta ' : '') + (kcal > 0 ? '+' : '−') + Math.abs(kcal) + ' kcal', ya && (filas.length > 1 ? ya + (ya === 1 ? ' ya lo lleva' : ' ya lo llevan') : 'ya lo lleva, se suma')].filter(Boolean).join(' · ');
     return cbE("button", {
       key: food.id, type: 'button', className: 'cb-btn', onClick: () => onElegir(food, claves),
       style: { display: 'flex', alignItems: 'center', gap: 10, textAlign: 'left', minHeight: 50, padding: '7px 12px', borderRadius: 12, border: '1px solid ' + cbColors.zinc200, background: cbColors.cardBg, color: cbColors.zinc900, cursor: 'pointer', fontFamily: 'inherit', fontSize: 13.5 }
     }, cbE("span", { style: { flex: 1, minWidth: 0 } }, cbE("span", { style: { display: 'block', fontWeight: 600, overflowWrap: 'anywhere' } }, food.name),
       no || nota ? cbE("span", { style: { display: 'block', fontSize: 12, color: cbColors.zinc500 } }, no ? cbE("b", { style: { color: cbTonoMotivo(no).color } }, CB_MOTIVO[no] + (nota ? ' · ' : '')) : null, nota) : null),
-    cbE("span", { style: { flexShrink: 0, fontWeight: 700 } }, (min === max ? '' : min + ' a ') + max + ' ' + (food.base_unit || 'g')));
+    cbE("span", { style: { flexShrink: 0, maxWidth: '50%', textAlign: 'right', fontWeight: 700 } }, medida || gramos, medida ? cbE("span", { style: { display: 'block', fontSize: 12, fontWeight: 400, color: cbColors.zinc500 } }, gramos) : null));
   };
   const pastilla = (valor, texto) => cbE("button", {
     type: 'button', className: 'cb-btn', 'aria-pressed': todos === valor, onClick: () => setTodos(valor),
@@ -985,7 +989,7 @@ function CambiarAlimento({ de, clave, platillos, foods, menus, catalogo, evitar,
   }, motivo ? cbE("div", { style: { ...cbTonoMotivo(motivo), display: 'inline-block', borderRadius: 9999, padding: '4px 12px', fontSize: 12.5, fontWeight: 700, marginBottom: 10 } }, motivo === 'alergia' ? 'Su expediente dice que le da alergia' : 'Su expediente dice que no le gusta') : null,
   clave && platillos.length > 1 ? cbE("div", { role: 'group', 'aria-label': 'Dónde cambiarlo', style: { display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 10 } }, pastilla(false, 'Solo en este platillo'), pastilla(true, 'En los ' + platillos.length + ' que lo llevan')) : null,
   cbE("div", { style: { fontSize: 13, lineHeight: 1.45, color: cbColors.zinc500, marginBottom: 12, display: '-webkit-box', WebkitLineClamp: 3, WebkitBoxOrient: 'vertical', overflow: 'hidden' } },
-    van.length > 1 ? 'En ' + van.length + ' platillos: ' + van.map(x => x.nombre).join(', ') + '.' : van[0].nombre + ', lleva ' + cbGramosTexto(de, van[0].filas.find(f => f.foodId === de.id).qty) + '.'),
+    van.length > 1 ? 'En ' + van.length + ' platillos: ' + van.map(x => x.nombre).join(', ') + '.' : van[0].nombre + ', lleva ' + [foodMeasureText(de, lleva(filas[0])), cbGramosTexto(de, lleva(filas[0]))].filter(Boolean).join(', ') + '.'),
   cbE(TextInput, {
     value: busca, autoFocus: !angosta, placeholder: 'Buscar cualquier otro alimento…', 'aria-label': 'Buscar otro alimento',
     onChange: e => setBusca(e.target.value), onKeyDown: e => { if (e.key === 'Enter' && hallados && lista.length) onElegir(lista[0].food, claves); },
