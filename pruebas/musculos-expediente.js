@@ -47,7 +47,7 @@ const pruebas = {
     igual([await marcadas(p, MAS), await grupo(p, TAMBIEN).count(), await p.getByLabel('Si quieres, cuéntale más a tu coach').inputValue()], [[], 0, 'Espalda ancha'], 'al abrir');
     for (const z of ['Espalda', 'Glúteos', 'Pecho']) await zona(p, MAS, z).click();
     await p.getByText('Ya elegiste 3. Toca una marcada para quitarla.').waitFor();
-    await zona(p, MAS, 'Brazos').click(); igual(await marcadas(p, MAS), ['Pecho', 'Espalda', 'Glúteos'], 'una cuarta no entra');
+    await zona(p, MAS, 'Brazos').click({ force: true }); igual(await marcadas(p, MAS), ['Pecho', 'Espalda', 'Glúteos'], 'una cuarta no entra');
     igual(await grupo(p, TAMBIEN).getByRole('button').allInnerTexts(), ['Hombros', 'Brazos', 'Abdomen', 'Piernas (frente)', 'Piernas (atrás)', 'Piernas (interior)', 'Pantorrillas'], 'la segunda pregunta solo trae lo que falta');
     for (const z of ['Hombros', 'Brazos']) await zona(p, TAMBIEN, z).click();
     await zona(p, MAS, 'Pecho').click(); await zona(p, MAS, 'Hombros').click(); // cambia de opinión: sube hombros y quita pecho
@@ -72,7 +72,7 @@ const pruebas = {
   },
 
   async 'cliente: cuenta nueva la contesta al registrarse; solo nutrición conserva su pregunta de siempre'(abrir) {
-    let p = await abrir('?as=nuevo&signup=coached'); await p.getByPlaceholder('Nombre completo').fill('Inés Prueba');
+    let p = await abrir('?as=nuevo&signup=coached', "__T.profiles.push({ id: 'nuevo', email: 'ines@ejemplo.com', role: 'patient' });"); await p.getByPlaceholder('Nombre completo').fill('Inés Prueba');
     await p.getByRole('button', { name: /^Siguiente/ }).click(); await grupo(p, MAS).waitFor();
     await zona(p, MAS, 'Abdomen').click(); await p.getByRole('button', { name: /^Enviar a mi coach/ }).click();
     await p.waitForFunction(() => __T.clinical_records.some(r => r.patient_id === 'nuevo'));
