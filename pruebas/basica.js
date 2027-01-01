@@ -21,7 +21,7 @@ function servidor(raiz) {
     fs.readFile(archivo, (e, datos) => {
       if (e) { res.writeHead(404); return res.end(); }
       res.writeHead(200, { 'Content-Type': TIPOS[path.extname(archivo)] || 'application/octet-stream', 'Cache-Control': 'max-age=600' });
-      res.end(s.marca && p === '/index.html' ? datos + s.marca : datos);
+      res.end(s.marca && p === '/index.html' ? datos + s.marca : s.otraVersion && p === '/sw.js' ? datos + '\n// versión siguiente' : datos);
     });
   });
   return new Promise(r => srv.listen(0, () => { s.url = 'http://localhost:' + srv.address().port + '/'; s.cerrar = () => { srv.closeAllConnections(); srv.close(); }; r(s); }));
@@ -73,15 +73,13 @@ const pruebas = {
     const cuatros = p.locator('button').filter({ hasText: /^4$/ });
     await cuatros.nth(4).waitFor();
     for (let i = 0; i < 5; i++) await cuatros.nth(i).click();
-    await p.getByRole('button', { name: 'Ver mi recomendación' }).click();
-    await p.getByRole('button', { name: /Continuar|Empezar|Comenzar/ }).click();
+    await p.getByRole('button', { name: 'Continuar', exact: true }).click();
     const campos = p.locator('input:visible');
     await p.getByLabel('Serie 1 de Sentadilla hecha').waitFor(); // las series aparecen después que el resto
     await campos.nth(0).fill('62.5');
     await campos.nth(1).fill('9');
-    const total = await campos.count(); // los dos últimos son RPE y duración de la sesión
-    await campos.nth(total - 2).fill('7');
-    await campos.nth(total - 1).fill('55');
+    await p.getByRole('radio', { name: /^RPE 7/ }).click();
+    await p.getByLabel('Duración en minutos').fill('55');
     igual(await p.getByLabel('Serie 1 de Sentadilla hecha').getAttribute('aria-checked'), 'true', 'la serie se marca sola');
     await p.getByRole('button', { name: /^Terminar/ }).click();
     await p.getByText('¡Sesión completada!').waitFor();
@@ -200,6 +198,82 @@ for (const archivo of ['supabase.js', 'app_cliente.js']) {
   };
 }
 
+// Con la app ya dibujada también puede faltar una respuesta: nunca debe cargar para siempre.
+pruebas['si la base nunca contesta el perfil, avisa y Reintentar funciona'] = async ({ s, ctx }) => {
+  const p = await ctx.newPage();
+  await p.addInitScript(() => {
+    if (sessionStorage.getItem('contesta')) return;
+    let real;
+    Object.defineProperty(window, 'supabase', { configurable: true, get: () => real, set: v => {
+      const crear = v.createClient;
+      v.createClient = (...a) => { const c = crear(...a), from = c.from.bind(c); c.from = t => { const q = from(t); if (t === 'profiles') q.then = () => new Promise(() => {}); return q; }; return c; };
+      real = v;
+    } });
+  });
+  await p.goto(s.url + '?as=p6');
+  await p.getByText('Está tardando más de lo normal').waitFor({ timeout: 22000 });
+  await p.evaluate(() => sessionStorage.setItem('contesta', '1'));
+  await p.getByRole('button', { name: 'Reintentar' }).click();
+  await inicio(p);
+};
+pruebas['si el panel de coach se queda colgado, avisa y Reintentar funciona'] = async ({ s, ctx }) => {
+  const p = await ctx.newPage();
+  await p.addInitScript(() => localStorage.setItem('cb_last_role', 'patient'));
+  s.fallas = { 'panel_admin_shell.js': 'colgar' };
+  await p.goto(s.url + '?x=1');
+  await p.getByText('Está tardando más de lo normal').waitFor({ timeout: 22000 });
+  if (process.env.FOTO) await p.screenshot({ path: process.env.FOTO + '-tarda.png' });
+  s.fallas = {};
+  await p.getByRole('button', { name: 'Reintentar' }).click();
+  await p.getByRole('button', { name: 'Clientes', exact: true }).first().waitFor();
+};
+
+// Sale una versión nueva con la app abierta, y la persona regresa después de un rato en otra ventana.
+const saleVersion = async ({ s, ctx }, quien, abrio) => {
+  const p = await ctx.newPage();
+  await p.goto(s.url + quien);
+  await abrio(p);
+  await hasta(p, () => !!navigator.serviceWorker.controller, null, 'instalarse');
+  await p.reload();
+  await abrio(p);
+  s.otraVersion = true;
+  await p.evaluate(() => {
+    window.__abierta = 1; // se pierde si la página se recarga, igual que un plan a medio editar
+    window.__cambio = new Promise(r => navigator.serviceWorker.addEventListener('controllerchange', r));
+  });
+  await buscarVersion(p);
+  await p.evaluate(() => window.__cambio.then(() => 1));
+  await p.evaluate(() => {
+    let estado = 'hidden'; const ahora = Date.now;
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => estado });
+    document.dispatchEvent(new Event('visibilitychange'));
+    Date.now = () => ahora() + 11000; estado = 'visible';
+    document.dispatchEvent(new Event('visibilitychange'));
+  }).catch(() => {}); // si se recarga aquí mismo, esta llamada se corta
+  await p.waitForTimeout(800);
+  return p;
+};
+pruebas['con versión nueva, al coach se le avisa y no pierde lo que tiene abierto'] = async t => {
+  const abrio = p => p.getByRole('button', { name: 'Clientes', exact: true }).first().waitFor();
+  const p = await saleVersion(t, '', abrio);
+  igual(await p.evaluate(() => window.__abierta).catch(() => 'se recargó sola'), 1, 'la página sigue abierta');
+  const aviso = p.getByText('Hay una versión nueva');
+  igual(await aviso.count(), 1, 'avisos');
+  if (process.env.FOTO) await p.screenshot({ path: process.env.FOTO + '-version.png' });
+  await p.getByRole('button', { name: 'Después' }).click();
+  igual(await aviso.count(), 0, 'avisos tras "Después"');
+  await p.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await p.getByRole('button', { name: 'Actualizar', exact: true }).click();
+  await p.waitForFunction(() => !window.__abierta); // se recarga
+  await abrio(p);
+  igual(await aviso.count(), 0, 'avisos ya actualizada');
+};
+pruebas['con versión nueva, al paciente se le actualiza sola'] = async t => {
+  const p = await saleVersion(t, '?as=p6', inicio);
+  await p.waitForFunction(() => !window.__abierta); // se recarga sin tocar nada
+  await inicio(p);
+};
+
 if (ANTERIOR) {
   // Celular con la versión anterior ya instalada
   const instalada = async ({ s, ctx }) => {
@@ -248,7 +322,8 @@ if (ANTERIOR) {
 (async () => {
   const navegador = await chromium.launch();
   let malas = 0;
-  await Promise.all(Object.entries(pruebas).map(async ([nombre, prueba]) => {
+  const elegidas = Object.entries(pruebas).filter(([n]) => !process.env.SOLO || n.includes(process.env.SOLO));
+  await Promise.all(elegidas.map(async ([nombre, prueba]) => {
     const s = await servidor(NUEVA), errores = [];
     const ctx = await navegador.newContext({ viewport: { width: 390, height: 844 } });
     ctx.setDefaultTimeout(ESPERA);

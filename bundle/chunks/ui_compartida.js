@@ -1435,11 +1435,16 @@ function TextInput(props) {
   }));
 }
 function NumInput(props) {
+  // En una casilla angosta el margen normal más las flechitas de la computadora no dejaban lugar
+  // para el número ("30" se veía "3"): menos margen y sin flechitas (se escribe, o hay − y +).
+  const angosta = props.style && props.style.width < 80 && !props.style.padding;
   return /*#__PURE__*/React.createElement("input", _extends({
-    type: "number"
+    type: "number",
+    className: angosta ? 'cb-sin-flechas' : undefined
   }, props, {
     style: {
       ...getInputStyle(),
+      ...(angosta ? { padding: '9px 4px', textAlign: 'center' } : {}),
       ...props.style
     }
   }));
@@ -1448,9 +1453,11 @@ function Select({
   options,
   value,
   onChange,
-  style
+  style,
+  'aria-label': ariaLabel
 }) {
   return /*#__PURE__*/React.createElement("select", {
+    "aria-label": ariaLabel,
     value: value,
     onChange: onChange,
     style: {
@@ -1588,6 +1595,7 @@ function Modal({
       padding: '14px 24px',
       borderTop: '1px solid ' + cbColors.zinc100,
       display: 'flex',
+      flexWrap: 'wrap', // en el celular, con tres botones, el primero se salía de la ventana
       justifyContent: 'flex-end',
       gap: 10
     }
@@ -2176,6 +2184,70 @@ function topFoodsFor(nutrientKey, allFoods, n) {
   return (allFoods || []).filter(f => f.category !== 'otro' && f.micros && typeof f.micros[nutrientKey] === 'number' && f.micros[nutrientKey] > 0).sort((a, b) => b.micros[nutrientKey] - a.micros[nutrientKey]).slice(0, n || 2);
 }
 const MICRO_ALERT_THRESHOLD = 70;
+/* ── Catálogo de alimentos por partes ──
+   Primero llegan los de siempre y los que la pantalla ya usa (consultas ligeras: con eso ya se
+   trabaja) y después los más de 8,000. suyos = ya llegaron los de siempre. estado: 'cargando' |
+   'completo' | 'error'. Con 'error' se sigue con lo que sí llegó, y recargar() vuelve a pedir lo que
+   falta. Nunca espera sin fin. */
+const CB_ORDEN_ES = new Intl.Collator('es');
+function cbUnirAlimentos(antes, nuevos) {
+  const porId = new Map((antes || []).map(f => [f.id, f]));
+  nuevos.forEach(f => porId.set(f.id, f));
+  return [...porId.values()].sort((a, b) => CB_ORDEN_ES.compare(a.name || '', b.name || ''));
+}
+function useCatalogoAlimentos(ids, activo = true) {
+  const [foods, setFoods] = React.useState(null); // null = todavía no llega ninguno
+  const [estado, setEstado] = React.useState('cargando');
+  const [suyos, setSuyos] = React.useState(false);
+  const vivo = React.useRef(true);
+  const sumar = nuevos => {
+    if (vivo.current && nuevos && nuevos.length) setFoods(antes => cbUnirAlimentos(antes, nuevos));
+  };
+  const recargar = async () => {
+    setEstado('cargando');
+    // Si la lista completa se bajó hace poco se usa de inmediato; lo que llegue ahora la corrige.
+    const enMemoria = window.CBS.foodsEnMemoria();
+    if (enMemoria) {
+      sumar(enMemoria);
+      setSuyos(true);
+    }
+    const [base, usados] = await Promise.all([
+      window.CBS.loadBaseFoods().then(r => {
+        sumar(r.data);
+        if (vivo.current && !r.error) setSuyos(true);
+        return r;
+      }),
+      window.CBS.loadFoodsByIds(ids).then(r => { sumar(r.data); return r; })
+    ]);
+    const r = base.error && !enMemoria ? base : await window.CBS.loadFoods();
+    sumar([...r.data, ...base.data, ...usados.data]);
+    if (vivo.current) {
+      if (!r.error) setFoods(antes => antes || []); // catálogo vacío: ya no está cargando
+      setEstado(r.error ? 'error' : 'completo');
+    }
+    return r;
+  };
+  React.useEffect(() => {
+    vivo.current = true;
+    if (activo) recargar();
+    return () => { vivo.current = false; };
+  }, []);
+  return { foods, suyos, estado, sumar, recargar };
+}
+// Qué falta del catálogo, con botón para volver a pedirlo. Con todo cargado no se ve.
+function AvisoCatalogo({ catalogo, style }) {
+  const { suyos, estado, recargar } = catalogo;
+  if (estado === 'completo') return null;
+  const error = estado === 'error';
+  return React.createElement("div", {
+    role: 'status',
+    style: { display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', fontSize: 12.5, marginTop: 6, color: error ? cbColors.red700 : cbColors.zinc500, ...style }
+  }, React.createElement("span", null, error ? suyos ? 'Tus alimentos sí cargaron. Faltan los de la base USDA.' : 'No se pudo cargar tu catálogo. Puede ser la conexión.' : suyos ? 'Ya puedes usar tus alimentos. Los de la base USDA siguen cargando…' : 'Cargando tu catálogo…'), error ? React.createElement(Btn, {
+    size: 'sm',
+    variant: 'outline',
+    onClick: () => recargar()
+  }, "Reintentar") : null);
+}
 function MicroAlert({
   micros,
   targets,
@@ -2841,6 +2913,68 @@ function MenuPhoto({ menu, height, size, style }) {
     style: { position: 'absolute', right: 10, bottom: 10, background: 'rgba(12,24,18,.72)', color: '#fff', fontSize: 12, fontWeight: 600, borderRadius: 9999, padding: '4px 10px' }
   }, "Imagen de referencia") : null);
 }
+/* ── Carga por semana (una sola regla para Analítica, Inicio y Seguimiento) ──
+   - Sesión con series pero sin RPE o sin minutos: falta el dato, no es carga cero.
+   - Semana que no termina: no se compara con completas (salvo que ya vaya arriba de 1.3, porque solo puede subir).
+   - previos: sesiones de otros programas; la semana 1 del programa nuevo no arranca de cero. */
+function cbSemanaCompleta(program, logs, w) {
+  const suyas = logs.filter(l => l.week_number === w);
+  const dias = new Set(suyas.map(l => l.program_day_id).filter(Boolean));
+  if (program.daysPerWeek && dias.size >= program.daysPerWeek) return true;
+  if (!program.startDate) return logs.some(l => l.week_number > w);
+  const hoy = new Date(CB.TODAY);
+  if (hoy - new Date(program.startDate) < w * 6048e5) return false;
+  // Va atrasado: está haciendo esta semana del programa en estos días.
+  const primera = suyas.map(l => l.date).filter(Boolean).sort()[0];
+  return !primera || logs.some(l => l.week_number > w) || hoy - new Date(primera) >= 6048e5;
+}
+// Últimas dos semanas que sí se pueden comparar entre sí: [última, anterior].
+function cbSemanasComparables(program, logs, weeks) {
+  const c = program ? weeks.filter(w => cbSemanaCompleta(program, logs, w)) : weeks;
+  return [c[c.length - 1], c[c.length - 2]];
+}
+function cbCargaSemanas(program, logs, previos) {
+  const sem = {};
+  const sumar = (w, l) => {
+    const s = sem[w] = sem[w] || { load: 0, tonnage: 0, faltan: 0, olvidadas: 0 };
+    let series = 0;
+    (l.sets || l.set_logs || []).forEach(x => {
+      if (x.reps != null) series++;
+      if (x.weight_kg != null && x.reps != null) s.tonnage += x.weight_kg * x.reps;
+    });
+    if (l.session_rpe != null && l.duration_min != null) s.load += l.session_rpe * l.duration_min;
+    else if (series || l.cardio_min != null || l.session_rpe != null) {
+      s.faltan++;
+      if (l.date < CB.TODAY) s.olvidadas++; // la de hoy puede seguir abierta
+    }
+  };
+  logs.forEach(l => { if (l.week_number != null) sumar(l.week_number, l); });
+  const ultima = Math.max(0, ...Object.keys(sem).map(Number));
+  if (program.startDate) (previos || []).forEach(l => {
+    const w = Math.floor((new Date(l.date) - new Date(program.startDate)) / 6048e5) + 1;
+    if (w <= ultima) sumar(w, l);
+  });
+  const primera = Math.min(...Object.keys(sem).map(Number));
+  const serie = campo => {
+    const out = [];
+    for (let w = Math.max(1, primera + 3); w <= ultima; w++) {
+      const v = k => sem[k] ? sem[k][campo] : 0;
+      const faltanAntes = campo === 'load' && [w - 3, w - 2, w - 1].some(k => sem[k] && sem[k].faltan);
+      const faltaAqui = campo === 'load' && !!sem[w] && sem[w].faltan > 0;
+      const enCurso = !cbSemanaCompleta(program, logs, w);
+      const cronica = (v(w - 3) + v(w - 2) + v(w - 1) + v(w)) / 4;
+      const razon = cronica > 0 ? Math.round(v(w) / cronica * 100) / 100 : null;
+      const parcial = faltaAqui || enCurso;
+      if (faltanAntes || razon == null || parcial && razon <= 1.3) out.push({ w, valor: null, motivo: faltanAntes ? 'faltan' : enCurso ? 'en curso' : faltaAqui ? 'faltan' : 'sin carga' });
+      else out.push({ w, valor: razon, alMenos: parcial });
+    }
+    return out;
+  };
+  // El dato que se enseña: la semana en curso si ya va alta; si no, la última completa.
+  const actual = s => s.length && s[s.length - 1].motivo === 'en curso' ? s[s.length - 2] || null : s[s.length - 1] || null;
+  const srpe = serie('load'), tonelaje = serie('tonnage');
+  return { sem, primera, ultima, srpe, tonelaje, srpeActual: actual(srpe), tonelajeActual: actual(tonelaje) };
+}
 Object.assign(window, {
   cbColors,
   CbIcon,
@@ -2875,5 +3009,180 @@ Object.assign(window, {
   DISH_TYPES,
   dishTypeGuess,
   MenuThumb,
-  foodMeasureText
+  foodMeasureText,
+  cbSemanaCompleta,
+  cbSemanasComparables,
+  cbCargaSemanas
 });
+
+/* Multiarticular o aislado, por ejercicio del catálogo base (ids e1 a e191). PROPUESTA pendiente de
+   validar por el coach. Vive en el código: la base de datos no se toca. Un ejercicio que no aparece
+   aquí sale como "sin clasificar" y la receta solo lo usa si no hay otro. */
+const rangoIds = txt => txt.split(',').flatMap(x => { const [a, b] = x.split('-').map(Number); return Array.from({ length: (b || a) - a + 1 }, (_, i) => 'e' + (a + i)); });
+const EJ_MULTI = '1-21,25-32,37,38,50-59,71-76,81-97,102,112,118-134,137-139,143-145,165,170,171,175';
+// Músculos que también trabajan sin ser el principal
+// El empuje de cadera (27-32) no suma a isquiotibiales: casi no crecieron con hip thrust (Plotkin 2023, 10.3389/fphys.2023.1279170)
+const EJ_INDIRECTO = [
+  ['1-7,20', ['Glúteo', 'Aductores']], ['8-17,21,25,26', ['Glúteo']], ['18,19,137', ['Glúteo', 'Isquiotibiales']], ['37,38', ['Cuádriceps']],
+  ['50-59', ['Glúteo']], ['71-76,81-92', ['Tríceps', 'Deltoide anterior']], ['93-97', ['Tríceps', 'Deltoide lateral']], ['102', ['Tríceps', 'Pecho']],
+  ['118-134,138,139,143-145', ['Bíceps', 'Deltoide posterior']], ['165,170,171,175', ['Pecho']]
+];
+const EJ_CLASE = {};
+rangoIds('1-191').forEach(id => { EJ_CLASE[id] = { tipo: 'A', indirecto: [] }; });
+rangoIds(EJ_MULTI).forEach(id => { EJ_CLASE[id].tipo = 'M'; });
+EJ_INDIRECTO.forEach(([ids, gs]) => rangoIds(ids).forEach(id => { EJ_CLASE[id].indirecto = gs; }));
+
+/* Porción del músculo que cada ejercicio enfatiza. PROPUESTA, la corrige Azael.
+   Cada renglón: [músculo, porción, ids, respaldo]. Un ejercicio puede salir en varias porciones.
+   respaldo: 'crecimiento' = un estudio midió que creció con ese ejercicio o uno equivalente; 'activacion' = solo
+   electromiografía (no prueba crecimiento); 'anatomia' = se deduce de por dónde pasa el músculo. */
+const PORCIONES = [
+  ['Cuádriceps', 'Vastos', '1-7,20,22,23', 'crecimiento'], ['Cuádriceps', 'Vastos', '8-17,21,24-26', 'anatomia'],
+  ['Cuádriceps', 'Recto femoral', '22,23', 'crecimiento'], ['Cuádriceps', 'Recto femoral', '24', 'anatomia'],
+  ['Isquiotibiales', 'Largos, cruzan cadera y rodilla', '44-47', 'crecimiento'], ['Isquiotibiales', 'Largos, cruzan cadera y rodilla', '43,48-59', 'anatomia'],
+  ['Isquiotibiales', 'Cabeza corta del bíceps femoral', '44-47', 'crecimiento'], ['Isquiotibiales', 'Cabeza corta del bíceps femoral', '43,48,49', 'anatomia'],
+  ['Glúteo', 'Mayor', '31', 'crecimiento'], ['Glúteo', 'Mayor', '27-30,32,33,36-38,42', 'anatomia'], ['Glúteo', 'Medio y menor', '34,35,39-41', 'anatomia'], ['Glúteo', 'Mayor, fibras superiores', '34,35,39-41', 'anatomia'],
+  ['Pantorrilla', 'Gastrocnemio', '61-66', 'crecimiento'], ['Pantorrilla', 'Sóleo', '60-66', 'crecimiento'],
+  ['Pecho', 'Clavicular', '72-74', 'activacion'], ['Pecho', 'Clavicular', '79,85,92', 'anatomia'],
+  ['Pecho', 'Esternocostal', '71,75,76,81', 'activacion'], ['Pecho', 'Esternocostal', '77,78,80,82-84,86-91', 'anatomia'],
+  ['Espalda', 'Dorsal ancho', '145', 'activacion'], ['Espalda', 'Dorsal ancho', '118-136,138,139,143,144', 'anatomia'],
+  ['Espalda', 'Trapecio medio y romboides', '145', 'activacion'], ['Espalda', 'Trapecio medio y romboides', '121-126,131-134,138,139,143,144', 'anatomia'], ['Espalda', 'Trapecio alto', '137,140-142', 'anatomia'],
+  ['Bíceps', 'Cabeza larga', '146,147,149,151,153,159,161-163', 'anatomia'], ['Bíceps', 'Cabeza corta', '146,147,149,151,154-159,161,164', 'anatomia'], ['Bíceps', 'Braquial', '148,150,152,160', 'anatomia'],
+  ['Tríceps', 'Cabeza larga', '168,169,173', 'crecimiento'], ['Tríceps', 'Cabeza larga', '176', 'anatomia'],
+  ['Tríceps', 'Lateral y medial', '168,169,172-174', 'crecimiento'], ['Tríceps', 'Lateral y medial', '165-167,170,171,175,176', 'anatomia']
+];
+const EJ_PORCION = {}; // id -> [{ musculo, porcion, respaldo }]
+PORCIONES.forEach(([musculo, porcion, ids, respaldo]) => rangoIds(ids).forEach(id => { (EJ_PORCION[id] = EJ_PORCION[id] || []).push({ musculo, porcion, respaldo }); }));
+
+/* Patrón de movimiento de cada ejercicio (PROPUESTA, la corrige Azael). En una misma sesión no se
+   propone dos veces el mismo: abducción en máquina y en polea, o sentadilla Smith y hack, son lo mismo. */
+const PATRONES = {
+  'Sentadilla': '1-7,20', 'Zancada o subida al banco': '8,10-16,21,25,26,37,38', 'Prensa': '9,17', 'Bisagra de cadera': '18,19,33,50-59,137',
+  'Extensión de rodilla': '22-24', 'Empuje de cadera': '27-32', 'Abducción de cadera': '34,35,39-41', 'Patada de glúteo': '36,42',
+  'Curl femoral acostado o de pie': '43-45,48,49', 'Curl femoral sentado': '46,47', 'Talones de pie': '61-66', 'Talones sentado': '60', 'Aducción de cadera': '67-70',
+  'Press horizontal': '71,75,76,81-84,86-88', 'Press inclinado': '72-74,85,92', 'Aperturas de pecho': '77-80', 'Fondos': '90,91',
+  'Press vertical': '93-97,102', 'Elevación frontal': '98-101,103', 'Elevación lateral': '104-109', 'Jalón al mentón': '112', 'Apertura posterior': '110,111,113-117',
+  'Jalón o dominada': '118-120,127-130', 'Remo': '121-126,131-134,138,139,143-145', 'Pull over': '135,136', 'Encogimiento de hombros': '140-142',
+  'Curl de bíceps': '146,147,149,151,159,161', 'Curl martillo o prono': '148,150,152,160', 'Curl predicador': '154-158,164', 'Curl con brazo atrás': '153,162,163',
+  'Extensión sobre la cabeza': '168,169,173,176', 'Extensión acostado': '165-167', 'Extensión en polea': '172,174', 'Press cerrado': '170,171,175',
+  'Crunch': '177-179,181,182', 'Oblicuos': '186,187,191', 'Elevación de piernas': '180,185', 'Plancha o rueda': '183,184,188-190'
+};
+const EJ_PATRON = {};
+Object.keys(PATRONES).forEach(k => rangoIds(PATRONES[k]).forEach(id => { EJ_PATRON[id] = k; }));
+// Ejercicios que Azael agregó después: se reconoce el patrón por el nombre; si no se reconoce, no se proponen solos.
+const PATRON_NOMBRE = [
+  [/abducci/, 'Abducción de cadera'], [/aducci/, 'Aducción de cadera'], [/patada/, 'Patada de glúteo'], [/hip thrust|puente/, 'Empuje de cadera'],
+  [/desplante|zancada|b[uú]lgar|split|step up/, 'Zancada o subida al banco'], [/prensa/, 'Prensa'], [/sentadilla/, 'Sentadilla'],
+  [/peso muerto|buenos d[ií]as|rack pull/, 'Bisagra de cadera'], [/extensi[oó]n de (cu[aá]driceps|rodilla)/, 'Extensión de rodilla'], [/femoral.*sentad|sentad.*femoral/, 'Curl femoral sentado'], [/femoral|n[oó]rdico/, 'Curl femoral acostado o de pie'],
+  [/talon/, 'Talones de pie'], [/press (militar|de hombro|unilateral landmine)/, 'Press vertical'], [/inclinado/, 'Press inclinado', 'Pecho'], [/press|lagartija/, 'Press horizontal', 'Pecho'], [/apertura|cross ?over/, 'Aperturas de pecho', 'Pecho'],
+  [/frontal/, 'Elevación frontal', 'Deltoide anterior'], [/lateral/, 'Elevación lateral', 'Deltoide lateral'], [/face pull|rostro/, 'Jalón al rostro', 'Deltoide posterior'], [/rotaci[oó]n externa/, 'Rotación externa', 'Deltoide posterior'], [/posterior|apertura/, 'Apertura posterior', 'Deltoide posterior'],
+  [/dominada|jal[oó]n/, 'Jalón o dominada', 'Espalda'], [/remo/, 'Remo', 'Espalda'], [/pull ?over/, 'Pull over', 'Espalda'],
+  [/martillo/, 'Curl martillo o prono', 'Bíceps'], [/predicador/, 'Curl predicador', 'Bíceps'], [/curl/, 'Curl de bíceps', 'Bíceps'], [/nuca|copa/, 'Extensión sobre la cabeza', 'Tríceps'], [/extensi/, 'Extensión en polea', 'Tríceps'],
+  [/oblicuo/, 'Oblicuos', 'Abdomen'], [/crunch/, 'Crunch', 'Abdomen'], [/plancha|rueda/, 'Plancha o rueda', 'Abdomen']
+];
+const patronDe = x => {
+  if (EJ_PATRON[x.id]) return EJ_PATRON[x.id];
+  const n = (x.name || '').toLowerCase();
+  if (/ \+ |con remo/.test(n)) return null;
+  const r = PATRON_NOMBRE.find(([re, , g]) => re.test(n) && (!g || g === (x.muscle_group || x.group)));
+  return r ? r[1] : null;
+};
+// Saltos, lanzamientos y levantamientos de potencia: nunca se proponen para sumar series de hipertrofia
+const PILAR_POTENCIA = ['pliometria', 'balisticos', 'potencia', 'velocidad', 'agilidad'];
+const esPotencia = x => PILAR_POTENCIA.includes(x.pillar) || /salto|saltar|explosiv|pliom|lanzamiento|aterrizaje|cargada|arranque|envi[oó]n/i.test(x.name || '');
+
+/* Piezas de cada músculo: movimientos distintos que se complementan en la semana. Criterio práctico tomado del
+   material de Azael, no un mínimo probado. El generador prefiere completar piezas y el panel dice cuáles faltan. */
+const PIEZAS = {
+  'Pecho': { 'Press plano o fondos': ['Press horizontal', 'Fondos'], 'Press inclinado': ['Press inclinado'], 'Aperturas': ['Aperturas de pecho'] },
+  'Espalda': { 'Jalón o dominada': ['Jalón o dominada'], 'Remo': ['Remo'], 'Pull over': ['Pull over'] },
+  'Cuádriceps': { 'Sentadilla o prensa': ['Sentadilla', 'Prensa'], 'A una pierna': ['Zancada o subida al banco'], 'Extensión de rodilla': ['Extensión de rodilla'] },
+  'Isquiotibiales': { 'Bisagra de cadera': ['Bisagra de cadera'], 'Curl sentado': ['Curl femoral sentado'], 'Curl acostado o de pie': ['Curl femoral acostado o de pie'] },
+  'Glúteo': { 'Empuje de cadera': ['Empuje de cadera'], 'Patada': ['Patada de glúteo'], 'Abducción': ['Abducción de cadera'] },
+  'Pantorrilla': { 'De pie': ['Talones de pie'], 'Sentado': ['Talones sentado'] },
+  'Tríceps': { 'Press cerrado': ['Press cerrado'], 'Extensión acostado': ['Extensión acostado'], 'Sobre la cabeza': ['Extensión sobre la cabeza'], 'En polea': ['Extensión en polea'] },
+  'Bíceps': { 'Curl de pie': ['Curl de bíceps'], 'Predicador': ['Curl predicador'], 'Brazo atrás': ['Curl con brazo atrás'], 'Martillo o prono': ['Curl martillo o prono'] },
+  'Deltoide anterior': { 'Press de hombro': ['Press vertical'], 'Elevación frontal': ['Elevación frontal'] },
+  'Deltoide lateral': { 'Elevación lateral': ['Elevación lateral'] },
+  'Deltoide posterior': { 'Aperturas': ['Apertura posterior'], 'Jalón al rostro': ['Jalón al rostro'], 'Rotación externa': ['Rotación externa'] },
+  'Abdomen': { 'Flexión de tronco': ['Crunch'], 'Elevación de piernas': ['Elevación de piernas'] }
+};
+const piezaDe = (g, patron) => Object.keys(PIEZAS[g] || {}).find(k => PIEZAS[g][k].includes(patron)) || null;
+
+/* Frases que la app guarda dentro de las notas del ejercicio (así no hace falta tocar la base de datos). */
+const NOTA_ULTIMA = 'Solo en la última serie.';
+const NOTA_PARCIALES = 'Termina con parciales en estiramiento.';
+const notaDescarga = pct => 'Descarga: ' + pct + '% menos de peso.';
+// En un ejercicio asistido menos kilos es MÁS difícil: ahí no se pide bajar peso
+const esAsistido = name => /asistid/i.test(name || '');
+const tieneNota = (notes, frase) => (notes || '').toLowerCase().includes(frase.toLowerCase());
+const ponerNota = (notes, frase, si) => {
+  const n = (notes || '').split(frase).join(' ').replace(/ {2,}/g, ' ').trim();
+  return si ? (n ? n + ' ' : '') + frase : n;
+};
+const pctDescarga = notes => { const m = /descarga: (\d+)% menos de peso/i.exec(notes || ''); return m ? +m[1] : 0; };
+
+/* Catálogo de series no tradicionales. Fase, nivel, ejercicio y tope de 15% son CRITERIO PRÁCTICO (material de
+   Azael, con palabras propias); `estudios` dice qué se ha medido. Para el atleta solo se usa `como`. */
+const TECNICAS = {
+  rest_pause: {
+    label: 'Rest-pause', para: 'Poco tiempo, o una semana fuerte corta.', fases: ['acumulacion', 'mantenimiento'], tipo: 'A', cargas: ['moderada', 'ligera'], ultimo: true,
+    cuidado: 'Sube la fatiga rápido. En acumulación déjala a 2 o 3 RIR.',
+    estudios: ['Crecimiento parecido a series normales; un estudio halló más solo en muslo.', [['Enes 2021', '10.1139/apnm-2021-0278'], ['Prestes 2019', '10.1519/JSC.0000000000001923']]],
+    como: d => 'Haz tu serie normal. Suelta el peso, descansa ' + (d.pausa || 15) + ' segundos y sigue con el mismo peso. Repítelo ' + veces(d.rondas || 2) + '. Si ya no te salen 5 repeticiones, ahí termina.'
+  },
+  myo_reps: {
+    label: 'Myo-reps', para: 'Juntar trabajo en poco tiempo con carga ligera o moderada.', fases: ['acumulacion', 'mantenimiento'], tipo: 'A', cargas: ['moderada', 'ligera'], ultimo: true,
+    cuidado: 'Sube la fatiga rápido. En acumulación déjala a 2 o 3 RIR.',
+    estudios: ['Mismo músculo y fuerza con cerca de 30% menos volumen de carga, en 22 hombres entrenados.', [['Bradshaw 2026', '10.1519/JSC.0000000000005388']]],
+    como: d => 'Haz una primera serie larga. Descansa ' + (d.pausa || 20) + ' segundos y haz una serie cortita de unas 5 repeticiones con el mismo peso. Repítelo ' + veces(d.rondas || 3) + '.'
+  },
+  cluster: {
+    label: 'Cluster', para: 'Conservar técnica y peso cuando el rendimiento cae al final de la acumulación.', fases: ['acumulacion'], tipo: 'M', cargas: ['pesada', 'moderada'], ultimo: false,
+    cuidado: 'Alarga la sesión. No la uses como estrategia principal.',
+    estudios: ['Crecimiento parecido a igual esfuerzo; solo 10 personas.', [['Vargas-Molina 2025', '10.1007/s00421-025-05712-6']]],
+    como: d => 'Parte la serie en ' + ((d.rondas || 2) + 1) + ' bloques con el mismo peso. Descansa ' + (d.pausa || 15) + ' segundos entre cada bloque.'
+  },
+  dropset: {
+    label: 'Drop set', para: 'Poco tiempo, músculos secundarios o terciarios, o molestias con peso alto.', fases: ['acumulacion', 'mantenimiento'], tipo: 'A', cargas: ['moderada', 'ligera'], ultimo: true,
+    cuidado: 'Se siente más duro que una serie normal. Va junto a series normales, no solo.',
+    estudios: ['Crecimiento parecido en menos tiempo, con más esfuerzo percibido.', [['Sødal 2023', '10.1186/s40798-023-00620-5'], ['Havers 2026', '10.1186/s40798-026-01012-1']]],
+    como: d => 'Haz tu serie. Al terminar, baja el peso ' + (d.baja || 20) + '% y sigue sin descansar. Repítelo ' + veces(d.rondas || 2) + '.'
+  }
+};
+const veces = n => n + (+n === 1 ? ' vez' : ' veces');
+const PARCIALES_INFO = {
+  como: 'Al terminar la serie completa, haz unas repeticiones cortas en la parte donde el músculo está más estirado, sin perder la técnica.',
+  para: 'Ejercicios con buen estiramiento, cuando la técnica es buena.',
+  estudios: ['Resultado parecido al rango completo: no hay una ventaja clara.', [['Wolf 2025', '10.7717/peerj.18904'], ['Plotkin 2026', '10.1249/MSS.0000000000004183']]]
+};
+const TOPE_NO_TRADICIONALES = 15; // % de las series de la semana; criterio práctico
+// Avisos suaves si la técnica se usa fuera de su lugar. No bloquean nada.
+const avisosTecnica = ({ technique, fase, nivel, exerciseId, load }) => {
+  const t = TECNICAS[technique];
+  if (!t) return [];
+  const c = EJ_CLASE[exerciseId];
+  return [
+    fase && !t.fases.includes(fase) ? 'Se suele usar en ' + t.fases.map(f => ({ acumulacion: 'acumulación', mantenimiento: 'mantenimiento' }[f])).join(' o ') + '; esta semana es de ' + ({ introduccion: 'introducción', descarga: 'descarga', base: 'base', competitivo: 'competencia', mantenimiento: 'mantenimiento', acumulacion: 'acumulación' }[fase] || fase) + '.' : '',
+    nivel === 'P' ? 'Está en nivel principiante: casi nunca las necesita.' : '',
+    c && c.tipo !== t.tipo ? t.tipo === 'A' ? 'Conviene más en un aislado que en un multiarticular.' : 'Conviene más en un multiarticular que en un aislado.' : '',
+    load && !t.cargas.includes(load) ? 'Va mejor con carga ' + t.cargas.join(' o ') + '.' : ''
+  ].filter(Boolean);
+};
+
+/* ── Perfil del cliente: qué secciones especiales se VEN ──
+   Es la modalidad de su programa, que el coach ya elige al crearlo. Solo muestra u oculta: nunca borra
+   ni cambia un dato. Una sección se ve si el perfil la incluye, si ya tiene datos o si el coach la
+   encendió para esa persona. La base (peso, repeticiones, RIR, RPE, minutos, cuestionario, check-in,
+   dolencias, tonelaje) es de todos y no pasa por aquí. */
+const CB_PERFILES = {
+  hipertrofia: { nombre: 'Hipertrofia y salud', que: 'Series por músculo, carga, RIR y RPE.', extras: [] },
+  hibrido: { nombre: 'Híbrido', que: 'Lo de hipertrofia, más preparación física, velocidad de barra, pruebas y competencias.', extras: ['pruebas', 'competencias', 'velocidad'] },
+  rendimiento: { nombre: 'Alto rendimiento', que: 'Preparación física todos los días, con todo lo anterior y el perfil del atleta.', extras: ['pruebas', 'competencias', 'velocidad', 'atleta'] }
+};
+const cbPerfil = goal => CB_PERFILES[goal] || CB_PERFILES.hipertrofia;
+const cbPerfilIncluye = (goal, extra) => cbPerfil(goal).extras.includes(extra);
+// Días con modelo de rendimiento (pilar y rol): todos en alto rendimiento; en híbrido, solo los de preparación física.
+const cbDiaRendimiento = (program, day) => program.goal === 'rendimiento' || (program.goal === 'hibrido' && !!day && day.sessionType === 'preparacion_fisica');
+// ¿Tiene al menos un dato guardado? Si no se puede saber (sin señal), contesta que sí: en duda no se esconde nada.
+const cbTieneDatos = (tabla, patientId) => Promise.resolve(window.CB_SUPA.from(tabla).select('patient_id').eq('patient_id', patientId).limit(1)).then(({ data, error }) => !!error || !!(data && data.length)).catch(() => true);
