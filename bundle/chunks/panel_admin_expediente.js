@@ -6854,10 +6854,23 @@ function usePlan(program, coachId, groups) {
   const [data, setData] = React.useState(null); // { volumeTargets, dayPlan, weekTargets }
   const [estado, setEstado] = React.useState('');
   const [undos, setUndos] = React.useState([]);
-  const vivo = React.useRef(true), ahora = React.useRef(null), guardado = React.useRef(null), enFila = React.useRef(false), clave = React.useRef(null);
+  const [sinLeer, setSinLeer] = React.useState(''); // por qué no se pudo leer el plan
+  const vivo = React.useRef(true), ahora = React.useRef(null), guardado = React.useRef(null), enFila = React.useRef(false), clave = React.useRef(null), cambios = React.useRef(0), fallo = React.useRef('');
   const ses = sesionesDe(program);
   const mostrar = d => { ahora.current = d; if (vivo.current) setData(d); };
-  const cargar = () => cbPlanCola.then(() => window.CBS.getDosificacionData(program.id)).then(d => { guardado.current = d; mostrar(d); return d; });
+  const cargar = async () => {
+    for (;;) {
+      await cbPlanCola;
+      const n = cambios.current;
+      const d = await window.CBS.getDosificacionData(program.id).catch(e => ({ error: e && e.message || 'revisa tu conexión' }));
+      if (n !== cambios.current) continue; // se escribió algo mientras se leía: primero se guarda y se lee otra vez
+      if (vivo.current) setSinLeer(d.error || '');
+      if (d.error) return null;
+      guardado.current = d;
+      mostrar(d);
+      return d;
+    }
+  };
   React.useEffect(() => {
     vivo.current = true;
     cargar();
@@ -6876,10 +6889,17 @@ function usePlan(program, coachId, groups) {
       let res = celdas.length ? await window.CBS.upsertDayPlan(celdas) : { error: null };
       if (!res.error && semanas.length) res = await window.CBS.bulkUpdateWeeks(semanas);
       if (!res.error && metas.length) res = (await Promise.all(metas.map(g => { const t = d.volumeTargets[g], r = VOL_PRIORITY[t.priority]; return window.CBS.setVolumeTarget(program.id, program.patient_id, coachId, g, { priority: t.priority, min_sets: r.min, max_sets: r.max, target_sets: t.target_sets }); }))).find(r => r.error) || res;
-      if (!res.error) guardado.current = d;
-      if (vivo.current && !enFila.current) setEstado(res.error ? 'No se guardó: ' + res.error : 'guardado');
-    }).catch(e => { if (vivo.current) setEstado('No se guardó: ' + (e && e.message || 'revisa tu conexión')); });
+      if (res.error) throw new Error(res.error);
+      guardado.current = d;
+      fallo.current = '';
+      if (vivo.current && !enFila.current) setEstado('guardado');
+    }).catch(e => {
+      fallo.current = 'No se guardó: ' + (e && e.message || 'revisa tu conexión');
+      if (vivo.current) setEstado(fallo.current);
+    });
   };
+  // Termina de guardar lo que esté en fila (y reintenta lo que falló). Regresa el error, si sigue.
+  const alDia = async () => { if (fallo.current) guardar(); await cbPlanCola; return fallo.current; };
   const planDe = (g, d = ahora.current) => planDeMusculo(program, d.dayPlan, ses, g);
   const totalDe = (d, i) => groups.reduce((a, g) => a + sumaFila(planDe(g, d)[i]), 0);
   /* cambio = { planes: { músculo: matriz }, metas: { músculo: { priority, target_sets } }, semanas: { semana: total } }. Con la misma
@@ -6894,6 +6914,7 @@ function usePlan(program, coachId, groups) {
     n.weekTargets = cambio.semanas ? { ...d.weekTargets, ...cambio.semanas } : Object.fromEntries(Object.entries(d.weekTargets).map(([w, t]) => { const i = program.weeks.findIndex(x => x.week === +w); return [w, i >= 0 && t === totalDe(d, i) ? totalDe(n, i) : t]; }));
     if (!sinUndo && !(llave && llave === clave.current)) setUndos(l => [...l.slice(-19), antes]);
     clave.current = llave || null;
+    cambios.current++;
     mostrar(n);
     guardar();
   };
@@ -6903,7 +6924,7 @@ function usePlan(program, coachId, groups) {
     poner(u, null, true);
     setUndos(undos.slice(0, -1));
   };
-  return { data, ses, estado, planDe, poner, deshacer, undos, cargar: () => { setUndos([]); clave.current = null; return cargar(); }, reintentar: guardar };
+  return { data, ses, estado, sinLeer, planDe, poner, deshacer, undos, alDia, cargar: () => { setUndos([]); clave.current = null; return cargar(); }, reintentar: guardar };
 }
 /* ── Dosificación + Periodización + Reparto por sesión (Supabase) ── */
 function DTDosificacionSupa({
@@ -6942,6 +6963,7 @@ function DTDosificacionSupa({
     cargarInteres(program.patient_id).then(i => vivo && setInteres(i));
     return () => { vivo = false; };
   }, [program.id]);
+  if (P.sinLeer) return React.createElement(Card, null, React.createElement("div", { role: 'alert', style: { padding: 20, textAlign: 'center', fontSize: 14, lineHeight: 1.5 } }, 'No se pudo leer el plan de series: ' + P.sinLeer + '. No se cambió nada.', React.createElement("div", { style: { marginTop: 12 } }, React.createElement(Btn, { variant: 'outline', onClick: P.cargar }, 'Reintentar'))));
   if (!data) return /*#__PURE__*/React.createElement(Card, null, /*#__PURE__*/React.createElement("div", {
     style: {
       padding: 28,
@@ -8016,17 +8038,16 @@ function DTDosificacionSupa({
     }
   }, "Vas a clonar el reparto de series de la Semana ", week, " (tal cual, incluyendo los grupos en 0) hacia todas las semanas siguientes. Esto reemplaza lo que ya tengan esas semanas. El incremento de volumen semana a semana lo haces despu\xE9s a mano, desde la vista “Por semana”.")) : null;
   return /*#__PURE__*/React.createElement(React.Fragment, null, program.goal === 'rendimiento' ? null : React.createElement(AvisoFase, { program, curWeek, onProponer: f => { setFasesIni(f); setFasesOpen(true); } }), mainContent, program.goal === 'rendimiento' ? null : React.createElement(PorcionesSemana, { week: program.weeks.find(w => w.week === week) || program.weeks[0] }), editCellModal, cloneConfirmModal, fasesOpen && interes ? /*#__PURE__*/React.createElement(VolumenFasesModal, {
-    program, coachId, groups, curWeek, week, targetOf, fasesIni, conDeporte: verCompetencias, antes: () => cbPlanCola, interes, delExpediente, onLeerInteres: () => cargarInteres(program.patient_id).then(setInteres),
+    program, coachId, groups, curWeek, week, targetOf, fasesIni, conDeporte: verCompetencias, antes: P.alDia, interes, delExpediente, onLeerInteres: () => cargarInteres(program.patient_id).then(setInteres),
     planDe: g => planes[g], tienePlan: g => Object.values(data.dayPlan).some(x => x[g] != null),
     onClose: () => { setFasesOpen(false); setFasesIni(null); },
-    onApplied: conSeries => {
+    onApplied: async conSeries => {
+      const d = await P.cargar(); // se cierra cuando la tabla ya trae lo nuevo
       setFasesOpen(false);
       setFasesIni(null);
       setMovido(null);
-      P.cargar().then(d => {
-        // Lo que sigue: poner los ejercicios si el programa es nuevo, o llevarles las series si ya están puestos
-        if (fasesIni) { rirIni.current = true; setPassOpen(true); } else if (guia && Object.values(d.dayPlan).some(x => Object.values(x).some(n => n > 0))) setGenOpen(true);else if (conSeries && seriesPorPasar(program, groups, curWeek, d.dayPlan).difieren.length) setPassOpen(true);
-      });
+      // Lo que sigue: poner los ejercicios si el programa es nuevo, o llevarles las series si ya están puestos
+      if (d && fasesIni) { rirIni.current = true; setPassOpen(true); } else if (d && guia && Object.values(d.dayPlan).some(x => Object.values(x).some(n => n > 0))) setGenOpen(true);else if (d && conSeries && seriesPorPasar(program, groups, curWeek, d.dayPlan).difieren.length) setPassOpen(true);
       onChanged();
     }
   }) : null, genOpen ? /*#__PURE__*/React.createElement(GenerarSesionesModal, {
@@ -8315,15 +8336,17 @@ function VolumenFasesModal({ program, coachId, groups, curWeek, week, targetOf, 
   const onlyPriorities = async () => {
     setBusy(true);
     setErr('');
-    await antes();
-    const res = await savePriorities();
+    const pendiente = await antes();
+    const res = pendiente ? { error: pendiente } : await savePriorities();
+    if (!res.error) return onApplied();
     setBusy(false);
-    if (res.error) setErr('No se guardó completo: ' + res.error + '. Puedes volver a intentarlo.');else onApplied();
+    setErr('No se guardó completo: ' + res.error + '. Puedes volver a intentarlo.');
   };
   const apply = async () => {
     setBusy(true);
     setErr('');
-    await antes(); // primero termina de guardarse lo que escribió en la tabla
+    const pendiente = await antes(); // primero termina de guardarse lo que escribió en la tabla
+    if (pendiente) { setBusy(false); return setErr(pendiente + '. Puedes volver a tocar Aplicar.'); }
     const cells = movidos.flatMap(g => future.filter(i => cambiaEn(g, i)).flatMap(i => ses.map((s, k) => ({ program_id: program.id, patient_id: program.patient_id, coach_id: coachId, week_number: program.weeks[i].week, day_index: s.k, muscle_group: g, sets: rows[g].m[i][k] })).filter(c => c.sets != null)));
     let res = cells.length ? await window.CBS.upsertDayPlan(cells) : { error: null };
     if (!res.error && semanas.length) res = await window.CBS.bulkUpdateWeeks(semanas.map(i => ({ id: program.weeks[i].id, phase: fases[i] || null, target_sets: groups.reduce((a, g) => a + plan[g][i], 0) })));
@@ -8334,8 +8357,9 @@ function VolumenFasesModal({ program, coachId, groups, curWeek, week, targetOf, 
       const r = await Promise.all(days.map(x => window.CBS.setDayMeta(x.day.id, { name: x.name })));
       res = r.find(x => x && x.error) || res;
     }
+    if (!res.error) return onApplied(true);
     setBusy(false);
-    if (res.error) setErr('No se guardó completo: ' + res.error + '. Puedes volver a tocar Aplicar.');else onApplied(true);
+    setErr('No se guardó completo: ' + res.error + '. Puedes volver a tocar Aplicar.');
   };
   const noDays = active.filter(g => !rows[g].days.length);
   const celdas = g => rows[g].days.length ? future.flatMap(i => rows[g].m[i]) : [];
@@ -11681,6 +11705,7 @@ const cambiarSeries = (m, i0, cambio, { fases, step = 0, max = 0, pct = DELOAD_P
   const plano = normales.length > 0 && normales.every(i => celda(i) === celda(normales[0])) && (!step || celda(normales[0]) <= antes);
   const sigue = i => {
     const t = celda(i);
+    if (nuevo === antes && !(plano && nuevo)) return t; // regresó al número que tenía: nada se mueve
     if (!nuevo || T[i0] && !T[i]) return 0;
     if (plano) return nuevo;
     if (!antes) return t || nuevo;
