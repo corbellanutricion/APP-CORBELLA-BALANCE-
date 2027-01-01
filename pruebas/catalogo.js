@@ -175,7 +175,8 @@ const pruebas = {
 
   async 'al paciente le llega solo lo que faltó, sin tocar nada'(abrir) {
     const p = await abrir('?as=p6');
-    await p.evaluate(() => { __falla = () => 'error'; __T.nutrition_logs = __T.nutrition_logs.filter(l => l.patient_id !== 'p6'); });
+    await p.waitForFunction(() => __pet.length && /Llevas \d de \d/.test(document.body.innerText)); // Hoy también pide los alimentos de su plan
+    await p.evaluate(() => { __pet.length = 0; __falla = () => 'error'; __T.nutrition_logs = __T.nutrition_logs.filter(l => l.patient_id !== 'p6'); });
     await p.getByRole('button', { name: 'Nutrición', exact: true }).click();
     await p.getByLabel('Marcar Cena como comido').waitFor();
     await p.waitForFunction(() => __pet.length === 2); // los dos intentos fallaron
@@ -189,7 +190,8 @@ const pruebas = {
 
   async 'el paciente solo baja lo que su plan usa y registra las calorías completas'(abrir) {
     const p = await abrir('?as=p6');
-    await p.evaluate(() => { __falla = () => 'error'; __T.nutrition_logs = __T.nutrition_logs.filter(l => l.patient_id !== 'p6'); });
+    await p.waitForFunction(() => __pet.length && /Llevas \d de \d/.test(document.body.innerText)); // Hoy también pide los alimentos de su plan
+    await p.evaluate(() => { __pet.length = 0; __falla = () => 'error'; __T.nutrition_logs = __T.nutrition_logs.filter(l => l.patient_id !== 'p6'); });
     await p.getByRole('button', { name: 'Nutrición', exact: true }).click();
     await p.getByText('Calculando calorías…').waitFor(); // el menú ya está; falta el alimento agregado
     await p.getByLabel('Marcar Cena como comido').click();

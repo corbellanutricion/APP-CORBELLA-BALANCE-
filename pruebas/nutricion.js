@@ -1,4 +1,5 @@
-// Comidas del paciente: qué registró, cambiar un alimento y armar su plato. node pruebas/nutricion.js [texto]
+// Comidas del paciente: qué le toca en Hoy, qué registró, cambiar un alimento, armar su plato y la lista de súper.
+// node pruebas/nutricion.js [texto]
 // Base INVENTADA, nunca toca Supabase.
 const http = require('http'), fs = require('fs'), path = require('path');
 const { chromium } = require('playwright');
@@ -29,7 +30,17 @@ const abrirNutricion = async p => {
   await p.getByRole('button', { name: 'Nutrición', exact: true }).click();
   await p.getByText('Plan nutricional').waitFor();
 };
-const salirYVolver = async p => { await p.getByRole('button', { name: 'Hoy', exact: true }).click(); await abrirNutricion(p); };
+const irAHoy = async p => { await p.getByRole('button', { name: 'Hoy', exact: true }).click(); await hoy(p).waitFor(); };
+const salirYVolver = async p => { await irAHoy(p); await abrirNutricion(p); };
+// La tarjeta de comida de la pantalla Hoy, y lo que dice
+const hoy = p => p.locator('main .cb-card').filter({ hasText: /Llevas \d de \d comidas?/ });
+const hoyDice = async (p, ...textos) => { for (const t of textos) await hoy(p).getByText(t, { exact: true }).waitFor().catch(async () => igual(await textoDe(hoy(p)), t, 'la tarjeta de Hoy')); };
+const enHoy = (p, nombre) => hoy(p).getByRole('button', { name: nombre, exact: true });
+const fondo = b => b.evaluate(n => getComputedStyle(n).backgroundColor);
+const ROJO = 'rgb(200, 16, 46)';
+// La lista de súper: renglones como "Arroz blanco 1.4 kg"
+const abrirSuper = async p => { await p.getByRole('button', { name: 'Lista de súper' }).click(); await p.getByText('¿Para cuántos días?').waitFor(); };
+const compras = async p => (await p.locator('label:has(input[type=checkbox])').allInnerTexts()).map(t => t.replace(/\s+/g, ' ').trim());
 const cabeza = p => p.getByRole('button', { name: /^Comida, 14:30/ });
 const tarjeta = p => cabeza(p).locator('../..');
 const dice = async (p, texto) => { await p.waitForFunction(t => [...document.querySelectorAll('button[aria-expanded]')].some(b => b.innerText.replace(/\s+/g, ' ').trim() === t), texto).catch(async () => igual((await cabeza(p).innerText()).replace(/\s+/g, ' ').trim(), texto, 'la tarjeta')); };
@@ -134,7 +145,7 @@ const pruebas = {
     const { p } = await abrir({ antes: () => { const o = __T.plan_meal_options.find(x => x.menu_id === 'm1' && x.patient_id === 'p6' || x.plan_meal_id === __T.plan_meals.find(m => m.patient_id === 'p6' && m.name === 'Comida').id); o.custom_items = [{ foodId: 'f0', qty: 120, customName: 'Pollo de la abuela' }, { foodId: 'f2', qty: 200 }]; } });
     await dice(p, 'Comida, 14:30 Pollo de la abuela');
     await p.getByRole('button', { name: 'Lista de súper' }).click();
-    await p.getByText('Elegir opciones').click();
+    await p.getByRole('button', { name: 'Elegir opciones' }).click();
     await p.getByText('Pollo de la abuela', { exact: false }).last().waitFor();
   },
 
@@ -257,6 +268,168 @@ const pruebas = {
   },
 };
 
+// ── Pantalla Hoy ──
+Object.assign(pruebas, {
+  async 'Hoy enseña el platillo que sigue, y "Ya la comí" guarda lo que tenía elegido'(abrir) {
+    const { p } = await abrir({ hora: '13:00:00' });
+    await ver(p, 'Opción 2');
+    await irAHoy(p);
+    await hoyDice(p, 'Te toca: Comida, 14:30', 'Tacos de pollo', 'Llevas 0 de 3 comidas', 'Te falta marcar: Desayuno');
+    igual(await fondo(enHoy(p, 'Ya la comí')) === ROJO, false, 'con entrenamiento pendiente, el rojo es el de entrenar');
+    await enHoy(p, 'Ya la comí').click();
+    await hoyDice(p, 'Registraste Tacos de pollo.', 'Te toca: Cena, 20:30', 'Llevas 1 de 3 comidas');
+    igual(await registros(p), [['Comida', 'm2', 652]], 'lo guardado');
+    await enHoy(p, 'Deshacer').click();
+    await hoyDice(p, 'Te toca: Comida, 14:30', 'Llevas 0 de 3 comidas');
+    igual([await registros(p), await enHoy(p, 'Deshacer').count()], [[], 0], 'se quitó');
+    await enHoy(p, 'Ya la comí').click();
+    await hoyDice(p, 'Llevas 1 de 3 comidas');
+    await abrirNutricion(p);
+    await dice(p, 'Comida, 14:30, registrada Tacos de pollo');
+  },
+
+  async 'en Hoy también cuenta el alimento que cambió'(abrir) {
+    const { p } = await abrir({ hora: '13:00:00' });
+    await cambiar(p, 'Arroz', 'Tortilla');
+    await calorias(p, 556);
+    await irAHoy(p);
+    await hoyDice(p, 'Con Tortilla de maíz en lugar de Arroz blanco.');
+    await enHoy(p, 'Ya la comí').click();
+    await hoyDice(p, 'Llevas 1 de 3 comidas');
+    igual(await registros(p), [['Comida', 'm1', 556]], 'lo guardado');
+  },
+
+  async '"Ver cantidades" y "Te falta marcar" abren Nutrición en esa comida'(abrir) {
+    const { p, comida } = await abrir({ hora: '13:00:00', enHoy: true });
+    const arriba = id => p.waitForFunction(x => { const t = document.getElementById('cb-comida-' + x); return t && Math.abs(t.getBoundingClientRect().top - 82) < 40; }, id);
+    await enHoy(p, 'Ver cantidades').click();
+    await arriba(comida);
+    await irAHoy(p);
+    await enHoy(p, 'Te falta marcar: Desayuno').click();
+    await p.getByText('Plan nutricional').waitFor();
+    igual(await p.evaluate(() => scrollY < 700), true, 'llega al desayuno');
+  },
+
+  async 'al marcar todo dice "Listo por hoy", y sin entrenamiento su botón es el rojo'(abrir) {
+    const { p } = await abrir({ hora: '07:30:00', base: `__T.programs = __T.programs.filter(x => x.patient_id !== 'p6');`, enHoy: true });
+    igual(await fondo(enHoy(p, 'Ya la comí')), ROJO, 'el botón');
+    for (const n of [1, 2, 3]) { await enHoy(p, 'Ya la comí').click(); await hoyDice(p, `Llevas ${n} de 3 comidas`); }
+    await hoyDice(p, 'Listo por hoy', 'Ya registraste tus 3 comidas del día.');
+    igual(await enHoy(p, 'Ya la comí').count(), 0, 'ya no hay nada que marcar');
+  },
+
+  async 'sin señal: se marca, se ve en las dos pantallas, se puede deshacer y se manda sola una vez'(abrir) {
+    const { p, ctx } = await abrir({ hora: '13:00:00', enHoy: true });
+    const fila = () => p.evaluate(() => JSON.parse(localStorage.getItem('cb_pending_meal_logs') || '[]').map(x => x.mealName));
+    await ctx.setOffline(true);
+    await enHoy(p, 'Ya la comí').click();
+    await hoyDice(p, 'Registraste Pollo con arroz. Se enviará sola cuando tengas señal.', 'Llevas 1 de 3 comidas');
+    igual([await registros(p), await fila()], [[], ['Comida']], 'queda en el teléfono');
+    await enHoy(p, 'Deshacer').click();
+    await hoyDice(p, 'Llevas 0 de 3 comidas');
+    igual(await fila(), [], 'al deshacer sale de la fila');
+    await enHoy(p, 'Ya la comí').click();
+    await hoyDice(p, 'Llevas 1 de 3 comidas');
+    await abrirNutricion(p);
+    await dice(p, 'Comida, 14:30, registrada Pollo con arroz');
+    await ctx.setOffline(false);
+    await p.waitForFunction(() => __T.nutrition_logs.some(l => l.patient_id === 'p6'));
+    await salirYVolver(p);
+    await dice(p, 'Comida, 14:30, registrada Pollo con arroz');
+    igual([await registros(p), await fila()], [[['Comida', 'm1', 554]], []], 'se mandó una vez');
+  },
+
+  async 'Hoy con una comida sin platillo, y con un plan sin comidas'(abrir) {
+    const quitar = `id => { __T.plan_meal_options = __T.plan_meal_options.filter(o => o.plan_meal_id !== id); }`;
+    const { p, comida } = await abrir({ hora: '13:00:00', antes: quitar, enHoy: true });
+    await hoyDice(p, 'Te toca: Comida, 14:30', 'Arma tu comida con equivalentes');
+    igual([await enHoy(p, 'Armar mi comida').count(), await enHoy(p, 'Ya la comí').count()], [1, 0], 'se arma en Nutrición');
+    await p.evaluate(id => { __T.plan_meal_equivalences = __T.plan_meal_equivalences.filter(x => x.plan_meal_id !== id); }, comida);
+    await abrirNutricion(p); await irAHoy(p);
+    await hoyDice(p, 'Sin menú asignado', 'Tu coach aún no asigna un menú para esta comida.');
+    // Si ninguna comida trae platillo ni equivalentes, o el plan no trae comidas, quedan los números del día
+    for (const quitar of [() => { const suyas = __T.plan_meals.filter(m => m.patient_id === 'p6').map(m => m.id); ['plan_meal_options', 'plan_meal_equivalences'].forEach(t => { __T[t] = __T[t].filter(x => !suyas.includes(x.plan_meal_id)); }); }, () => { __T.plan_meals = __T.plan_meals.filter(m => m.patient_id !== 'p6'); }]) {
+      await p.evaluate(quitar);
+      await abrirNutricion(p);
+      await p.getByRole('button', { name: 'Hoy', exact: true }).click();
+      await p.getByText('de 2400 kcal', { exact: true }).waitFor();
+      igual([await hoy(p).count(), await p.getByText('Sin menú asignado').count()], [0, 0], 'solo los números');
+    }
+  },
+
+  async 'qué comida toca según la hora, aunque el coach escriba el horario a su manera'(abrir) {
+    const { p } = await abrir();
+    const toca = (comidas, hora, marcadas = []) => p.evaluate(([c, h, x]) => {
+      const meals = c.map(([name, time], id) => ({ id, name, time })), [a, b] = h.split(':');
+      const r = cbComidaQueToca(meals, m => x.includes(m.name), a * 60 + +b);
+      return [r.toca && r.toca.name, r.atras.map(m => m.name).join()];
+    }, [comidas, hora, marcadas]);
+    const tres = [['Desayuno', '08:00'], ['Comida', '14:30'], ['Cena', '20:30']];
+    for (const [hora, marcadas, esperado] of [
+      ['06:00', [], ['Desayuno', '']], ['11:10', [], ['Desayuno', '']], ['11:20', [], ['Comida', 'Desayuno']], ['23:50', [], ['Cena', 'Desayuno,Comida']],
+      ['08:10', ['Desayuno'], ['Comida', '']], ['15:00', ['Comida'], ['Cena', 'Desayuno']], ['21:00', ['Desayuno', 'Cena'], [null, 'Comida']], ['21:00', ['Desayuno', 'Comida', 'Cena'], [null, '']]
+    ]) igual(await toca(tres, hora, marcadas), esperado, hora + ' con ' + marcadas);
+    igual(await toca([['Comida', '2:30 pm'], ['Cena', '8:30'], ['Desayuno', '8'], ['Colación', '11 am']], '10:30', ['Desayuno']), ['Colación', ''], 'en desorden y a su manera');
+    igual(await toca([['Desayuno', ''], ['Comida', '14:30'], ['Cena', '']], '15:00', ['Comida']), ['Cena', 'Desayuno'], 'sin horario');
+  }
+});
+
+// ── Lista de súper ──
+Object.assign(pruebas, {
+  async 'la lista de súper multiplica por los días, en piezas lo que se compra por pieza'(abrir) {
+    const { p } = await abrir({ antes: id => { __T.plan_meal_options = __T.plan_meal_options.filter(o => o.plan_meal_id === id); __T.foods.find(f => f.id === 'f2').name = 'Arroz blanco cocido'; } });
+    await cambiar(p, 'Arroz', 'Pan integral');
+    await abrirSuper(p);
+    const arroz = async () => (await compras(p)).filter(t => /^(Arroz|Pan|Aguacate)/.test(t));
+    await p.getByText('Lo que cambiaste hoy cuenta solo un día.', { exact: false }).waitFor();
+    await p.getByText('No incluye Desayuno, Cena: ahí todavía no eliges tus alimentos.').waitFor();
+    igual(await arroz(), ['Arroz blanco cocido 1.2 kg ya cocido', 'Pan integral 4 rebanadas 120 g', 'Aguacate 5 piezas 420 g'], '7 días, con el cambio de hoy');
+    await p.getByRole('button', { name: '3 días' }).click();
+    igual(await arroz(), ['Arroz blanco cocido 400 g ya cocido', 'Pan integral 4 rebanadas 120 g', 'Aguacate 2 piezas 180 g'], '3 días');
+    await p.getByRole('button', { name: '1 día' }).click();
+    igual(await arroz(), ['Pan integral 4 rebanadas 120 g', 'Aguacate 1 pieza 60 g'], '1 día');
+  },
+
+  async 'al elegir varios platillos la lista reparte los días, y todo sigue igual al volver a abrirla'(abrir) {
+    const { p } = await abrir();
+    await abrirSuper(p);
+    await p.getByRole('button', { name: 'Elegir opciones' }).click();
+    const comida = p.getByRole('group', { name: 'Comida' });
+    const platillos = async () => (await comida.getByRole('checkbox').allInnerTexts()).map(t => t.replace(/\s+/g, ' ').trim());
+    igual(await platillos(), ['Pollo con arroz 7 días', 'Tacos de pollo'], 'empieza con el que tiene elegido');
+    await comida.getByRole('checkbox', { name: /Tacos/ }).click();
+    igual(await platillos(), ['Pollo con arroz 4 días', 'Tacos de pollo 3 días'], 'se reparten');
+    const arroz = p.locator('label', { hasText: 'Arroz blanco' });
+    igual(await textoDe(arroz), 'Arroz blanco 800 g', '4 días de arroz');
+    await arroz.click();
+    await p.getByText(/^1 de \d+ en el carrito$/).waitFor();
+    await p.getByRole('button', { name: 'Cerrar', exact: true }).last().click();
+    await salirYVolver(p);
+    await abrirSuper(p);
+    igual([await platillos(), await arroz.locator('input').isChecked()], [['Pollo con arroz 4 días', 'Tacos de pollo 3 días'], true], 'al volver a abrirla');
+    await p.getByRole('button', { name: 'Desmarcar todo' }).click();
+    igual(await arroz.locator('input').isChecked(), false, 'desmarcar');
+  },
+
+  async 'cuánto comprar de cada cosa'(abrir) {
+    const { p } = await abrir();
+    const cuanto = (f, g) => p.evaluate(([f, g]) => { const x = cbCantidadSuper({ id: 'x', base_unit: 'g', ...f }, g); return [x.cuanto, x.peso]; }, [f, g]);
+    for (const [f, g, esperado] of [
+      [{ category: 'proteina', household_measure: '1 pieza', household_measure_g: 50 }, 700, ['14 piezas', '700 g']],
+      [{ category: 'proteina', household_measure: '2 piezas', household_measure_g: 60 }, 420, ['14 piezas', '420 g']],
+      [{ category: 'proteina', portion_g: 30, household_measure: '1 lata', household_measure_g: 100 }, 175, ['2 latas', '175 g']],
+      [{ category: 'proteina', portion_g: 30, household_measure: '1 lata', household_measure_g: 100 }, 205, ['2 latas', '205 g']],
+      [{ category: 'grasa', portion_g: 30, household_measure: '⅓ pieza' }, 30, ['1 pieza', '30 g']],
+      [{ category: 'grasa', household_measure: '10 piezas', household_measure_g: 10 }, 105, ['105 g', null]],
+      [{ category: 'fruta', household_measure: '1 taza (12 piezas)', household_measure_g: 165 }, 1155, ['1.2 kg', null]],
+      [{ category: 'fruta', household_measure: '1 pieza mediana (130 g)', household_measure_g: 130 }, 910, ['7 piezas medianas', '910 g']],
+      [{ category: 'carbohidrato', household_measure: '2 tostadas', household_measure_g: 20 }, 280, ['28 tostadas', '280 g']],
+      [{ category: 'lacteo', base_unit: 'ml', household_measure: '1 taza', household_measure_g: 240 }, 1680, ['1.7 L', null]],
+      [{ category: 'grasa' }, 8, ['8 g', null]]
+    ]) igual(await cuanto(f, g), esperado, g + ' de ' + f.household_measure);
+  }
+});
+
 (async () => {
   const srv = http.createServer((q, res) => {
     let u = decodeURIComponent(q.url.split('?')[0]); if (u.endsWith('/')) u += 'index.html';
@@ -268,9 +441,12 @@ const pruebas = {
   await Promise.all(elegidas.map(async ([nombre, f]) => {
     const errores = []; let ctx, p;
     try {
-      await f(async ({ antes, coach } = {}) => {
+      // `base`: cambios a la base inventada antes de que la app la lea; `antes`: los que caben después
+      await f(async ({ antes, base, coach, hora, enHoy } = {}) => {
         ctx = await nav.newContext({ viewport: coach ? { width: 1366, height: 900 } : { width: 390, height: 844 }, serviceWorkers: 'block' });
         ctx.setDefaultTimeout(15000);
+        if (base) await ctx.route('**/supabase.js', async r => r.fulfill({ contentType: 'text/javascript', body: fs.readFileSync(path.join(__dirname, 'base-simulada.js'), 'utf8') + '\n' + base }));
+        if (hora) await ctx.clock.install({ time: new Date('2027-01-05T' + hora) });
         p = await ctx.newPage();
         p.on('pageerror', e => errores.push(e.message));
         p.on('dialog', d => d.accept());
@@ -279,7 +455,8 @@ const pruebas = {
         const comida = await preparar(p);
         if (antes) await p.evaluate(`(${antes})(${JSON.stringify(comida)})`);
         if (!coach) await abrirNutricion(p);
-        return { p, comida };
+        if (enHoy) await irAHoy(p); // al volver a entrar lee lo que se acaba de preparar
+        return { p, comida, ctx };
       });
       if (errores.length) throw new Error('error en la página: ' + errores[0]);
       console.log('BIEN  ' + nombre);
