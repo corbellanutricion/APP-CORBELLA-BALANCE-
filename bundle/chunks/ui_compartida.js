@@ -2826,6 +2826,13 @@ function cbCantidadEquivalente(f, n) {
   const g = cbRedondearG(uno * n);
   return { g, unidad: f.base_unit === 'ml' ? 'ml' : 'g', medida: cbMedidaEsPorcion(f) ? cbMultiplicarMedida(f.household_measure, n) : foodMeasureText(f, g) };
 }
+// Al revés: cuántas porciones de su grupo vale una cantidad ("200 g de arroz" -> 4), para ofrecer otros alimentos que valen
+// lo mismo. Va por cuartos hasta 2 y por medias después. null = no se puede saber, o es tan poco que no se cambia (sal, ajo).
+function cbPorcionesDe(f, g) {
+  const una = f && CB_EQ[cbSinAcentos(f.category)] && cbGramosParaPorciones(f, 1);
+  const n = una ? g / una : 0, paso = n < 2 ? 0.25 : 0.5;
+  return Math.round(n / paso) * paso || null;
+}
 // Lo que se guarda al editar un importado desde Catálogos. Sin porción escrita, la app la sigue calculando; si el coach
 // escribe la suya, se guarda de modo que cbPorcionSinCorregir y cbMedidaEsPorcion la reconozcan.
 function cbImportadoPorGuardar(f, antes) {
@@ -3113,6 +3120,7 @@ Object.assign(window, {
   cbImportadoPorGuardar,
   cbEquivale,
   cbCantidadEquivalente,
+  cbPorcionesDe,
   cbSemanaCompleta,
   cbSemanasComparables,
   cbCargaSemanas

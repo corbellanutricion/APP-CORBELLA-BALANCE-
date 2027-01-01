@@ -707,6 +707,13 @@
         if (error) return [];
         return data.map(p => ({ ...p, startDate: p.start_date, endDate: p.end_date, waterMl: p.water_ml, meals: [] }));
       },
+      // El nombre que el coach le pone a un platillo para un paciente ("Ajustar") viaja dentro del primer alimento de
+      // custom_items: la tabla no tiene columna para él, y una versión anterior de la app simplemente no lo ve.
+      _leerOpcion(o) {
+        const items = Array.isArray(o.custom_items) ? o.custom_items : null;
+        const customName = items && items.map(ci => ci.customName).find(Boolean);
+        return { id: o.menu_id, scale: o.scale ?? 1, customItems: items && items.map(({ customName, ...ci }) => ci), ...(customName ? { customName } : {}) };
+      },
       async getNutritionPlanWithMeals(planId, menus) {
         const { data: meals, error: me } = await window.CB_SUPA.from('plan_meals')
           .select('id, name, time, sort, plan_meal_options(id, menu_id, scale, custom_items)')
@@ -714,7 +721,7 @@
         if (me) return null;
         return (meals || []).map(m => ({
           id: m.id, name: m.name, time: m.time || '',
-          options: (m.plan_meal_options || []).filter(o => o.menu_id).map(o => ({ id: o.menu_id, scale: o.scale ?? 1, customItems: o.custom_items || null })),
+          options: (m.plan_meal_options || []).filter(o => o.menu_id).map(this._leerOpcion),
         }));
       },
       async saveNutritionPlan(patientId, coachId, plan) {
@@ -743,12 +750,13 @@
             .insert({ nutrition_plan_id: planId, patient_id: patientId, coach_id: coachId, name: m.name, time: m.time || '', sort: i })
             .select('id').single();
           if (me) return incomplete(me.message);
-          // options = [{id: menuId, scale: 1, customItems?: [{foodId, qty}]}] o string legacy
+          // options = [{id: menuId, scale: 1, customItems?: [{foodId, qty}], customName?}] o string legacy
           const opts = (m.options || []).filter(Boolean).map(o => {
             const menuId = typeof o === 'string' ? o : o.id;
             const scale = typeof o === 'object' ? (o.scale ?? 1) : 1;
             const customItems = (typeof o === 'object' && o.customItems && o.customItems.length) ? o.customItems : null;
-            return { plan_meal_id: mRow.id, patient_id: patientId, coach_id: coachId, menu_id: menuId, scale, custom_items: customItems };
+            const customName = typeof o === 'object' && o.customName || null; // ver _leerOpcion
+            return { plan_meal_id: mRow.id, patient_id: patientId, coach_id: coachId, menu_id: menuId, scale, custom_items: customItems && customName ? customItems.map((ci, i) => i ? ci : { ...ci, customName }) : customItems };
           });
           if (opts.length) { const { error: oe } = await window.CB_SUPA.from('plan_meal_options').insert(opts); if (oe) return incomplete(oe.message); }
         }
@@ -773,7 +781,7 @@
           .eq('nutrition_plan_id', data.id).order('sort');
         return { ...data, startDate: data.start_date, endDate: data.end_date, waterMl: data.water_ml,
           meals: (meals || []).map(m => ({ id: m.id, name: m.name, time: m.time || '',
-            options: (m.plan_meal_options || []).filter(o => o.menu_id).map(o => ({ id: o.menu_id, scale: o.scale ?? 1, customItems: o.custom_items || null })) })) };
+            options: (m.plan_meal_options || []).filter(o => o.menu_id).map(this._leerOpcion) })) };
       },
       async listMenuExclusions(patientId) {
         const { data, error } = await window.CB_SUPA.from('patient_menu_exclusions').select('menu_id').eq('patient_id', patientId);
@@ -1009,6 +1017,14 @@
       },
       async syncPendingMealLogs() {
         return this._syncPending('cb_pending_meal_logs', x => this._logMealOnline(x.patientId, x.coachId, x.date, x.mealName, x.menuId, x.macros, x.planMealId));
+      },
+      // Corrige por su id una comida ya registrada. Hace falta cuando el coach volvió a guardar el plan después del
+      // registro: la comida trae otro id, y guardar una nueva chocaría con la anterior o contaría doble.
+      async updateMealLog(id, menuId, macros, planMealId) {
+        const row = { plan_meal_id: planMealId, menu_id: menuId || null, logged_at: new Date().toISOString() };
+        ['kcal', 'protein', 'carbs', 'fat'].forEach(k => { row[k] = Math.round(macros[k] || 0); });
+        const { error } = await window.CB_SUPA.from('nutrition_logs').update(row).eq('id', id);
+        return { error: error ? error.message : null };
       },
       async deleteMealLog(id) {
         const { error } = await window.CB_SUPA.from('nutrition_logs').delete().eq('id', id);
@@ -1881,8 +1897,8 @@
     // aviso primero manda lo pendiente y solo entonces lleva a la nueva. Esta app sigue funcionando igual.
     (function() {
       var NUEVA = 'https://corbellabalance.com/app/';
-      // Lo que solo vive en el celular y no está en la base: agua de hoy, menú elegido y lista del súper.
-      var SOLO_LOCAL = /^(water_\d{4}-\d{2}-\d{2}(_antes)?|cb_mymenu_[\w-]+|cb_shoplist_checked_[\w-]+)$/;
+      // Lo que solo vive en el celular y no está en la base: agua de hoy, menú elegido, cambios de hoy y lista del súper.
+      var SOLO_LOCAL = /^(water_\d{4}-\d{2}-\d{2}(_antes)?|cb_(mymenu|cambios|shoplist_checked)_[\w-]+)$/;
 
       // Lado nuevo: recibe eso en el enlace (después del #, no viaja a ningún servidor). Nunca pisa lo que ya haya.
       var m = /^#cbmudanza=(.+)$/.exec(location.hash);

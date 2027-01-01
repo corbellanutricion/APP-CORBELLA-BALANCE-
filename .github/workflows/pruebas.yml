@@ -31,6 +31,8 @@ jobs:
         run: node pruebas/catalogo.js
       - name: Los equivalentes del paciente salen con su porción correcta
         run: node pruebas/equivalentes.js
+      - name: Las comidas dicen lo que el paciente registró y se puede cambiar un alimento
+        run: node pruebas/nutricion.js
       - name: Abrir la app y probarla
         run: |
           APP="index.html sw.js supabase.js manifest.json bundle"
