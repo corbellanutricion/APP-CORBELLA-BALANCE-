@@ -358,6 +358,67 @@ const CB_SELF_MANAGED_COACH_ID = '29e3fed0-eb0d-4912-b6b2-9a9b6879d399';
 const SI_NO_OPTS = [['', '— Sin responder —'], ['si', 'Sí'], ['no', 'No']];
 const LESION_OPTS = [['', '— Sin responder —'], ['sin_lesion', 'Sin lesión'], ['resuelta', 'Resuelta'], ['activa', 'Activa']];
 const NIVEL_DEPORTIVO_OPTS = [['', '— Sin responder —'], ['amateur', 'Amateur'], ['semi_profesional', 'Semi-profesional'], ['profesional', 'Profesional']];
+
+/* ── Qué quiere trabajar la persona ──
+   Marca zonas con palabras de todos los días y se guarda tal cual en clinical_records.entrenamiento.musculos_interes:
+   { mas: [...], tambien: [...] } o { parejo: true }. Aquí no se guardan prioridades: las saca el panel al programar
+   (prioridadesDeInteres), así un cambio en la equivalencia no obliga a preguntar otra vez. */
+const ZONAS_CUERPO = { hombros: 'Hombros', brazos: 'Brazos', pecho: 'Pecho', espalda: 'Espalda', abdomen: 'Abdomen', gluteos: 'Glúteos', pierna_frente: 'Piernas (frente)', pierna_atras: 'Piernas (atrás)', pierna_interior: 'Piernas (interior)', pantorrillas: 'Pantorrillas' };
+// Con 3 y 4 zonas nunca se pasan los límites por bloque del coach: 4 músculos en Primaria y 6 en Secundaria
+const TOPE_ZONAS = { mas: 3, tambien: 4 };
+const leerInteres = v => {
+  const o = v && typeof v === 'object' ? v : {};
+  const lista = (k, fuera) => Object.keys(ZONAS_CUERPO).filter(z => Array.isArray(o[k]) && o[k].includes(z) && !fuera.includes(z)).slice(0, TOPE_ZONAS[k]);
+  const mas = lista('mas', []);
+  const tambien = lista('tambien', mas);
+  return { mas, tambien, parejo: !!o.parejo && !mas.length && !tambien.length };
+};
+const juntarConY = l => l.length > 1 ? l.slice(0, -1).join(', ') + (/^h?i(?!e)/i.test(l[l.length - 1]) ? ' e ' : ' y ') + l[l.length - 1] : l[0] || '';
+// Lo que marcó, en una línea: "Lo que más quiere: Espalda y Glúteos. También: Hombros."
+const interesTexto = v => {
+  const { mas, tambien, parejo } = leerInteres(v);
+  const n = l => juntarConY(l.map(z => ZONAS_CUERPO[z]));
+  return parejo ? 'Todo parejo, sin preferencia.' : [mas.length ? 'Lo que más quiere: ' + n(mas) + '.' : '', tambien.length ? 'También: ' + n(tambien) + '.' : ''].filter(Boolean).join(' ');
+};
+function MusculosInteres({ value, onChange, texto, onTexto, coach, children }) {
+  const h = React.createElement;
+  const v = leerInteres(value);
+  const opcion = on => ({ minHeight: 48, padding: '6px 12px', borderRadius: 12, border: '2px solid ' + (on ? cbColors.sel : cbColors.zinc200), background: on ? cbColors.sel : 'transparent', color: on ? '#fff' : cbColors.zinc700, fontFamily: 'inherit', fontSize: 15, fontWeight: 600, lineHeight: 1.25, textAlign: 'left', cursor: 'pointer' });
+  const tocar = (k, z) => {
+    const sin = l => l.filter(x => x !== z);
+    onChange(v[k].includes(z) ? { mas: v.mas, tambien: v.tambien, [k]: sin(v[k]) } : { mas: sin(v.mas), tambien: sin(v.tambien), [k]: [...sin(v[k]), z] });
+  };
+  const grupo = (k, titulo, ayuda, zonas) => {
+    const lleno = v[k].length >= TOPE_ZONAS[k];
+    return h("div", { role: 'group', 'aria-label': titulo }, h("div", { style: { fontSize: 15, fontWeight: 700, lineHeight: 1.35, color: cbColors.zinc900 } }, titulo), h("div", { role: 'status', style: { fontSize: 13, lineHeight: 1.45, color: cbColors.zinc500, margin: '2px 0 8px' } }, lleno ? 'Ya elegiste ' + TOPE_ZONAS[k] + '. Toca una marcada para quitarla.' : ayuda), h("div", { style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(120px, 1fr))', gap: 8 } }, zonas.map(z => {
+      const on = v[k].includes(z), tope = !on && lleno;
+      return h("button", { key: z, type: 'button', 'aria-pressed': on, 'aria-disabled': tope || undefined, onClick: () => tope || tocar(k, z), style: { ...opcion(on), ...(tope ? { opacity: .45, cursor: 'default' } : null) } }, ZONAS_CUERPO[z]);
+    })));
+  };
+  const todas = Object.keys(ZONAS_CUERPO);
+  return h("div", { style: { display: 'flex', flexDirection: 'column', gap: 14, gridColumn: '1/-1', margin: '4px 0' } },
+    h("div", null, grupo('mas', coach ? 'Qué músculos quiere trabajar más' : '¿Qué parte del cuerpo quieres trabajar más?', 'Elige hasta ' + TOPE_ZONAS.mas + '.', todas), h("button", {
+      type: 'button', 'aria-pressed': v.parejo, onClick: () => onChange(v.parejo ? { mas: [], tambien: [] } : { parejo: true }), style: { ...opcion(v.parejo), width: coach ? 'auto' : '100%', marginTop: 8, textAlign: 'center' }
+    }, 'Todo parejo, sin preferencia')),
+    v.mas.length || v.tambien.length ? grupo('tambien', coach ? 'Qué más le gustaría mejorar' : '¿Y qué más te gustaría mejorar?', 'Elige hasta ' + TOPE_ZONAS.tambien + ', o déjalo así.', todas.filter(z => !v.mas.includes(z))) : null,
+    coach || !(v.mas.length || v.tambien.length) ? null : h("div", { style: { fontSize: 13, lineHeight: 1.45, color: cbColors.zinc500 } }, 'Lo demás también se entrena, con menos series. Tu coach lo revisa antes de armar tu plan.'),
+    children,
+    h(Field, { label: coach ? 'Con sus palabras' : 'Si quieres, cuéntale más a tu coach' }, h(TextArea, { value: texto, rows: 2, onChange: e => onTexto(e.target.value) })));
+}
+/* Leer y guardar el expediente sin perder nada. getClinicalRecord regresa null si no hay expediente y también si falló la
+   lectura: con una falla el formulario salía vacío y al guardar borraba lo que ya había. Al guardar se vuelve a leer y solo
+   se ponen encima los campos que se tocaron, así el coach y el cliente pueden tenerlo abierto a la vez. */
+const leerExpediente = async patientId => {
+  try {
+    const { data, error } = await window.CB_SUPA.from('clinical_records').select('*').eq('patient_id', patientId).maybeSingle();
+    return { rec: data || {}, error };
+  } catch (e) { return { rec: {}, error: e }; }
+};
+const unirExpediente = (rec, secciones, tocado) => Object.fromEntries(secciones.map(k => [k, { ...(rec[k] || {}), ...(tocado[k] || {}) }]));
+const SIN_GUARDAR = 'No se guardó. Revisa tu conexión e intenta de nuevo; lo que escribiste sigue aquí.';
+function ExpedienteSinLeer({ onRetry }) {
+  return React.createElement(Card, null, React.createElement("div", { role: 'alert', style: { padding: '20px 8px', textAlign: 'center', fontSize: 14.5, lineHeight: 1.5, color: cbColors.zinc600 } }, 'No se pudo abrir el expediente. Revisa tu conexión: no se ha borrado nada.', React.createElement("div", { style: { marginTop: 14 } }, React.createElement(Btn, { variant: 'outline', style: { minHeight: 44 }, onClick: onRetry }, 'Reintentar'))));
+}
 const PATIENT_EXPEDIENTE_SECTIONS = [{
   key: 'clinicos',
   title: 'Datos clínicos',
@@ -563,7 +624,8 @@ const PATIENT_EXPEDIENTE_SECTIONS = [{
     key: 'prioridad_muscular',
     label: '¿Qué grupos musculares te gustaría priorizar o desarrollar más?',
     textarea: true,
-    rows: 3
+    rows: 3,
+    musculos: true // botones de zonas (MusculosInteres) más este texto; solo texto si no entrena con el coach
   }, {
     key: 'lesiones_limitaciones',
     label: 'Lesiones o limitaciones físicas',
@@ -737,6 +799,13 @@ function SelfSignupOnboarding({
   };
   const renderExpField = (sectionKey, fld) => {
     const value = (exp[sectionKey] && exp[sectionKey][fld.key]) || '';
+    if (fld.musculos) return React.createElement(MusculosInteres, {
+      key: fld.key,
+      value: exp[sectionKey] && exp[sectionKey].musculos_interes,
+      onChange: v => setExpField(sectionKey, 'musculos_interes')({ target: { value: v } }),
+      texto: value,
+      onTexto: t => setExpField(sectionKey, fld.key)({ target: { value: t } })
+    });
     const input = fld.textarea ? React.createElement(TextArea, {
       value: value,
       rows: fld.rows || 2,
@@ -963,27 +1032,30 @@ function FillExpedienteGate({
     weight_kg: client.weight_kg != null ? String(client.weight_kg) : ''
   });
   const setPerfilField = k => e => setPerfil(prev => ({ ...prev, [k]: e.target.value }));
-  React.useEffect(() => {
-    window.CBS.getClinicalRecord(client.id).then(rec => {
-      setExp({
-        clinicos: (rec && rec.clinicos) || {},
-        dieteticos: (rec && rec.dieteticos) || {},
-        estilo_vida: (rec && rec.estilo_vida) || {},
-        salud_deportiva: (rec && rec.salud_deportiva) || {},
-        entrenamiento: (rec && rec.entrenamiento) || {}
-      });
-      setLoaded(true);
+  const SECCIONES = Object.keys(exp);
+  const tocado = React.useRef({}); // solo lo que cambió aquí
+  const cargar = () => {
+    setLoaded(false);
+    leerExpediente(client.id).then(({ rec, error }) => {
+      if (!error) setExp(unirExpediente(rec, SECCIONES, {}));
+      setLoaded(error ? 'error' : true);
     });
-  }, [client.id]);
-  const setExpField = (sectionKey, fieldKey) => e => setExp(prev => ({
-    ...prev,
-    [sectionKey]: {
-      ...prev[sectionKey],
-      [fieldKey]: e.target.value
-    }
-  }));
+  };
+  React.useEffect(cargar, [client.id]);
+  const setExpField = (sectionKey, fieldKey) => e => {
+    const value = e.target.value;
+    tocado.current = { ...tocado.current, [sectionKey]: { ...tocado.current[sectionKey], [fieldKey]: value } };
+    setExp(prev => ({ ...prev, [sectionKey]: { ...prev[sectionKey], [fieldKey]: value } }));
+  };
   const renderExpField = (sectionKey, fld) => {
     const value = (exp[sectionKey] && exp[sectionKey][fld.key]) || '';
+    if (fld.musculos && client.services !== 'nutricion') return React.createElement(MusculosInteres, {
+      key: fld.key,
+      value: exp[sectionKey] && exp[sectionKey].musculos_interes,
+      onChange: v => setExpField(sectionKey, 'musculos_interes')({ target: { value: v } }),
+      texto: value,
+      onTexto: t => setExpField(sectionKey, fld.key)({ target: { value: t } })
+    });
     const input = fld.textarea ? React.createElement(TextArea, {
       value: value,
       rows: fld.rows || 2,
@@ -1036,13 +1108,13 @@ function FillExpedienteGate({
       setErr(resPerfil.error);
       return;
     }
-    const sections = {
-      clinicos: exp.clinicos || {},
-      dieteticos: exp.dieteticos || {},
-      estilo_vida: exp.estilo_vida || {},
-      salud_deportiva: exp.salud_deportiva || {},
-      entrenamiento: exp.entrenamiento || {}
-    };
+    const { rec, error } = await leerExpediente(client.id);
+    if (error) {
+      setBusy(false);
+      setErr(SIN_GUARDAR);
+      return;
+    }
+    const sections = unirExpediente(rec, SECCIONES, tocado.current);
     if (labPath) sections.bioquimicos = {
       archivo_url: labPath,
       archivo_nombre: labFile.name
@@ -1080,6 +1152,7 @@ function FillExpedienteGate({
       }
     }, "Cargando…");
   }
+  if (loaded === 'error') return React.createElement("div", { style: outerStyle }, React.createElement(ExpedienteSinLeer, { onRetry: cargar }));
   const perfilCard = /*#__PURE__*/React.createElement(Card, {
     style: {
       marginBottom: 14
@@ -3265,16 +3338,17 @@ const EJ_PORCION = {}; // id -> [{ musculo, porcion, respaldo }]
 PORCIONES.forEach(([musculo, porcion, ids, respaldo]) => rangoIds(ids).forEach(id => { (EJ_PORCION[id] = EJ_PORCION[id] || []).push({ musculo, porcion, respaldo }); }));
 
 /* Patrón de movimiento de cada ejercicio (PROPUESTA, la corrige Azael). En una misma sesión no se
-   propone dos veces el mismo: abducción en máquina y en polea, o sentadilla Smith y hack, son lo mismo. */
+   propone dos veces el mismo: abducción en máquina y en polea, o sentadilla Smith y hack, son lo mismo.
+   Dentro de cada movimiento van en el orden en que se proponen: primero los más usados. */
 const PATRONES = {
-  'Sentadilla': '1-7,20', 'Zancada o subida al banco': '8,10-16,21,25,26,37,38', 'Prensa': '9,17', 'Bisagra de cadera': '18,19,33,50-59,137',
-  'Extensión de rodilla': '22-24', 'Empuje de cadera': '27-32', 'Abducción de cadera': '34,35,39-41', 'Patada de glúteo': '36,42',
-  'Curl femoral acostado o de pie': '43-45,48,49', 'Curl femoral sentado': '46,47', 'Talones de pie': '61-66', 'Talones sentado': '60', 'Aducción de cadera': '67-70',
-  'Press horizontal': '71,75,76,81-84,86-88', 'Press inclinado': '72-74,85,92', 'Aperturas de pecho': '77-80', 'Fondos': '90,91',
-  'Press vertical': '93-97,102', 'Elevación frontal': '98-101,103', 'Elevación lateral': '104-109', 'Jalón al mentón': '112', 'Apertura posterior': '110,111,113-117',
-  'Jalón o dominada': '118-120,127-130', 'Remo': '121-126,131-134,138,139,143-145', 'Pull over': '135,136', 'Encogimiento de hombros': '140-142',
-  'Curl de bíceps': '146,147,149,151,159,161', 'Curl martillo o prono': '148,150,152,160', 'Curl predicador': '154-158,164', 'Curl con brazo atrás': '153,162,163',
-  'Extensión sobre la cabeza': '168,169,173,176', 'Extensión acostado': '165-167', 'Extensión en polea': '172,174', 'Press cerrado': '170,171,175',
+  'Sentadilla': '1-3,7,5,4,20,6', 'Zancada o subida al banco': '10,13,15,12,26,11,16,14,38,37,25,21,8', 'Prensa': '9,17', 'Bisagra de cadera': '52,55,57,53,54,56,58,59,50,51,18,19,33,137',
+  'Extensión de rodilla': '22-24', 'Empuje de cadera': '31,30,32,27-29', 'Abducción de cadera': '34,35,39-41', 'Patada de glúteo': '36,42',
+  'Curl femoral acostado o de pie': '44,45,48,49,43', 'Curl femoral sentado': '46,47', 'Talones de pie': '61-66', 'Talones sentado': '60', 'Aducción de cadera': '67-70',
+  'Press horizontal': '71,76,75,81,82,87,84,83,86,88', 'Press inclinado': '72,74,73,85,92', 'Aperturas de pecho': '77-80', 'Fondos': '90,91',
+  'Press vertical': '93-97,102', 'Elevación frontal': '100,99,103,101,98', 'Elevación lateral': '105-109,104', 'Jalón al mentón': '112', 'Apertura posterior': '110,111,113-117',
+  'Jalón o dominada': '127,129,128,130,118-120', 'Remo': '121-126,131-134,138,139,143-145', 'Pull over': '135,136', 'Encogimiento de hombros': '140-142',
+  'Curl de bíceps': '146,147,149,151,159,161', 'Curl martillo o prono': '150,152,160,148', 'Curl predicador': '154-158,164', 'Curl con brazo atrás': '162,163,153',
+  'Extensión sobre la cabeza': '168,169,173,176', 'Extensión acostado': '165-167', 'Extensión en polea': '172,174', 'Press cerrado': '175,170,171',
   'Crunch': '177-179,181,182', 'Oblicuos': '186,187,191', 'Elevación de piernas': '180,185', 'Plancha o rueda': '183,184,188-190'
 };
 const EJ_PATRON = {};
@@ -3299,7 +3373,7 @@ const patronDe = x => {
 };
 // Saltos, lanzamientos y levantamientos de potencia: nunca se proponen para sumar series de hipertrofia
 const PILAR_POTENCIA = ['pliometria', 'balisticos', 'potencia', 'velocidad', 'agilidad'];
-const esPotencia = x => PILAR_POTENCIA.includes(x.pillar) || /salto|saltar|explosiv|pliom|lanzamiento|aterrizaje|cargada|arranque|envi[oó]n/i.test(x.name || '');
+const esPotencia = x => PILAR_POTENCIA.includes(x.pillar) || /salto|saltar|explosiv|pliom|lanzamiento|aterrizaje|\bcargada|arranque|envi[oó]n/i.test(x.name || ''); // \b: "recargada en el rack" no es una cargada
 
 /* Piezas de cada músculo: movimientos distintos que se complementan en la semana. Criterio práctico tomado del
    material de Azael, no un mínimo probado. El generador prefiere completar piezas y el panel dice cuáles faltan. */

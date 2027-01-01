@@ -1040,7 +1040,7 @@ function ClientForm({
   }, err) : null);
 }
 /* ── ¿Quién de ellos es hombre? ──
-   Hasta la v44 la ficha nueva abría en "Femenino", y como mujer la calculadora da menos calorías. Un "Femenino" guardado puede ser
+   Hasta la v45 la ficha nueva abría en "Femenino", y como mujer la calculadora da menos calorías. Un "Femenino" guardado puede ser
    real o haberse quedado así sin querer, y eso solo lo sabe el coach: aquí toca a los hombres. No mueve ningún plan: los que cambia y
    tienen plan quedan en lista hasta que los abre. Se recuerda en este navegador: sin guardar = falta revisar, [ids] = planes por
    abrir, [] = terminado. */
