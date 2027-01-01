@@ -2878,6 +2878,15 @@ function CNutrition({
     window.CBS.getNutritionLogs(client.id, CB.TODAY).then(setLogs);
     setLogging(null);
   };
+  // Cantidad de n equivalentes. "n × medida" solo vale si la medida pesa lo mismo que 1 equivalente
+  // (⅓ taza de arroz = 50 g). Si no (1 lata de atún = 100 g y 1 equivalente = 30 g), se pasan los
+  // gramos a medidas; antes salían latas de más.
+  const medidaEquivalente = (f, n) => {
+    const g = Math.round(f.portion_g * n / 5) * 5;
+    if (!f.household_measure) return g + 'g';
+    if (f.household_measure_g > 0 && Math.abs(f.household_measure_g - f.portion_g) > f.portion_g * 0.1) return foodMeasureText(f, g) || g + 'g';
+    return n === 1 ? f.household_measure : n + ' × ' + f.household_measure;
+  };
   const CATEGORY_LABELS = {
     carbohidrato: 'Carbohidratos',
     proteina: 'Proteínas',
@@ -3219,8 +3228,7 @@ function CNutrition({
           gap: 6
         }
       }, foods.map(f => {
-        const qty = Math.round(f.portion_g * portions / 5) * 5;
-        const measure = f.household_measure ? portions === 1 ? f.household_measure : `${portions} × ${f.household_measure}` : `${qty}g`;
+        const measure = medidaEquivalente(f, portions);
         return /*#__PURE__*/React.createElement("div", {
           key: f.id,
           style: {
@@ -3236,7 +3244,9 @@ function CNutrition({
             color: cbColors.zinc900
           }
         }, measure));
-      })) : null);
+      })) : expanded && eqFoods[eq.group_name] ? /*#__PURE__*/React.createElement("div", {
+        style: { borderTop: '1px solid ' + cbColors.zinc100, padding: '10px 12px', fontSize: 13, color: cbColors.zinc600 }
+      }, "Pregúntale a tu coach qué opciones usar en este grupo.") : null);
     }))) : null, eqData[m.id] && eqData[m.id].filter(eq => parseFloat(eq.portions) > 0).length > 0 ? (() => {
       const eqs = eqData[m.id].filter(eq => parseFloat(eq.portions) > 0);
       const open = eqSel[m.id + '_build_open'];
@@ -3271,7 +3281,8 @@ function CNutrition({
           f: '',
           p: portions
         }];
-        const assigned = rows.filter(r => r.f).reduce((a, r) => a + (parseFloat(r.p) || 0), 0);
+        // Si el alimento que eligió antes ya no está en la lista, esa porción vuelve a quedar por repartir.
+        const assigned = rows.filter(r => r.f && (!eqFoods[eq.group_name] || foods.some(f => f.id === r.f))).reduce((a, r) => a + (parseFloat(r.p) || 0), 0);
         return {
           eq,
           group,
@@ -3282,7 +3293,6 @@ function CNutrition({
           assigned
         };
       });
-      const measureOf = (f, p) => f.household_measure ? p === 1 ? f.household_measure : p + ' × ' + f.household_measure : round5g(f.portion_g * p) + 'g';
       const chosen = [];
       groups.forEach(g => g.rows.forEach(r => {
         const f = g.foods.find(x => x.id === r.f);
@@ -3292,7 +3302,7 @@ function CNutrition({
           f,
           p,
           qty: round5g(f.portion_g * p),
-          measure: measureOf(f, p),
+          measure: medidaEquivalente(f, p),
           color: g.group ? g.group.color : cbColors.zinc600
         });
       }));
@@ -3481,7 +3491,7 @@ function CNutrition({
             style: {
               color: cbColors.zinc700
             }
-          }, measureOf(f, p)), f.household_measure ? ' (' + round5g(f.portion_g * p) + 'g)' : '') : null;
+          }, medidaEquivalente(f, p)), f.household_measure ? ' (' + round5g(f.portion_g * p) + 'g)' : '') : null;
         }), g.assigned < g.portions - 0.24 ? /*#__PURE__*/React.createElement("button", {
           onClick: () => setGRows(g, [...g.rows, {
             f: '',
