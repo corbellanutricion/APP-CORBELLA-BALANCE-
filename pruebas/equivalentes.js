@@ -120,7 +120,7 @@ const pruebas = {
     await abrirNutricion(p);
     await p.getByText('Arma tu menú con tus equivalentes').click();
     await p.getByText('8/8 porc.').waitFor();
-    await p.getByRole('button', { name: 'Arroz blanco de grano corto cocido 1⅓ tazas (260 g)' }).waitFor();
+    await p.getByRole('button', { name: 'Arroz blanco de grano corto cocido 1⅓ tazas (260 g) Mídelo ya cocido' }).waitFor();
     igual(await p.getByText('533 kcal').count(), 1, 'total: 260 g de uno y 150 g de otro');
     const guardado = await p.evaluate(() => JSON.parse(localStorage.getItem('cb_mymenu_p6')));
     igual(guardado[comida + '_carbohidrato_rows'], [{ f: 'usda168930', p: 5 }, { f: 'f2', p: 3 }], 'lo guardado');
@@ -145,8 +145,8 @@ const pruebas = {
   async 'un importado en un menú enseña sus gramos, no "1¾ × onza"'(abrir) {
     const { p } = await abrir({ antes: () => { __T.plan_meal_options.push({ plan_meal_id: __T.plan_meals.find(m => m.patient_id === 'p6' && m.name === 'Comida').id, menu_id: 'm1', scale: 1, custom_items: null }); __T.menu_items.filter(i => i.menu_id === 'm1').forEach((i, n) => { if (!n) { i.food_id = 'usda171205'; i.qty = 150; } }); } });
     await abrirNutricion(p);
-    const renglon = p.getByText('Carne de res guisada', { exact: true }).locator('..');
-    igual((await renglon.innerText()).replace(/\s+/g, ' '), 'Carne de res guisada 150 g', 'renglón del menú');
+    const renglon = p.getByRole('button', { name: /^Cambiar Carne de res guisada/ });
+    igual((await renglon.innerText()).replace(/\s+/g, ' ').trim(), 'Carne de res guisada Pésala ya guisada 150 g', 'renglón del menú');
   },
 
   async 'coach: "Ajustar" propone los gramos correctos de un importado'(abrir) {
