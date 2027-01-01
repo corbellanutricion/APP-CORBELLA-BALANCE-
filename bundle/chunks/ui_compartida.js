@@ -2789,8 +2789,8 @@ function cbMultiplicarMedida(texto, veces) {
   if (Math.abs(veces - 1) < 0.02) return texto.trim().match(/^[a-z]/i) && !/^(un|una|medi[oa]|dos|tres|cuatro)\s/i.test(texto.trim()) ? '1 ' + texto.trim() : texto.trim();
   const cerca = pasos => Math.floor(real) + pasos.reduce((a, b) => Math.abs(b - real % 1) <= Math.abs(a - real % 1) + 1e-9 ? b : a);
   const tercios = [0, 1 / 4, 1 / 3, 1 / 2, 2 / 3, 3 / 4, 1];
-  // Hay tazas de ⅓; una pieza o una lata se parten en cuartos, y en tercios solo si el cuarto queda lejos.
-  let n = cerca(real >= 5 ? [0, 1 / 2, 1] : /^tazas?\b/i.test(leida[1]) ? tercios : [0, 1 / 4, 1 / 2, 3 / 4, 1]);
+  // Hay tazas de ⅓; una pieza o una lata se parten en cuartos, y en tercios si la medida ya viene así o el cuarto queda lejos.
+  let n = cerca(real >= 5 ? [0, 1 / 2, 1] : /^tazas?\b/i.test(leida[1]) || leida[0] % 0.25 > 0.01 ? tercios : [0, 1 / 4, 1 / 2, 3 / 4, 1]);
   if (real < 5 && Math.abs(n - real) > real * 0.1) n = cerca(tercios);
   if (n <= 0 || Math.abs(n - real) > real * 0.25) return null;
   const entero = Math.floor(n + 0.001), glifo = Object.keys(CB_FRACCION).find(k => Math.abs(CB_FRACCION[k] - (n - entero)) < 0.001) || '';

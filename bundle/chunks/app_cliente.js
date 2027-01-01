@@ -2599,8 +2599,12 @@ function ListaEquivalentes({ grupo, porciones, propios, menus, elegir, elegido }
     ojo.observe(fin.current);
     return () => ojo.disconnect();
   });
-  const palabras = cbSinAcentos(busca).split(/\s+/).filter(Boolean);
-  const lista = palabras.length ? [...primeros, ...demas].filter(f => palabras.every(w => cbSinAcentos(f.name).includes(w))) : demas;
+  // Se busca por el inicio de cada palabra: "ma" encuentra maíz y mango, no crema.
+  const palabras = cbSinAcentos(busca).split(/[^a-z0-9]+/).filter(Boolean);
+  const lista = palabras.length ? [...primeros, ...demas].filter(f => {
+    const n = ' ' + cbSinAcentos(f.name).replace(/[^a-z0-9]+/g, ' ');
+    return palabras.every(w => n.includes(' ' + w));
+  }) : demas;
   const fila = f => {
     const c = cbCantidadEquivalente(f, porciones);
     const marcado = !!elegir && f.id === elegido;
@@ -2618,7 +2622,7 @@ function ListaEquivalentes({ grupo, porciones, propios, menus, elegir, elegido }
   if (!propios) return aviso('Cargando…');
   return React.createElement("div", null, React.createElement("div", {
     style: { fontSize: 13.5, color: cbColors.zinc600, padding: '2px 0 10px' }
-  }, porciones === 1 ? 'Elige una. La cantidad ya es para tu porción.' : `Elige una. La cantidad ya es para tus ${porciones} porciones.`), primeros.map(fila), !abierto ? React.createElement(Btn, {
+  }, porciones === 1 ? 'Elige uno. Ya es tu porción.' : `Elige uno. Ya son tus ${porciones} porciones.`), primeros.map(fila), !abierto ? React.createElement(Btn, {
     variant: 'outline',
     onClick: () => setMas(true),
     style: { width: '100%', minHeight: 44, justifyContent: 'center', marginTop: 10 }
@@ -3472,7 +3476,7 @@ function CNutrition({
             style: { flex: 1, minWidth: 0, minHeight: 48, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, padding: '6px 12px', borderRadius: 12, border: '1px solid ' + cbColors.zinc200, background: cbColors.inputBg, color: f ? cbColors.zinc900 : cbColors.zinc600, fontFamily: 'inherit', fontSize: 15, textAlign: 'left', cursor: 'pointer' }
           }, /*#__PURE__*/React.createElement("span", { style: { minWidth: 0, overflowWrap: 'anywhere' } }, f ? f.name : g.cargando(r.f) ? "Cargando\u2026" : "Elige tu alimento", c ? /*#__PURE__*/React.createElement("span", {
             style: { display: 'block', fontSize: 13.5, color: cbColors.zinc600 }
-          }, c.medida ? /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("b", { style: { color: cbColors.zinc900 } }, c.medida), " (", c.g, " ", c.unidad, ")") : /*#__PURE__*/React.createElement("b", { style: { color: cbColors.zinc900 } }, c.g, " ", c.unidad)) : null), /*#__PURE__*/React.createElement(CbIcon, { name: 'abajo', size: 18 })), /*#__PURE__*/React.createElement("div", {
+          }, c.medida ? /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("b", { style: { color: cbColors.zinc900 } }, c.medida), " (" + c.g + "\xA0" + c.unidad + ")") : /*#__PURE__*/React.createElement("b", { style: { color: cbColors.zinc900 } }, c.g, " ", c.unidad)) : null), /*#__PURE__*/React.createElement(CbIcon, { name: 'abajo', size: 18 })), /*#__PURE__*/React.createElement("div", {
             style: { textAlign: 'center', fontSize: 12, color: cbColors.zinc600, flexShrink: 0 }
           }, /*#__PURE__*/React.createElement(NumInput, {
             value: r.p,
@@ -3483,7 +3487,7 @@ function CNutrition({
               ...x,
               p: e.target.value
             } : x)),
-            style: { display: 'block', width: 60, minHeight: 44, textAlign: 'center', fontSize: 16, padding: '5px 4px', marginBottom: 2 }
+            style: { display: 'block', width: 60, minHeight: 44, fontSize: 16, marginBottom: 2 }
           }), "porc."), g.rows.length > 1 ? /*#__PURE__*/React.createElement("button", {
             type: 'button',
             'aria-label': 'Quitar alimento',

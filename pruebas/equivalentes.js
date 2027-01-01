@@ -42,7 +42,7 @@ const pruebas = {
     const { p } = await abrir();
     await abrirNutricion(p);
     await grupo(p, 'Carbohidrato').click();
-    await p.getByText('La cantidad ya es para tus 8 porciones').waitFor();
+    await p.getByText('Elige uno. Ya son tus 8 porciones.').waitFor();
     igual(await filas(p, 'Carbohidrato'), ['Arroz Blanco Cocido 2⅔ tazas 400 g', 'Tortilla de maíz 8 piezas 240 g'], 'carbohidratos');
     await grupo(p, 'Proteína').click();
     // 3 equivalentes de atún son 90 g: casi una lata, no tres.
