@@ -2562,7 +2562,8 @@ function CHabits({
 
 /* ── Alimentos equivalentes de un grupo, con la cantidad ya multiplicada por sus porciones ──
    Primero hasta 30 del coach (los que más usa en sus menús). "Ver más alimentos" despliega los demás y los importados
-   de USDA que sí equivalen a su grupo, con buscador. Con `elegir`, cada renglón es un botón. */
+   de USDA que sí equivalen a su grupo, con buscador. Si el coach no tiene alimentos en el grupo (pasa en lácteo y
+   azúcar), los primeros 30 salen de los importados. Con `elegir`, cada renglón es un botón. */
 const EQ_PRIMEROS = 30;
 function ListaEquivalentes({ grupo, porciones, propios, menus, elegir, elegido }) {
   const [mas, setMas] = React.useState(false);
@@ -2570,7 +2571,7 @@ function ListaEquivalentes({ grupo, porciones, propios, menus, elegir, elegido }
   const [busca, setBusca] = React.useState('');
   const [tope, setTope] = React.useState(60);
   const fin = React.useRef(null);
-  const abierto = mas || !!propios && !propios.length; // sin alimentos del coach, se enseñan de una vez los demás
+  const abierto = mas || !!propios && !propios.some(cbGramosEquivalente); // ya hacen falta los importados
   const pedir = () => {
     setImportados(null);
     window.CBS.listFoodsImportados(grupo).then(setImportados);
@@ -2582,7 +2583,6 @@ function ListaEquivalentes({ grupo, porciones, propios, menus, elegir, elegido }
     const usos = {}, abc = (a, b) => CB_ORDEN_ES.compare(a.name || '', b.name || '');
     (menus || []).forEach(m => (m.items || []).forEach(it => { usos[it.foodId] = (usos[it.foodId] || 0) + 1; }));
     const delCoach = (propios || []).filter(cbGramosEquivalente);
-    const primeros = delCoach.slice().sort((a, b) => (usos[b.id] || 0) - (usos[a.id] || 0) || abc(a, b)).slice(0, EQ_PRIMEROS).sort(abc);
     const nombres = new Set(delCoach.map(f => cbSinAcentos(f.name)));
     const otros = (importados && importados.data || []).filter(f => {
       const n = cbSinAcentos(f.name);
@@ -2590,7 +2590,11 @@ function ListaEquivalentes({ grupo, porciones, propios, menus, elegir, elegido }
       nombres.add(n); // USDA repite nombres; con uno basta
       return true;
     });
-    return { primeros, demas: [...delCoach.filter(f => !primeros.includes(f)), ...otros].sort(abc) };
+    // En los importados el nombre corto suele ser el común: "Yogur griego" antes que "Yogur de vainilla, bajo en grasa…".
+    const candidatos = delCoach.length ? delCoach.slice().sort((a, b) => (usos[b.id] || 0) - (usos[a.id] || 0) || abc(a, b))
+      : otros.slice().sort((a, b) => a.name.length - b.name.length || abc(a, b));
+    const primeros = candidatos.slice(0, EQ_PRIMEROS).sort(abc);
+    return { primeros, demas: [...delCoach, ...otros].filter(f => !primeros.includes(f)).sort(abc) };
   }, [propios, menus, importados]);
   // Se pintan por partes conforme baja: en proteína son más de mil.
   React.useEffect(() => {
@@ -2622,22 +2626,22 @@ function ListaEquivalentes({ grupo, porciones, propios, menus, elegir, elegido }
   if (!propios) return aviso('Cargando…');
   return React.createElement("div", null, React.createElement("div", {
     style: { fontSize: 13.5, color: cbColors.zinc600, padding: '2px 0 10px' }
-  }, porciones === 1 ? 'Elige uno. Ya es tu porción.' : `Elige uno. Ya son tus ${porciones} porciones.`), primeros.map(fila), !abierto ? React.createElement(Btn, {
-    variant: 'outline',
-    onClick: () => setMas(true),
-    style: { width: '100%', minHeight: 44, justifyContent: 'center', marginTop: 10 }
-  }, "Ver más alimentos") : React.createElement(React.Fragment, null, primeros.length || importados && demas.length ? React.createElement(TextInput, {
+  }, porciones === 1 ? 'Elige uno. Ya es tu porción.' : `Elige uno. Ya son tus ${porciones} porciones.`), primeros.map(fila), mas ? React.createElement(React.Fragment, null, React.createElement(TextInput, {
     type: 'search',
     value: busca,
     onChange: e => setBusca(e.target.value),
     placeholder: 'Buscar alimento',
     'aria-label': 'Buscar alimento',
     style: { margin: '12px 0', minHeight: 44, fontSize: 16 }
-  }) : null, lista.slice(0, tope).map(fila), !importados ? aviso('Cargando más alimentos…') : importados.error ? aviso('No se pudieron cargar más alimentos. ', React.createElement(Btn, {
+  }), lista.slice(0, tope).map(fila)) : !abierto || demas.length ? React.createElement(Btn, {
+    variant: 'outline',
+    onClick: () => setMas(true),
+    style: { width: '100%', minHeight: 44, justifyContent: 'center', marginTop: 10 }
+  }, "Ver más alimentos") : null, !abierto ? null : !importados ? aviso('Cargando más alimentos…') : importados.error ? aviso('No se pudieron cargar más alimentos. ', React.createElement(Btn, {
     size: 'sm',
     variant: 'outline',
     onClick: pedir
-  }, "Reintentar")) : !lista.length ? aviso(palabras.length ? 'No hay alimentos con ese nombre en este grupo.' : primeros.length ? 'No hay más alimentos en este grupo.' : 'Pregúntale a tu coach qué opciones usar en este grupo.') : lista.length > tope ? React.createElement("div", { ref: fin, style: { height: 1 } }) : null));
+  }, "Reintentar")) : !primeros.length ? aviso('Pregúntale a tu coach qué opciones usar en este grupo.') : mas && !lista.length ? aviso(palabras.length ? 'No hay alimentos con ese nombre en este grupo.' : 'No hay más alimentos en este grupo.') : mas && lista.length > tope ? React.createElement("div", { ref: fin, style: { height: 1 } }) : null);
 }
 /* ── Nutrición ── */
 function CNutrition({

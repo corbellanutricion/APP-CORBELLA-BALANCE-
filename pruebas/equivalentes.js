@@ -83,6 +83,22 @@ const pruebas = {
     igual((await filas(p, 'Carbohidrato')).length, 2 + 40 + 1100 + 2, 'todas');
   },
 
+  async 'un grupo donde el coach no tiene alimentos también abre con 30, los de nombre más corto'(abrir) {
+    const { p } = await abrir();
+    await p.evaluate(() => {
+      const base = { category: 'lacteo', kcal: 50, protein: 5, carbs: 6, fat: .5, base_unit: 'g', household_measure: 'taza', household_measure_g: 245, portion_g: 245 };
+      for (let i = 0; i < 90; i++) __T.foods.push({ ...base, id: 'usda6' + i, name: (i % 3 ? 'Bebida láctea con sabor, fortificada ' : 'Yogur ') + String(i).padStart(2, '0'), usda_fdc_id: 600000 + i });
+    });
+    await abrirNutricion(p);
+    await grupo(p, 'Lácteo').click();
+    await p.getByText('Yogur 00').waitFor();
+    const primeras = await filas(p, 'Lácteo');
+    igual([primeras.length, primeras.every(t => /^Yogur/.test(t))], [30, true], 'primeras opciones');
+    await verMas(p);
+    await p.getByPlaceholder('Buscar alimento').fill('sabor 89');
+    await p.getByText('Bebida láctea con sabor, fortificada 89').waitFor();
+  },
+
   async 'si no cargan los demás se avisa y se puede reintentar; un grupo vacío lo dice'(abrir) {
     const { p } = await abrir();
     await p.evaluate(() => { window.__buena = CBS._foodsQuery; CBS._foodsQuery = async () => ({ data: [], error: 'sin conexión' }); });

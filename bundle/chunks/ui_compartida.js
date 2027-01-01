@@ -2702,14 +2702,17 @@ function DishIcon({
    En los alimentos importados de USDA, portion_g es lo que pesa su medida casera (1 taza de arroz = 158 g), no 1
    equivalente (53 g). Para esos, 1 equivalente se calcula con el macro principal de su grupo. En los que capturó el
    coach, y en un importado al que él ya le cambió la porción, se respeta lo que escribió. */
-const CB_EQ = { // macro principal del grupo, gramos de ese macro y kcal en 1 equivalente
-  carbohidrato: ['carbs', 15, 70],
-  proteina: ['protein', 7, 55],
-  lacteo: ['protein', 9, 95],
-  grasa: ['fat', 5, 45],
-  verdura: ['carbs', 4, 25],
-  fruta: ['carbs', 15, 60],
-  azucar: ['carbs', 10, 40]
+// Macro principal del grupo, gramos de ese macro en 1 equivalente, sus kcal y hasta cuántas kcal se acepta. El tope va
+// cerca de la mitad entre dos subgrupos del SMAE: cereal sin grasa (70) y con grasa (115); carne de moderado (75) y alto aporte
+// (100); leche semidescremada (110) y entera (150); azúcar sin grasa (40) y con grasa (85).
+const CB_EQ = {
+  carbohidrato: ['carbs', 15, 70, 95],
+  proteina: ['protein', 7, 55, 87],
+  lacteo: ['protein', 9, 95, 130],
+  grasa: ['fat', 5, 45, 80],
+  verdura: ['carbs', 4, 25, 50],
+  fruta: ['carbs', 15, 60, 85],
+  azucar: ['carbs', 10, 40, 65]
 };
 const cbSinAcentos = t => String(t || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
 const cbEsImportado = f => /^usda\d/.test(f && f.id || '');
@@ -2730,13 +2733,13 @@ function cbGramosEquivalente(f) {
   // Si una pieza entera queda a menos de 12% de la cuenta, se usa la pieza: 1 huevo (50 g) y no 56 g de huevo.
   return Math.abs(medida - g) <= g * 0.12 && cbMedidaConfiable(f) ? medida : g;
 }
-// ¿Sirve como equivalente de su grupo? Con la porción calculada no debe pasar por más de 25 kcal a la del grupo (fuera
-// frituras, tocino, pan dulce) ni pedir más de 400 g. Lo que capturó el coach siempre sirve: él ya lo decidió.
+// ¿Sirve como equivalente de su grupo? Con la porción calculada no debe pasar del tope de kcal (fuera frituras, tocino,
+// pan dulce, leche entera) ni pedir más de 400 g. Lo que capturó el coach siempre sirve: él ya lo decidió.
 function cbEquivale(f) {
   const g = cbGramosEquivalente(f);
   if (!g || !cbEsImportado(f)) return !!g;
   const eq = CB_EQ[cbSinAcentos(f.category)];
-  return !!eq && g <= 400 && f.kcal * g / 100 <= eq[2] + 25;
+  return !!eq && g <= 400 && f.kcal * g / 100 <= eq[3];
 }
 // Gramos que se le proponen al coach para n porciones. Si el alimento no equivale a su grupo se va por calorías: 3
 // porciones de proteína en tocino serían 320 kcal; por calorías son 30 g.
