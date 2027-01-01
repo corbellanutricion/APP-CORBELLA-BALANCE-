@@ -4993,12 +4993,12 @@ const parchesDeCarga = (program, semana, exId, kg) => {
     const es = d.done || dias[d.dayIndex] ? [] : d.exercises.filter(e => e.exerciseId === exId && e.section !== 'calentamiento' && e.section !== 'enfriamiento');
     if (!es.length) return;
     dias[d.dayIndex] = true;
-    es.forEach(e => out.push({ id: e.id, patch: { weight_ref: kg }, donde: d.name + ', semana ' + w.week }));
+    es.forEach(e => out.push({ id: e.id, patch: { weight_ref: kg, notes: ponerNota(e.notes, NOTA_PESO, true) }, donde: d.name + ', semana ' + w.week }));
   }));
   return out;
 };
-// Ya trae peso puesto por el coach: la próxima sesión pendiente pide algo distinto de lo último que levantó
-const cargaPuesta = (program, semana, exId, kg) => { const p = parchesDeCarga(program, semana, exId, 0)[0]; const e = p && program.weeks.flatMap(w => w.days).flatMap(d => d.exercises).find(z => z.id === p.id); return e && Number(e.weightRef) > kg ? Number(e.weightRef) : null; };
+// El coach ya le puso peso a la próxima sesión pendiente: no se le vuelve a proponer.
+const cargaPuesta = (program, semana, exId) => { const p = parchesDeCarga(program, semana, exId, 0)[0]; return !!p && program.weeks.some(w => w.days.some(d => d.exercises.some(e => e.id === p.id && pesoDelCoach(e)))); };
 // Sin avanzar: sus últimas 3 sesiones no pasaron por más de 1% de la mejor marca que ya traía (Epley, mismo 1% que usa el aviso de fase)
 const estancadosDe = (program, logs) => {
   const ej = {};
@@ -5455,7 +5455,7 @@ function DTAnaliticaSupa({
     text: 'Sin alertas esta semana -- adherencia, carga y tonelaje se ven estables.'
   });
   const h = React.createElement;
-  const porSubir = overloadReady.filter(o => o.kg > 0 && !cargaPuesta(program, curWeek, o.id, o.kg));
+  const porSubir = overloadReady.filter(o => o.kg > 0 && !cargaPuesta(program, curWeek, o.id));
   const quietos = estancadosDe(program, logs);
   const AUTO = /^(Ocupado: hizo|Me faltó tiempo|Falta de tiempo|Sin tiempo)/;
   const dichos = logs.filter(l => l.notes && l.date >= CB.addDays(CB.TODAY, -28)).map(l => ({ l, t: l.notes.split('\n').filter(z => z.trim() && !AUTO.test(z.trim())).join(' ') })).filter(z => z.t).slice(0, 4);
@@ -8470,7 +8470,7 @@ const revisarPor = (ex, group, activas) => {
 /* ── Edición rápida del programa ── */
 const filaEjercicio = (dx, dayId, patientId, coachId, sort) => ({
   program_day_id: dayId, patient_id: patientId, coach_id: coachId, exercise_id: dx.exerciseId, sets: dx.sets, reps: dx.reps, rir: dx.rir,
-  target_rpe: dx.targetRpe || null, load: dx.load, rest_sec: dx.restSec, weight_ref: null, notes: sinNotaDescarga(dx.notes), sort, // el peso sale de lo último que se levantó
+  target_rpe: dx.targetRpe || null, load: dx.load, rest_sec: dx.restSec, weight_ref: null, notes: notaAlCopiar(dx.notes), sort, // el peso sale de lo último que se levantó
   section: dx.section || 'principal', pillar: dx.pillar || null, duration_min: dx.durationMin || null, role: dx.role || null,
   energy_system: dx.energySystem || null, energy_quality: dx.energyQuality || null, velocity_zone: dx.velocityZone || null, zone_level: dx.zoneLevel || null,
   interval_rounds: dx.intervalRounds || null, interval_work_sec: dx.intervalWorkSec || null, interval_rest_sec: dx.intervalRestSec || null,
@@ -8789,10 +8789,9 @@ function ProgramEditorSupa({
       const c = sAntes.length ? comparaSeries(s, sAntes) : null, rir = s.map(z => z.rir).filter(z => z != null);
       return renglon('Hizo:', textoSeries(s), h(React.Fragment, null, rir.length ? h("span", { style: { color: cbColors.zinc600, marginRight: 8 } }, ' · RIR ' + Math.min(...rir)) : ' ', c ? h("span", { style: { display: 'inline-block', color: c.subio ? cbColors.ok700 : cbColors.zinc600, fontWeight: c.subio ? 700 : 400 } }, c.subio ? c.dKg > 0 ? 'Subió ' + c.dKg + ' kg' : 'Subió ' + c.dReps + (c.dReps === 1 ? ' repetición' : ' repeticiones') : (c.igual ? 'Igual que la semana ' : 'Menos que la semana ') + antes.week_number) : null));
     }
-    if (!sAntes.length) return null;
-    const top = Math.max(0, ...sAntes.map(z => z.kg || 0)), listo = listos[dx.exerciseId], puesto = Number(dx.weightRef) > 0 && !program.weeks.some(w => w.week !== week && w.days.some(d => d.dayIndex === day.dayIndex && d.exercises.some(e => e.exerciseId === dx.exerciseId && Number(e.weightRef) === Number(dx.weightRef)))) ? Number(dx.weightRef) : null;
-    return h(React.Fragment, null, renglon('Semana ' + antes.week_number + ':', textoSeries(sAntes)),
-      puesto && puesto !== top ? renglon('Esta semana sale con', puesto + ' kg') : listo ? h("div", { style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, marginTop: 6 } }, h("span", { style: { fontSize: 13, fontWeight: 700, color: cbColors.ok700 } }, 'Listo para subir'), h(PesoNuevo, { key: dx.id + listo.top, kg: listo.top, busy, onSubir: kg => subirPeso(dx, kg) })) : null);
+    const puesto = pesoDelCoach(dx), listo = listos[dx.exerciseId];
+    return h(React.Fragment, null, sAntes.length ? renglon('Semana ' + antes.week_number + ':', textoSeries(sAntes)) : null,
+      puesto ? renglon('Esta semana sale con', puesto + ' kg') : listo ? h("div", { style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, marginTop: 6 } }, h("span", { style: { fontSize: 13, fontWeight: 700, color: cbColors.ok700 } }, 'Listo para subir'), h(PesoNuevo, { key: dx.id + listo.top, kg: listo.top, busy, onSubir: kg => subirPeso(dx, kg) })) : null);
   };
   const macroFase = verCompetencias ? wk.macroFase : null;
   const plannedGroupsFor = day => {
@@ -9042,10 +9041,15 @@ function ProgramEditorSupa({
     setBulkPillar(null);
     onChanged();
   };
+  // suyo: el peso lo puso el coach. La marca vive en las notas, pero en el editor no se ve.
+  const editar = (day, dx) => {
+    setShowAll(false);
+    setEditEx({ dayId: day.id, dayIndex: day.dayIndex, suyo: !!pesoDelCoach(dx), dx: { ...dx, notes: ponerNota(dx.notes, NOTA_PESO, false) } });
+  };
   const save = async () => {
     setErr('');
     setBusy(true);
-    const res = await window.CBS.saveProgramExercise(editEx.dayId, client.id, coachId, editEx.dx);
+    const res = await window.CBS.saveProgramExercise(editEx.dayId, client.id, coachId, { ...editEx.dx, notes: ponerNota(editEx.dx.notes, NOTA_PESO, !!editEx.suyo && Number(editEx.dx.weightRef) > 0) });
     setBusy(false);
     if (res.error) {
       setErr(res.error);
@@ -9132,7 +9136,7 @@ function ProgramEditorSupa({
       load: dx.load,
       restSec: dx.restSec,
       weightRef: null,
-      notes: sinNotaDescarga(dx.notes),
+      notes: notaAlCopiar(dx.notes),
       section: dx.section,
       pillar: dx.pillar,
       durationMin: dx.durationMin,
@@ -9179,7 +9183,7 @@ function ProgramEditorSupa({
         load: dx.load,
         restSec: dx.restSec,
         weightRef: null,
-        notes: sinNotaDescarga(dx.notes),
+        notes: notaAlCopiar(dx.notes),
         section: dx.section,
         pillar: dx.pillar,
         durationMin: dx.durationMin,
@@ -9734,16 +9738,8 @@ function ProgramEditorSupa({
         gap: 4
       }
     }, /*#__PURE__*/React.createElement("button", {
-      onClick: () => {
-        setShowAll(false);
-        setEditEx({
-          dayId: day.id,
-          dayIndex: day.dayIndex,
-          dx: {
-            ...dx
-          }
-        });
-      },
+      'aria-label': 'Editar ' + dx.name,
+      onClick: () => editar(day, dx),
       style: {
         border: 'none',
         background: 'none',
@@ -9916,16 +9912,8 @@ function ProgramEditorSupa({
         fontSize: 14
       }
     }, "\u2193"), /*#__PURE__*/React.createElement("button", {
-      onClick: () => {
-        setShowAll(false);
-        setEditEx({
-          dayId: day.id,
-          dayIndex: day.dayIndex,
-          dx: {
-            ...dx
-          }
-        });
-      },
+      'aria-label': 'Editar ' + dx.name,
+      onClick: () => editar(day, dx),
       style: {
         border: 'none',
         background: 'none',
@@ -9991,16 +9979,8 @@ function ProgramEditorSupa({
         gap: 4
       }
     }, /*#__PURE__*/React.createElement("button", {
-      onClick: () => {
-        setShowAll(false);
-        setEditEx({
-          dayId: day.id,
-          dayIndex: day.dayIndex,
-          dx: {
-            ...dx
-          }
-        });
-      },
+      'aria-label': 'Editar ' + dx.name,
+      onClick: () => editar(day, dx),
       style: {
         border: 'none',
         background: 'none',
@@ -10102,9 +10082,11 @@ function ProgramEditorSupa({
       const _l = loadOf(_x);
       setEditEx({
         ...editEx,
+        suyo: false,
         dx: {
           ...editEx.dx,
           exerciseId: e.target.value,
+          weightRef: '', // el peso era del otro ejercicio
           load: _l,
           reps: LOAD_PRESET[_l].reps,
           rir: LOAD_PRESET[_l].rir,
@@ -10487,7 +10469,7 @@ function ProgramEditorSupa({
       style: { color: cbColors.zinc400 }
     }, "Este paciente a\xFAn no tiene e1RM registrado para este ejercicio -- registra al menos una sesi\xF3n para poder sugerir un peso."), sugKg != null ? /*#__PURE__*/React.createElement("button", {
       type: "button",
-      onClick: () => setEditEx({ ...editEx, dx: { ...editEx.dx, sets: weekData.sets, reps: String(weekData.reps), weightRef: sugKg } }),
+      onClick: () => setEditEx({ ...editEx, suyo: true, dx: { ...editEx.dx, sets: weekData.sets, reps: String(weekData.reps), weightRef: sugKg } }),
       style: { border: 'none', background: 'none', color: cbColors.emerald700, fontSize: 11.5, fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit', padding: 0, marginTop: 4 }
     }, "Usar esta sugerencia (" + weekData.sets + "\xD7" + weekData.reps + " @ " + sugKg + " kg)") : null)) : null);
   })() : null, /*#__PURE__*/React.createElement(Field, {
@@ -10570,12 +10552,13 @@ function ProgramEditorSupa({
     value: editEx.dx.weightRef ?? '',
     onChange: e => setEditEx({
       ...editEx,
+      suyo: true,
       dx: {
         ...editEx.dx,
         weightRef: e.target.value
       }
     })
-  })), /*#__PURE__*/React.createElement(Field, {
+  }), React.createElement("div", { style: { fontSize: 12.5, color: cbColors.zinc600, lineHeight: 1.4, marginTop: 5 } }, editEx.suyo && Number(editEx.dx.weightRef) > 0 ? 'Le sale este peso.' : 'Si no la cambias, le sale lo último que levantó.')), /*#__PURE__*/React.createElement(Field, {
     label: "Tipo de serie / técnica",
     style: {
       gridColumn: '1/-1'

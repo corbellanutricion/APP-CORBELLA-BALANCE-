@@ -673,15 +673,17 @@
         const baja = l => fase[l.program_id + l.week_number] === 'descarga' ? 1 : 0;
         const lugar = l => l.program_id !== program.id ? 2 : dia[l.program_day_id] === day.dayIndex && l.week_number < week ? 0 : 1;
         previos.sort((a, b) => baja(a) - baja(b) || lugar(a) - lugar(b) || (a.program_id === program.id && b.program_id === program.id ? b.week_number - a.week_number : 0) || (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
+        const topes = {}; // el peso más alto de cada sesión leída: con eso se reconoce un plan que solo es copia de una ya hecha
         // De 30 en 30 sesiones: la base entrega 1000 filas como máximo por consulta.
         for (let i = 0; i < previos.length && Object.keys(out).length < ids.length; i += 30) {
           const grupo = previos.slice(i, i + 30);
           const { data: sets, error: e2 } = await window.CB_SUPA.from('set_logs').select('workout_log_id, exercise_id, set_number, weight_kg, reps, rir').eq('patient_id', patientId).in('workout_log_id', grupo.map(l => l.id)).in('exercise_id', ids);
           if (e2) break;
           grupo.forEach(l => ids.forEach(id => {
-            if (out[id]) return;
             const series = (sets || []).filter(s => s.workout_log_id === l.id && s.exercise_id === id && (s.reps != null || s.weight_kg != null)).sort((a, b) => a.set_number - b.set_number).map(s => ({ n: s.set_number, kg: s.weight_kg == null ? null : Number(s.weight_kg), reps: s.reps, rir: s.rir }));
-            if (series.length) out[id] = { fecha: l.date, semana: l.week_number, mismoPrograma: l.program_id === program.id, descarga: !!baja(l), series };
+            if (!series.length) return;
+            (topes[id] = topes[id] || {})[l.id] = Math.max(0, ...series.map(s => s.kg || 0));
+            if (!out[id]) out[id] = { fecha: l.date, semana: l.week_number, mismoPrograma: l.program_id === program.id, descarga: !!baja(l), topes: topes[id], series };
           }));
         }
         return out;
@@ -1641,7 +1643,7 @@
             const newRows = [];
             days.forEach(nd => {
               (exByDayIndex[nd.day_index] || []).forEach(e => {
-                newRows.push({ program_day_id: nd.id, patient_id: patientId, coach_id: coachId, exercise_id: e.exercise_id, sets: e.sets, reps: e.reps, rir: e.rir, target_rpe: e.target_rpe, load: e.load, rest_sec: e.rest_sec, weight_ref: null, notes: (e.notes || '').replace(/\s*descarga: \d+% menos de peso\.?/i, '').trim(), sort: e.sort, section: e.section || 'principal', pillar: e.pillar || null, duration_min: e.duration_min || null, role: e.role || null, energy_system: e.energy_system || null, energy_quality: e.energy_quality || null, interval_rounds: e.interval_rounds || null, interval_work_sec: e.interval_work_sec || null, interval_rest_sec: e.interval_rest_sec || null, combo_type: e.combo_type || 'normal', combo_group: e.combo_group || null, velocity_zone: e.velocity_zone || null, zone_level: e.zone_level || null, technique: e.technique || null, technique_pause_sec: e.technique_pause_sec || null, technique_rounds: e.technique_rounds || null, technique_mini_reps: e.technique_mini_reps || null, technique_drop_pct: e.technique_drop_pct || null });
+                newRows.push({ program_day_id: nd.id, patient_id: patientId, coach_id: coachId, exercise_id: e.exercise_id, sets: e.sets, reps: e.reps, rir: e.rir, target_rpe: e.target_rpe, load: e.load, rest_sec: e.rest_sec, weight_ref: null, notes: (e.notes || '').replace(/\s*(descarga: \d+% menos de peso|peso puesto por tu coach)\.?/gi, '').trim(), sort: e.sort, section: e.section || 'principal', pillar: e.pillar || null, duration_min: e.duration_min || null, role: e.role || null, energy_system: e.energy_system || null, energy_quality: e.energy_quality || null, interval_rounds: e.interval_rounds || null, interval_work_sec: e.interval_work_sec || null, interval_rest_sec: e.interval_rest_sec || null, combo_type: e.combo_type || 'normal', combo_group: e.combo_group || null, velocity_zone: e.velocity_zone || null, zone_level: e.zone_level || null, technique: e.technique || null, technique_pause_sec: e.technique_pause_sec || null, technique_rounds: e.technique_rounds || null, technique_mini_reps: e.technique_mini_reps || null, technique_drop_pct: e.technique_drop_pct || null });
               });
             });
             if (newRows.length) { const { error: e4 } = await window.CB_SUPA.from('program_exercises').insert(newRows); if (e4) return { error: 'Programa creado, pero no se pudieron copiar los ejercicios: ' + e4.message, programId: prog.id }; }

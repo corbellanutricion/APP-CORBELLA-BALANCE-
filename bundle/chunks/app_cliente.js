@@ -4382,7 +4382,7 @@ function CTraining({
         color: cbColors.zinc600,
         marginTop: 2
       }
-    }, dx.pillar === 'sistemas_energeticos' ? energySummaryCB(dx) + (dx.notes ? ' · ' + dx.notes : '') : [dx.sets, dx.sets === 1 ? " serie de " : " series de ", dx.reps, ['movilidad', 'activacion', 'core', 'balance'].includes(dx.pillar) ? '' : ', RIR ' + dx.rir, dx.targetRpe ? ', RPE ' + dx.targetRpe : '', dx.restSec ? ", descanso " + dx.restSec + " s" : '', dx.notes ? '. ' + dx.notes : '']), dx.technique ? /*#__PURE__*/React.createElement("div", {
+    }, dx.pillar === 'sistemas_energeticos' ? energySummaryCB(dx) + (dx.notes ? ' · ' + dx.notes : '') : [dx.sets, dx.sets === 1 ? " serie de " : " series de ", dx.reps, ['movilidad', 'activacion', 'core', 'balance'].includes(dx.pillar) ? '' : ', RIR ' + dx.rir, dx.targetRpe ? ', RPE ' + dx.targetRpe : '', dx.restSec ? ", descanso " + dx.restSec + " s" : '', pesoDelCoach(dx) && !day.done ? '. Tu coach puso ' + pesoEn(pesoDelCoach(dx), unidadDe(client.id, dx.exerciseId)) + ' ' + unidadDe(client.id, dx.exerciseId) : '', ponerNota(dx.notes, NOTA_PESO, false) ? '. ' + ponerNota(dx.notes, NOTA_PESO, false) : '']), dx.technique ? /*#__PURE__*/React.createElement("div", {
       style: {
         fontSize: 13,
         color: cbColors.amber700,
@@ -4723,7 +4723,8 @@ function useDescanso() {
   const faltan = d ? Math.ceil((d.endsAt - ahora) / 1000) : 0;
   React.useEffect(() => {
     if (!d) return;
-    const ver = () => setAhora(Date.now()), id = setInterval(ver, 250);
+    const seg = t => Math.ceil((d.endsAt - t) / 1000);
+    const ver = () => setAhora(a => seg(a) === seg(Date.now()) ? a : Date.now()), id = setInterval(ver, 250); // solo repinta cuando cambia el segundo
     document.addEventListener('visibilitychange', ver);
     return () => { clearInterval(id); document.removeEventListener('visibilitychange', ver); };
   }, [d && d.endsAt]);
@@ -4743,6 +4744,29 @@ function useDescanso() {
     if (faltan < -7 && Date.now() - (d.visto || (d.visto = Date.now())) > 7000) pon(null);
   }, [d, faltan]);
   return { d, faltan, empieza: (secs, extra) => { cbEnsureAudio(); pon({ endsAt: Date.now() + secs * 1000, max: secs, ...extra }); }, mueve: n => d && pon({ ...d, endsAt: Math.max(Date.now(), d.endsAt) + n * 1000, max: Math.max(5, d.max + n) }), anota: x => d && pon({ ...d, ...x }), quita: () => pon(null) };
+}
+// El plan del ejercicio para quien no sabe de entrenamiento; las siglas van entre paréntesis para quien sí.
+const planEnPalabras = dx => {
+  const r = rangoReps(dx.reps), rir = ['movilidad', 'activacion', 'core', 'balance'].includes(dx.pillar) || dx.rir == null || dx.rir === '' ? null : Number(dx.rir);
+  return { series: dx.sets + (dx.sets === 1 ? ' serie' : ' series') + (r ? ' de ' + (r[0] === r[1] ? r[0] : r[0] + ' a ' + r[1]) + (r[1] === 1 ? ' repetición' : ' repeticiones') : dx.reps ? ' de ' + dx.reps : ''),
+    como: [rir == null ? '' : rir === 0 ? 'Llega hasta donde ya no puedas más (RIR\u00a00).' : 'Termina cuando todavía puedas hacer ' + rir + ' más (RIR\u00a0' + rir + ').', dx.targetRpe ? 'Esfuerzo ' + dx.targetRpe + ' de 10 (RPE\u00a0' + dx.targetRpe + ').' : ''].filter(Boolean).join(' ') };
+};
+// "30 seg", "1:30" o "20 m" no se cuentan en repeticiones: esas series se marcan con el círculo. "10 (3 seg abajo)" sí se cuenta.
+const esTiempoReps = reps => /^\D{0,6}\d+(:\d\d|(\s*(-|–|a)\s*\d+)?\s*(s|seg\w*|min\w*|m|mts?|metros?|km|["'″′])(?![a-záéíóúñ]))/i.test(String(reps || ''));
+// Diez números seguidos: los del plan y los de la vez pasada, con espacio a los lados. Son los mismos en todo el ejercicio, para no andar buscándolos.
+const numerosReps = (reps, previa) => {
+  const plan = (String(reps || '').replace(/\(.*?\)/g, '').match(/\d+/g) || []).map(Number).filter(n => n > 0 && n <= 120), antes = (previa ? previa.series : []).map(s => s.reps).filter(n => n > 0 && n <= 120);
+  const base = plan.length ? plan : antes.length ? antes : [10], todo = base.concat(antes), ancho = l => Math.max(...l) - Math.min(...l) + 1;
+  const l = ancho(todo) <= 9 ? todo : base, total = Math.min(20, Math.max(10, Math.ceil((ancho(l) + 1) / 5) * 5));
+  const desde = Math.max(1, Math.min(...l) - Math.floor((total - ancho(l)) / 2));
+  return Array.from({ length: total }, (_, i) => desde + i);
+};
+/* El paciente dice cuántas hizo con un toque. Ningún número va resaltado: la app no contesta por él. */
+function CuantasHiciste({ serie, ejercicio, numeros, falta, oscuro, onElegir }) {
+  const h = React.createElement, borde = oscuro ? '#475569' : cbColors.zinc200;
+  return h("div", { role: 'group', 'aria-label': 'Repeticiones de la serie ' + serie + ' de ' + ejercicio, style: { gridColumn: '1/-1', background: oscuro ? '#0F172A' : cbColors.zinc50, borderRadius: 14, padding: '10px 10px 12px', margin: '2px 0 6px' } },
+    h("div", { role: falta ? 'status' : undefined, style: { fontSize: 15, fontWeight: 700, lineHeight: 1.35, margin: '0 2px 8px', color: oscuro ? '#fff' : cbColors.zinc900 } }, falta ? 'Toca cuántas hiciste y la serie ' + serie + ' se marca sola.' : '¿Cuántas hiciste en la serie ' + serie + '?'),
+    h("div", { style: { display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: 6 } }, numeros.map(n => h("button", { key: n, type: 'button', 'aria-label': n + (n === 1 ? ' repetición' : ' repeticiones'), onClick: () => onElegir(n), style: { minHeight: 48, padding: 0, borderRadius: 12, border: '1px solid ' + borde, background: oscuro ? '#1E293B' : cbColors.cardBg, color: oscuro ? '#fff' : cbColors.zinc900, fontFamily: 'inherit', fontSize: 18, fontWeight: 700, cursor: 'pointer', touchAction: 'manipulation' } }, n))));
 }
 function BarraDescanso({ descanso, sigue, rir, onRir }) {
   const h = React.createElement, { d, faltan } = descanso, fin = faltan <= 0;
@@ -4835,17 +4859,27 @@ function SessionLoggerSupa({
   const descargaDe = dx => faseSemana === 'descarga' && !esAsistido(dx.name) ? pctDescarga(dx.notes) : 0;
   // Lo que hizo la vez pasada en cada ejercicio: { [exercise_id]: { fecha, series: [{n, kg, reps, rir}] } }
   const [previas, setPrevias] = React.useState({});
-  /* El peso que trae el programa solo manda si lo puso el coach para ESTA semana. Si otra semana trae el mismo, es una
-     copia ("Copiar a las semanas siguientes", programa anterior) y vale más lo que de verdad se levantó. */
-  const pesoDelCoach = (dx, previa) => {
-    if (!(Number(dx.weightRef) > 0)) return null;
-    const repetido = (program.weeks || []).some(w => w.week !== week && w.days.some(d => d.dayIndex === dayBase.dayIndex && d.exercises.some(e => e.exerciseId === dx.exerciseId && Number(e.weightRef) === Number(dx.weightRef))));
-    return previa && repetido ? null : Number(dx.weightRef);
+  const yaGuardadas = React.useRef({}); // ejercicios con series de hoy en la base: al cerrar, el peso del plan pasa a ser lo que hizo
+  /* El peso que puso el coach (lleva su marca) manda siempre, más alto o más bajo. Los programas de antes no la traen y en ese campo caía lo que
+     se levantó, que las copias arrastraban: si la sesión trae los pesos de otra (del plan o ya hecha), es copia y vale más lo último. */
+  const pesoDelPlan = (dx, prev) => {
+    const kg = Number(dx.weightRef);
+    if (!(kg > 0) || yaGuardadas.current[dx.id]) return null;
+    if (pesoDelCoach(dx) || !prev[dx.exerciseId]) return kg;
+    if (pctDescarga(dx.notes) && faseSemana !== 'descarga') return null;
+    const sinMarca = day.exercises.filter(e => Number(e.weightRef) > 0 && !pesoDelCoach(e)), hechas = {};
+    Object.entries(prev).forEach(([ex, p]) => Object.entries(p.topes || {}).forEach(([log, top]) => { (hechas[log] = hechas[log] || {})[ex] = top; }));
+    const otras = (program.weeks || []).filter(w => w.week !== week).flatMap(w => w.days.filter(d => d.dayIndex === dayBase.dayIndex)).map(d => Object.fromEntries(d.exercises.map(e => [e.exerciseId, Number(e.weightRef)])));
+    const copia = otras.concat(Object.values(hechas)).some(o => o[dx.exerciseId] === kg && sinMarca.filter(e => o[e.exerciseId] === Number(e.weightRef)).length >= Math.max(2, sinMarca.length * 0.6));
+    return copia ? null : kg;
   };
   const serieDe = (previa, n) => previa && (previa.series.find(x => x.n === n) || previa.series[previa.series.length - 1]) || null;
-  const pesoSugerido = (dx, n, prev) => {
-    const delCoach = pesoDelCoach(dx, prev[dx.exerciseId]);
-    if (delCoach) return delCoach;
+  const pesoSugerido = (dx, n, prev, filas) => {
+    // Hoy ya cargó algo distinto de la vez pasada: sigue con eso
+    const hecha = filas.filter(r => r.done && r.setNumber < n && Number(r.weightKg) > 0).pop(), antes = hecha && serieDe(prev[dx.exerciseId], hecha.setNumber);
+    if (hecha && !(antes && antes.kg === Number(hecha.weightKg))) return hecha.weightKg;
+    const delPlan = pesoDelPlan(dx, prev);
+    if (delPlan) return delPlan;
     const x = serieDe(prev[dx.exerciseId], n);
     if (!x || !(x.kg > 0)) return '';
     // En descarga se sugiere ya con la rebaja que pidió el coach
@@ -4854,7 +4888,7 @@ function SessionLoggerSupa({
   // Solo llena renglones que nadie ha tocado: lo que ya escribió el paciente no se cambia nunca.
   const conPesos = (filas, prev) => Object.fromEntries(Object.entries(filas).map(([id, l]) => {
     const dx = day.exercises.find(e => e.id === id);
-    return [id, dx ? l.map(r => r.done || r.typed || r.otro || r.weightKg !== '' && r.weightKg != null ? r : { ...r, weightKg: pesoSugerido(dx, r.setNumber, prev) }) : l];
+    return [id, dx ? l.map(r => r.done || r.typed || r.otro || r.weightKg !== '' && r.weightKg != null ? r : { ...r, weightKg: pesoSugerido(dx, r.setNumber, prev, l) }) : l];
   }));
   const [loading, setLoading] = React.useState(true);
   const [sessionRpe, setSessionRpe] = React.useState('');
@@ -4962,6 +4996,7 @@ function SessionLoggerSupa({
   const orphanSets = React.useRef([]);
   React.useEffect(() => {
     orphanSets.current = [];
+    yaGuardadas.current = {};
     const init = {};
     day.exercises.filter(dx => dx.section !== 'calentamiento' && dx.section !== 'enfriamiento').forEach(dx => {
       init[dx.id] = Array.from({
@@ -5035,6 +5070,7 @@ function SessionLoggerSupa({
           init[dx.id] = init[dx.id].map(r => {
             const saved = mine.filter(m => m.set_number === r.setNumber)[nth];
             if (saved) used.add(saved);
+            if (saved) yaGuardadas.current[dx.id] = true;
             return saved ? {
               setNumber: r.setNumber,
               weightKg: saved.weight_kg ?? '',
@@ -5163,11 +5199,18 @@ function SessionLoggerSupa({
       window.removeEventListener('pagehide', onHide);
     };
   }, [rows, sessionRpe, durationMin, notes, cardioMin, cardioRpe]);
+  // Cambiar el peso de una serie lo pasa a las de abajo que iban a salir con el mismo y nadie ha tocado.
+  const siguenIgual = React.useRef(null);
+  const alTocarPeso = (dxId, idx) => {
+    const v = r => String(r.weightKg ?? ''), l = rows[dxId];
+    siguenIgual.current = { serie: dxId + idx, n: l.filter((r, j) => j > idx && !r.done && !r.typed && !r.otro && v(r) === v(l[idx])).map(r => r.setNumber) };
+  };
   const setCell = (dxId, idx, field, value) => {
     if (value && (field === 'reps' || field === 'done')) marcarHora();
+    const copian = field === 'weightKg' && (siguenIgual.current || {}).serie === dxId + idx ? siguenIgual.current.n : [];
     setRows({
       ...rows,
-      [dxId]: rows[dxId].map((r, i) => i === idx ? {
+      [dxId]: rows[dxId].map((r, i) => copian.includes(r.setNumber) && !r.done ? { ...r, weightKg: value } : i === idx ? {
         ...r,
         [field]: value,
         // Escribir las reps ya dice que la serie se hizo: se marca sola.
@@ -5182,34 +5225,67 @@ function SessionLoggerSupa({
     });
     dirty.current = true;
   };
-  // En gris va lo de la vez pasada; si hoy toca más peso, o es la primera vez, el número más bajo del plan.
-  const repsEnGris = (dx, i) => {
-    const r = (rows[dx.id] || [])[i], rango = rangoReps(dx.reps), x = serieDe(previas[dx.exerciseId], i + 1);
-    if (!r) return null;
-    if (!x || x.reps == null || x.kg > 0 && parseFloat(r.weightKg) > x.kg) return rango ? rango[0] : null;
-    return rango && (x.reps < rango[0] - 2 || x.reps > rango[1] + 2) ? Math.min(rango[1], Math.max(rango[0], x.reps)) : x.reps;
-  };
-  const marcarSerie = (dx, i) => {
+  /* Las repeticiones las dice siempre el paciente: tocando el número o escribiéndolo. El círculo solo no marca una serie vacía,
+     abre sus números. Los números salen en una sola serie a la vez: la que sigue, o la que se eligió con el círculo. */
+  const [elegida, setElegida] = React.useState(null); // { dx, i, falta }
+  const [ultimo, setUltimo] = React.useState(null); // id del último ejercicio en que se marcó algo
+  const sinReps = r => r.reps === '' || r.reps == null;
+  const ultimoToque = React.useRef(0);
+  const marcarSerie = (dx, i, reps) => {
     const r = rows[dx.id][i];
-    if (r.done) return setCell(dx.id, i, 'done', false);
+    if (reps != null) {
+      if (Date.now() - ultimoToque.current < 400) return; // un doble toque no llena también la serie que sigue
+      ultimoToque.current = Date.now();
+    } else if (r.done || sinReps(r) && !esTiempoReps(dx.reps)) {
+      setElegida({ dx: dx.id, i, falta: !r.done });
+      return r.done ? setCell(dx.id, i, 'done', false) : undefined;
+    }
     marcarHora();
-    const filas = { ...rows, [dx.id]: rows[dx.id].map((z, k) => k === i ? { ...z, reps: z.reps === '' || z.reps == null ? repsEnGris(dx, i) ?? '' : z.reps, done: true, typed: false } : z) };
+    const filas = { ...rows, [dx.id]: rows[dx.id].map((z, k) => k === i ? { ...z, reps: reps ?? z.reps, done: true, typed: false } : z) };
     setRows(filas);
+    setElegida(null);
+    setUltimo(dx.id);
     dirty.current = true;
-    descansar(dx, filas);
+    descansar(dx, filas, i);
+  };
+  // Escribirlas también marca la serie; ahí el descanso arranca al soltar la casilla, no con el primer dígito.
+  const escribiendo = React.useRef(null);
+  const escribirReps = (dx, i, v) => {
+    if (v !== '' && !rows[dx.id][i].done) escribiendo.current = dx.id + i;
+    setCell(dx.id, i, 'reps', v);
+  };
+  const soltarReps = (dx, i) => {
+    if (escribiendo.current !== dx.id + i) return;
+    escribiendo.current = null;
+    if (!rows[dx.id][i].done) return;
+    setElegida(null);
+    setUltimo(dx.id);
+    descansar(dx, rows, i);
+  };
+  const serieActiva = () => {
+    const e = elegida && (rows[elegida.dx] || [])[elegida.i];
+    if (e && !e.done) return elegida;
+    const dx = ultimo ? siguiente(principalExercises.find(z => z.id === ultimo) || principalExercises[0], rows) : principalExercises.find(z => pendiente(z, rows));
+    return dx && dx.pillar !== 'sistemas_energeticos' && !esTiempoReps(dx.reps) ? { dx: dx.id, i: rows[dx.id].findIndex(r => !r.done) } : null;
+  };
+  const numerosDe = (dx, i, oscuro) => {
+    const a = serieActiva();
+    return a && a.dx === dx.id && a.i === i ? React.createElement(CuantasHiciste, { serie: rows[dx.id][i].setNumber, ejercicio: dx.name, numeros: numerosReps(dx.reps, previas[dx.exerciseId]), falta: a.falta, oscuro, onElegir: n => marcarSerie(dx, i, n) }) : null;
   };
   const esCombo = dx => !!dx.comboType && dx.comboType !== 'normal';
   const grupoDe = dx => esCombo(dx) ? principalExercises.filter(e => esCombo(e) && e.comboGroup === dx.comboGroup) : [dx];
   const pendiente = (dx, filas) => (filas[dx.id] || []).find(r => !r.done);
   const siguiente = (dx, filas) => {
     const k = principalExercises.findIndex(e => e.id === dx.id);
-    return grupoDe(dx).find(e => pendiente(e, filas)) || principalExercises.find((e, j) => j > k && pendiente(e, filas)) || principalExercises.find(e => pendiente(e, filas));
+    // En una biserie sigue el compañero que va una serie atrás, no el mismo ejercicio
+    return grupoDe(dx).filter(e => pendiente(e, filas)).sort((a, b) => pendiente(a, filas).setNumber - pendiente(b, filas).setNumber)[0] || principalExercises.find((e, j) => j > k && pendiente(e, filas)) || principalExercises.find(e => pendiente(e, filas));
   };
   // El descanso arranca solo. En biseries y triseries, hasta terminar la vuelta; y nunca después de la última serie del día.
-  const descansar = (dx, filas) => {
-    const g = grupoDe(dx);
+  const descansar = (dx, filas, i) => {
+    const g = grupoDe(dx), c = descanso.d;
     if (!autoDescanso || !dx.restSec || !siguiente(dx, filas) || g[g.length - 1].id !== dx.id) return;
-    descanso.empieza(dx.restSec, { dx: dx.id });
+    if (c && c.dx === dx.id && c.i === i && descanso.faltan > 0) return; // corrigió la misma serie: el descanso sigue donde iba
+    descanso.empieza(dx.restSec, { dx: dx.id, i });
   };
   const cambiarHoy = (dx, x) => {
     guardarCambios({ ...cambios, [dx.id]: { de: dx.exerciseId, nombreDe: dx.name, id: x.id, name: x.name, video: x.video_url || null, prev: rows[dx.id] } });
@@ -5361,10 +5437,10 @@ function SessionLoggerSupa({
   const lbToKg = lb => Math.round(lb / LB_PER_KG * 100) / 100;
   const weightDisplay = (kg, dxId) => kg === '' || kg == null ? '' : getUnit(dxId) === 'lb' ? kgToLb(kg) : kg;
   const lineaPrevia = dx => {
-    const p = previas[dx.exerciseId], u = getUnit(dx.id), nuevo = pesoDelCoach(dx, p);
+    const p = previas[dx.exerciseId], u = getUnit(dx.id), nuevo = pesoDelPlan(dx, previas), en = nuevo && pesoEn(nuevo, u) + ' ' + u + '.';
     const antes = p ? 'La vez pasada, ' + CB.fmtDate(p.fecha) + (p.descarga ? ' (descarga)' : '') + ': ' + textoSeries(p.series, u) : '';
     const top = p ? Math.max(0, ...p.series.map(x => x.kg || 0)) : 0;
-    const coach = nuevo && top && nuevo !== top ? 'Tu coach te ' + (nuevo > top ? 'subió' : 'bajó') + ' a ' + pesoEn(nuevo, u) + ' ' + u + '.' : nuevo && !p ? 'Empieza con ' + pesoEn(nuevo, u) + ' ' + u + '.' : '';
+    const coach = !nuevo || nuevo === top ? '' : !pesoDelCoach(dx) ? top ? 'En tu plan van ' + en : '' : top ? 'Tu coach te ' + (nuevo > top ? 'subió' : 'bajó') + ' a ' + en : 'Empieza con ' + en;
     return { coach, antes };
   };
   const setCellWeightKg = (dxId, idx, typedValue) => {
@@ -5388,6 +5464,13 @@ function SessionLoggerSupa({
   const descanso = useDescanso();
   const [autoDescanso, setAutoDescanso] = React.useState(() => { try { return localStorage.getItem('cb_descanso_auto') !== '0'; } catch (e) { return true; } });
   const cambiarAuto = () => { const v = !autoDescanso; setAutoDescanso(v); try { localStorage.setItem('cb_descanso_auto', v ? '1' : '0'); } catch (e) {} };
+  // Cuando el descanso aparece, crece o se quita, la página se recorre lo mismo: los números se quedan donde está el dedo.
+  const bajoDescanso = React.useRef(null), dondeIba = React.useRef({});
+  React.useLayoutEffect(() => {
+    const e = bajoDescanso.current, y = e && e.offsetTop, antes = dondeIba.current;
+    if (e && antes.e === e && antes.y !== y) window.scrollBy(0, y - antes.y);
+    dondeIba.current = { e, y };
+  });
   // Al terminar el último renglón de un ejercicio, el descanso pregunta cuántas más podía: así el RIR guardado es real.
   const barraDescanso = () => {
     if (!descanso.d) return null;
@@ -5624,7 +5707,8 @@ function SessionLoggerSupa({
         padding: 24,
         display: 'flex',
         flexDirection: 'column',
-        gap: 16
+        gap: 16,
+        overflowAnchor: 'none'
       },
       "data-screen-label": "Cliente \xB7 Sesi\xF3n (Tablet)"
     }, /*#__PURE__*/React.createElement("div", {
@@ -5685,6 +5769,7 @@ function SessionLoggerSupa({
         fontFamily: 'inherit'
       }
     }, "\u22A1 Salir"))), barraDescanso(), /*#__PURE__*/React.createElement("div", {
+      ref: bajoDescanso,
       style: {
         display: 'grid',
         gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))',
@@ -5710,7 +5795,7 @@ function SessionLoggerSupa({
         fontSize: 13,
         marginBottom: 14
       }
-    }, "Plan: ", dx.sets, "\xD7", dx.reps, ['movilidad', 'activacion', 'core', 'balance'].includes(dx.pillar) ? '' : ' · RIR ' + dx.rir, [lineaPrevia(dx).coach, lineaPrevia(dx).antes].filter(Boolean).map(l => /*#__PURE__*/React.createElement("div", { key: l, style: { color: '#E2E8F0', marginTop: 4, fontSize: 14, fontWeight: 600 } }, l))), dx.technique ? /*#__PURE__*/React.createElement("div", {
+    }, planEnPalabras(dx).series, /*#__PURE__*/React.createElement("div", null, planEnPalabras(dx).como), [lineaPrevia(dx).coach, lineaPrevia(dx).antes].filter(Boolean).map(l => /*#__PURE__*/React.createElement("div", { key: l, style: { color: '#E2E8F0', marginTop: 4, fontSize: 14, fontWeight: 600 } }, l))), dx.technique ? /*#__PURE__*/React.createElement("div", {
       style: {
         color: '#FBBF24',
         fontSize: 12.5,
@@ -5750,6 +5835,7 @@ function SessionLoggerSupa({
     }, r.setNumber), /*#__PURE__*/React.createElement("input", {
       type: "number",
       value: weightDisplay(r.weightKg, dx.id),
+      onFocus: () => alTocarPeso(dx.id, i),
       onChange: e => setCellWeightKg(dx.id, i, e.target.value),
       style: {
         background: '#0F172A',
@@ -5761,13 +5847,15 @@ function SessionLoggerSupa({
         fontWeight: 700,
         textAlign: 'center',
         width: '100%',
+        minWidth: 0,
+        boxSizing: 'border-box',
         fontFamily: 'inherit'
       }
     }), /*#__PURE__*/React.createElement("input", {
       type: "number",
       value: r.reps,
-      placeholder: repsEnGris(dx, i) ?? '',
-      onChange: e => setCell(dx.id, i, 'reps', e.target.value),
+      onChange: e => escribirReps(dx, i, e.target.value),
+      onBlur: () => soltarReps(dx, i),
       style: {
         background: '#0F172A',
         border: '1px solid #334155',
@@ -5778,6 +5866,8 @@ function SessionLoggerSupa({
         fontWeight: 700,
         textAlign: 'center',
         width: '100%',
+        minWidth: 0,
+        boxSizing: 'border-box',
         fontFamily: 'inherit'
       }
     }), /*#__PURE__*/React.createElement("input", {
@@ -5794,6 +5884,8 @@ function SessionLoggerSupa({
         fontWeight: 700,
         textAlign: 'center',
         width: '100%',
+        minWidth: 0,
+        boxSizing: 'border-box',
         fontFamily: 'inherit'
       }
     }), dx.velocityZone ? /*#__PURE__*/React.createElement("input", {
@@ -5812,6 +5904,8 @@ function SessionLoggerSupa({
         fontWeight: 700,
         textAlign: 'center',
         width: '100%',
+        minWidth: 0,
+        boxSizing: 'border-box',
         fontFamily: 'inherit'
       }
     }) : null, doneButton(dx, r, i, true), velocitySetWarning(dx, i) ? /*#__PURE__*/React.createElement("div", {
@@ -5822,7 +5916,7 @@ function SessionLoggerSupa({
         fontWeight: 700,
         marginTop: -4
       }
-    }, velocitySetWarning(dx, i)) : null)), dx.velocityZone ? /*#__PURE__*/React.createElement("div", {
+    }, velocitySetWarning(dx, i)) : null, numerosDe(dx, i, true))), dx.velocityZone ? /*#__PURE__*/React.createElement("div", {
       style: {
         gridColumn: '1/-1',
         fontSize: 12,
@@ -5893,10 +5987,12 @@ function SessionLoggerSupa({
     style: {
       display: 'flex',
       flexDirection: 'column',
-      gap: 14
+      gap: 14,
+      overflowAnchor: 'none'
     },
     "data-screen-label": "Cliente \xB7 Registrar sesi\xF3n"
   }, barraDescanso(), /*#__PURE__*/React.createElement("div", {
+    ref: bajoDescanso,
     style: {
       display: 'flex',
       alignItems: 'center',
@@ -5924,24 +6020,11 @@ function SessionLoggerSupa({
       fontSize: 13.5,
       color: cbColors.zinc600
     }
-  }, "Semana ", week, ". ", Object.keys(previas).length ? "En gris est\xE1 lo de la vez pasada: si lo repetiste, solo toca la palomita." : "Anota peso y repeticiones, y la serie se marca sola.")), !cerrada && relojInicio(reloj, Date.now()) ? /*#__PURE__*/React.createElement(RelojSesion, {
+  }, "Semana ", week, ". Al acabar cada serie, toca cu\xE1ntas repeticiones hiciste.")), !cerrada && relojInicio(reloj, Date.now()) ? /*#__PURE__*/React.createElement(RelojSesion, {
     desde: relojInicio(reloj, Date.now())
   }) : null), !cerrada && readiness && READINESS_RESULTS[readiness.level] ? /*#__PURE__*/React.createElement("div", {
     style: { flex: '1 1 100%', fontSize: 14, lineHeight: 1.45, background: cbColors.emerald50, color: cbColors.zinc800, borderRadius: 12, padding: '10px 13px' }
-  }, /*#__PURE__*/React.createElement("b", null, READINESS_RESULTS[readiness.level].label, ", ", readiness.total, " de 25. "), READINESS_RESULTS[readiness.level].text, window.CBS.pendingReadinessCount() ? ' Tu cuestionario está guardado en tu teléfono y se enviará solo cuando tengas señal.' : '') : null, savedAt ? (queuedOffline ? /*#__PURE__*/React.createElement("span", {
-    style: {
-      fontSize: 13,
-      color: cbColors.amber700,
-      whiteSpace: 'nowrap'
-    },
-    title: "Se guard\xF3 en tu tel\xE9fono y se enviar\xE1 solo en cuanto tengas se\xF1al otra vez"
-  }, "Guardado en tu tel\xE9fono") : /*#__PURE__*/React.createElement("span", {
-    style: {
-      fontSize: 13,
-      color: cbColors.ok600,
-      whiteSpace: 'nowrap'
-    }
-  }, "Guardado")) : null, /*#__PURE__*/React.createElement("button", {
+  }, /*#__PURE__*/React.createElement("b", null, READINESS_RESULTS[readiness.level].label, ", ", readiness.total, " de 25. "), READINESS_RESULTS[readiness.level].text, window.CBS.pendingReadinessCount() ? ' Tu cuestionario está guardado en tu teléfono y se enviará solo cuando tengas señal.' : '') : null, /*#__PURE__*/React.createElement("button", {
     onClick: () => setKiosk(!kiosk),
     title: kiosk ? 'Salir del modo tablet' : 'Modo tablet (pantalla completa)',
     style: {
@@ -5997,7 +6080,7 @@ function SessionLoggerSupa({
       color: cbColors.zinc600,
       marginBottom: 4
     }
-  }, /*#__PURE__*/React.createElement("span", null, "Progreso de la sesi\xF3n"), /*#__PURE__*/React.createElement("span", {
+  }, queuedOffline && savedAt ? /*#__PURE__*/React.createElement("span", { style: { color: cbColors.amber700 }, title: "Se guard\xF3 en tu tel\xE9fono y se enviar\xE1 solo en cuanto tengas se\xF1al otra vez" }, "Guardado en tu tel\xE9fono") : /*#__PURE__*/React.createElement("span", null, "Progreso de la sesi\xF3n", savedAt ? /*#__PURE__*/React.createElement("span", { style: { color: cbColors.ok600 } }, " \xB7 Guardado") : null), /*#__PURE__*/React.createElement("span", {
     style: {
       fontWeight: 700,
       color: progressPct === 100 ? cbColors.ok600 : cbColors.zinc700
@@ -6117,7 +6200,7 @@ function SessionLoggerSupa({
       color: cbColors.zinc600,
       marginBottom: 2
     }
-  }, "Plan: ", dx.sets, "\xD7", dx.reps, ['movilidad', 'activacion', 'core', 'balance'].includes(dx.pillar) ? '' : ' · RIR ' + dx.rir, dx.targetRpe ? ' · RPE ' + dx.targetRpe : ''), /*#__PURE__*/React.createElement("div", {
+  }, /*#__PURE__*/React.createElement("div", { style: { fontSize: 14.5, color: cbColors.zinc800 } }, planEnPalabras(dx).series), planEnPalabras(dx).como), /*#__PURE__*/React.createElement("div", {
     style: { fontSize: 14.5, lineHeight: 1.45, marginBottom: 8, color: cbColors.zinc800 }
   }, lineaPrevia(dx).coach ? /*#__PURE__*/React.createElement("div", { style: { fontWeight: 700 } }, lineaPrevia(dx).coach) : null, lineaPrevia(dx).antes ? /*#__PURE__*/React.createElement("div", { style: { fontWeight: 600 } }, lineaPrevia(dx).antes) : null), /*#__PURE__*/React.createElement(IndicacionesEjercicio, { dx, descarga: descargaDe(dx) }), dx.pillar !== 'sistemas_energeticos' ? /*#__PURE__*/React.createElement("div", {
     style: {
@@ -6178,6 +6261,7 @@ function SessionLoggerSupa({
     }
   }, r.setNumber), /*#__PURE__*/React.createElement(NumInput, {
     value: weightDisplay(r.weightKg, dx.id),
+    onFocus: () => alTocarPeso(dx.id, i),
     onChange: e => setCellWeightKg(dx.id, i, e.target.value),
     style: {
       padding: '6px 7px',
@@ -6186,8 +6270,8 @@ function SessionLoggerSupa({
     }
   }), /*#__PURE__*/React.createElement(NumInput, {
     value: r.reps,
-    placeholder: repsEnGris(dx, i) ?? '',
-    onChange: e => setCell(dx.id, i, 'reps', e.target.value),
+    onChange: e => escribirReps(dx, i, e.target.value),
+    onBlur: () => soltarReps(dx, i),
     style: {
       padding: '6px 7px',
       minHeight: 44,
@@ -6218,7 +6302,7 @@ function SessionLoggerSupa({
       fontWeight: 700,
       marginTop: -2
     }
-  }, velocitySetWarning(dx, i)) : null)), dx.velocityZone ? /*#__PURE__*/React.createElement("div", {
+  }, velocitySetWarning(dx, i)) : null, numerosDe(dx, i, false))), dx.velocityZone ? /*#__PURE__*/React.createElement("div", {
     style: {
         gridColumn: '1/-1',
       fontSize: 13,

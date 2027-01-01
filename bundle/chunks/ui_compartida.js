@@ -3244,6 +3244,8 @@ const piezaDe = (g, patron) => Object.keys(PIEZAS[g] || {}).find(k => PIEZAS[g][
 /* Frases que la app guarda dentro de las notas del ejercicio (así no hace falta tocar la base de datos). */
 const NOTA_ULTIMA = 'Solo en la última serie.';
 const NOTA_PARCIALES = 'Termina con parciales en estiramiento.';
+// Lo lleva el ejercicio cuando el coach puso el peso a mano. Sin la marca, ese campo puede traer lo que se levantó al cerrar una sesión.
+const NOTA_PESO = 'Peso puesto por tu coach.';
 const notaDescarga = pct => 'Descarga: ' + pct + '% menos de peso.';
 // En un ejercicio asistido menos kilos es MÁS difícil: ahí no se pide bajar peso
 const esAsistido = name => /asistid/i.test(name || '');
@@ -3252,9 +3254,10 @@ const ponerNota = (notes, frase, si) => {
   const n = (notes || '').split(frase).join(' ').replace(/ {2,}/g, ' ').trim();
   return si ? (n ? n + ' ' : '') + frase : n;
 };
+const pesoDelCoach = dx => tieneNota(dx.notes, NOTA_PESO) && Number(dx.weightRef) > 0 ? Number(dx.weightRef) : null;
 const pctDescarga = notes => { const m = /descarga: (\d+)% menos de peso/i.exec(notes || ''); return m ? +m[1] : 0; };
-// Una copia no se lleva la nota de descarga: pertenece a la semana en que se bajó, no al ejercicio.
-const sinNotaDescarga = notes => (notes || '').replace(/\s*descarga: \d+% menos de peso\.?/i, '').trim();
+// Una copia no se lleva ni la descarga ni el peso puesto a mano: son de esa semana, no del ejercicio.
+const notaAlCopiar = notes => ponerNota((notes || '').replace(/\s*descarga: \d+% menos de peso\.?/i, ''), NOTA_PESO, false);
 
 /* ── Series en palabras: lo leen igual el paciente y el coach ── */
 // "8-12" da [8, 12] y "10" da [10, 10]. "30 seg" o "al fallo" no son un número de repeticiones.
