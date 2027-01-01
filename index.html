@@ -962,9 +962,18 @@
         const { error } = await window.CB_SUPA.from('sport_events').delete().eq('id', id);
         return { error: error ? error.message : null };
       },
-      async getNutritionLogs(patientId, date) {
+      // Las comidas de un día como las ve el paciente: las de la base y las que marcó sin señal y todavía no se mandan
+      // (enTelefono). Si la base no responde se queda con `antes`, lo que ya veía, en vez de enseñar el día sin nada.
+      async getNutritionLogs(patientId, date, antes) {
         const { data, error } = await window.CB_SUPA.from('nutrition_logs').select('id, meal_name, plan_meal_id, menu_id, kcal, protein, carbs, fat, logged_at, logged_via').eq('patient_id', patientId).eq('date', date);
-        return error ? [] : (data || []);
+        const cola = this._readPending('cb_pending_meal_logs').filter(x => x.patientId === patientId && x.date === date);
+        const logs = (error ? (antes || []).filter(l => !l.enTelefono) : data || [])
+          .filter(l => !cola.some(x => x.planMealId ? x.planMealId === l.plan_meal_id : !l.plan_meal_id && x.mealName === l.meal_name));
+        return logs.concat(cola.map(x => {
+          const l = { id: x.id, enTelefono: true, meal_name: x.mealName, plan_meal_id: x.planMealId || null, menu_id: x.menuId || null, logged_at: x.queuedAt };
+          ['kcal', 'protein', 'carbs', 'fat'].forEach(k => { l[k] = Math.round((x.macros || {})[k] || 0); });
+          return l;
+        }));
       },
       // Igual que getNutritionLogs pero para VARIOS días de una vez (usado en la vista de
       // adherencia del coach — evita pedir un día a la vez).
@@ -1085,6 +1094,16 @@
       },
       async deleteMealLog(id) {
         const { error } = await window.CB_SUPA.from('nutrition_logs').delete().eq('id', id);
+        return { error: error ? error.message : null };
+      },
+      // Quita una comida marcada. Si sigue en el teléfono, sale de la fila. Si ya se mandó o se acaba de guardar (todavía sin su
+      // id de la base), se borra por su comida.
+      async removeMealLog(log, patientId, date) {
+        if (log.id && !log.enTelefono) return this.deleteMealLog(log.id);
+        const habia = this.pendingMealLogsCount();
+        this._dropPending('cb_pending_meal_logs', x => this._sameMeal(x, patientId, date, log.plan_meal_id, log.meal_name));
+        if (this.pendingMealLogsCount() < habia) return { error: null };
+        const { error } = await window.CB_SUPA.from('nutrition_logs').delete().eq('patient_id', patientId).eq('date', date).eq('plan_meal_id', log.plan_meal_id);
         return { error: error ? error.message : null };
       },
       async listHabits() {
@@ -1565,12 +1584,13 @@
         // La base entrega 1000 filas por consulta: con programas largos, las últimas semanas salían vacías.
         const trozos = []; for (let i = 0; i < dayIds.length; i += 40) trozos.push(dayIds.slice(i, i + 40));
         const exs = (await Promise.all(trozos.map(t => window.CB_SUPA.from('program_exercises').select('id, program_day_id, exercise_id, sets, reps, rir, target_rpe, load, rest_sec, weight_ref, notes, sort, section, pillar, duration_min, role, energy_system, energy_quality, interval_rounds, interval_work_sec, interval_rest_sec, combo_type, combo_group, velocity_zone, zone_level, technique, technique_pause_sec, technique_rounds, technique_mini_reps, technique_drop_pct, exercises(name, muscle_group, pillar, video_url, velocity_category)').in('program_day_id', t)))).flatMap(r => r.data || []);
-        const { data: logs } = dayIds.length ? await window.CB_SUPA.from('workout_logs').select('program_day_id, week_number').eq('patient_id', patientId) : { data: [] };
+        const { data: logs } = dayIds.length ? await window.CB_SUPA.from('workout_logs').select('program_day_id, week_number, session_rpe').eq('patient_id', patientId) : { data: [] };
         const doneSet = new Set((logs || []).map(l => l.week_number + '-' + l.program_day_id));
+        const abiertas = new Set((logs || []).filter(l => l.session_rpe == null).map(l => l.week_number + '-' + l.program_day_id)); // empezadas y sin cerrar
         const weeksOut = (weeks || []).map(w => ({
           week: w.week_number, id: w.id, phase: w.phase, block: w.block, macroFase: w.macro_fase,
           days: (days || []).filter(d => d.program_week_id === w.id).map(d => ({
-            id: d.id, name: d.name, dayIndex: d.day_index, estDurationMin: d.est_duration_min, warmup: d.warmup, cardio: d.cardio, exerciseBudget: d.exercise_budget, dayOfWeek: d.day_of_week, sessionType: d.session_type, scheduledTime: d.scheduled_time, sportSubtype: d.sport_subtype, done: doneSet.has(w.week_number + '-' + d.id),
+            id: d.id, name: d.name, dayIndex: d.day_index, estDurationMin: d.est_duration_min, warmup: d.warmup, cardio: d.cardio, exerciseBudget: d.exercise_budget, dayOfWeek: d.day_of_week, sessionType: d.session_type, scheduledTime: d.scheduled_time, sportSubtype: d.sport_subtype, done: doneSet.has(w.week_number + '-' + d.id), abierta: abiertas.has(w.week_number + '-' + d.id),
             exercises: (exs || []).filter(e => e.program_day_id === d.id).sort((a, b) => {
               // El "sort" numérico es independiente por sección (calentamiento/principal/enfriamiento
               // se reindexan cada uno desde 0 -- ver moveEx/dropEx/saveBulkWarmup en el bundle de
@@ -1958,7 +1978,7 @@
     (function() {
       var NUEVA = 'https://corbellabalance.com/app/';
       // Lo que solo vive en el celular y no está en la base: agua de hoy, menú elegido, cambios de hoy y lista del súper.
-      var SOLO_LOCAL = /^(water_\d{4}-\d{2}-\d{2}(_antes)?|cb_(mymenu|cambios|shoplist_checked)_[\w-]+)$/;
+      var SOLO_LOCAL = /^(water_\d{4}-\d{2}-\d{2}(_antes)?|cb_(mymenu|cambios|shoplist|shoplist_checked)_[\w-]+)$/;
 
       // Lado nuevo: recibe eso en el enlace (después del #, no viaja a ningún servidor). Nunca pisa lo que ya haya.
       var m = /^#cbmudanza=(.+)$/.exec(location.hash);

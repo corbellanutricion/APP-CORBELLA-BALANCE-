@@ -516,7 +516,9 @@ function ClientApp({
   const [billing, setBilling] = React.useState(null);
   const [program, setProgram] = React.useState(null);
   const [tab, setTabState] = React.useState(parseClientHash);
-  const setTab = t => {
+  const [comida, setComida] = React.useState(null); // a qué comida de Nutrición va, si la tocó en Hoy
+  const setTab = (t, comidaId) => {
+    setComida(comidaId || null);
     setTabState(t);
     const h = '#/' + t;
     if (window.location.hash !== h) window.history.replaceState(null, '', h);
@@ -861,7 +863,8 @@ function ClientApp({
     refresh: refresh,
     theme: theme
   }) : null, tab === 'nutricion' ? /*#__PURE__*/React.createElement(CNutrition, {
-    client: client
+    client: client,
+    comida: comida
   }) : null, tab === 'entreno' ? /*#__PURE__*/React.createElement(CTraining, {
     client: client,
     program: program,
@@ -1489,6 +1492,346 @@ const queToca = (program, semana) => {
   const orden = [...pend].sort((a, b) => lugar(a) - lugar(b) || String(a.scheduledTime || '').localeCompare(String(b.scheduledTime || '')));
   return { hoy: orden.filter(d => lugar(d) === ahora), atras: orden.filter(d => lugar(d) < ahora), luego: orden.filter(d => lugar(d) > ahora), hechas: dias.filter(d => d.done && lugar(d) === ahora), cuando: d => lugar(d) === ahora + 1 ? 'mañana' : 'el ' + DIAS_CB[d.dayOfWeek] };
 };
+/* ── Las comidas de hoy ──
+   Qué platillo se ve en cada comida, con qué alimentos, cuántas calorías y cómo se registra. Hoy y Nutrición usan esto mismo,
+   para que las dos digan y guarden lo mismo. */
+// Lo que se ve en una comida: un número (la opción del plan), CB_PROPIO (su plato con equivalentes) o CB_OTRO (registró un
+// menú que ya no está en su plan).
+const CB_PROPIO = 'propio', CB_OTRO = 'otro';
+// Lo que eligió HOY: qué opción ve y qué alimento cambió por otro. Mañana vuelve a empezar con el plan del coach.
+// En la base solo caben las calorías y los macros de la comida; el detalle del cambio vive en este teléfono.
+function cbLeerDia(clientId) {
+  let d = null;
+  try { d = JSON.parse(localStorage.getItem('cb_cambios_' + clientId) || 'null'); } catch (e) {}
+  d = d && d.fecha === CB.TODAY ? d : {};
+  return { fecha: CB.TODAY, sel: d.sel || {}, cambios: d.cambios || {} };
+}
+// Alimentos que no vienen en la receta: los que puso el coach al personalizar un menú y los que cambió el paciente.
+const cbIdsDelPlan = (plan, dia) => (plan.meals || []).flatMap(m => (m.options || []).flatMap(o => (o && o.customItems || []).map(ci => ci.foodId)))
+  .concat(Object.values(dia.cambios).flatMap(opciones => Object.values(opciones).flatMap(c => Object.values(c))));
+// Los trae por su id. null = todavía no llegan; si no llegaron, se vuelven a pedir solos.
+function useAlimentos() {
+  const [foods, setFoods] = React.useState(null);
+  const a = React.useRef({}).current;
+  React.useEffect(() => {
+    a.vivo = true;
+    return () => { a.vivo = false; clearTimeout(a.reloj); };
+  }, []);
+  const cargar = ids => {
+    clearTimeout(a.reloj);
+    window.CBS.loadFoodsByIds(ids).then(r => {
+      if (!a.vivo) return;
+      if (!r.error) return setFoods(r.data);
+      clearTimeout(a.reloj);
+      a.reloj = setTimeout(() => cargar(ids), 8000);
+    });
+  };
+  return [foods, cargar];
+}
+// Lo registrado hoy: [logs, cargar, listo]. cargar(logs) enseña de una vez lo que se acaba de guardar y luego lo confirma con la base.
+const CB_NADA = []; // siempre la misma, para no repetir lo que depende de lo registrado
+function useRegistroDeHoy(clientId) {
+  const [logs, setLogs] = React.useState(null);
+  const turno = React.useRef(0);
+  const cargar = ya => {
+    const t = ++turno.current; // si llega tarde la respuesta de antes, no borra lo que se marcó después
+    if (ya) setLogs(ya);
+    window.CBS.getNutritionLogs(clientId, CB.TODAY, ya || logs).then(l => { if (t === turno.current) setLogs(l); });
+  };
+  return [logs || CB_NADA, cargar, !!logs];
+}
+// `sel`: lo que está viendo ahora en Nutrición. `elegidos`: alimentos que acaba de elegir y todavía no vienen en `foods`.
+function cbComidas({ client, plan, menus, foods, elegidos = {}, logs, dia, sel = {} }) {
+  const menuById = id => menus.find(m => m.id === id);
+  const optId = o => typeof o === 'string' ? o : o.id;
+  const optScale = o => typeof o === 'string' ? 1 : o.scale ?? 1;
+  const addMicros = (dst, food, factor) => {
+    if (!food || !food.micros) return;
+    Object.keys(food.micros).forEach(k => {
+      const v = food.micros[k];
+      if (typeof v !== 'number') return;
+      dst[k] = (dst[k] || 0) + v * factor;
+    });
+  };
+  const scaleMicros = (obj, s) => {
+    const out = {};
+    Object.keys(obj).forEach(k => out[k] = obj[k] * s);
+    return out;
+  };
+  const menuMacros = (menu, scale, customItems) => {
+    const t = {
+      kcal: 0,
+      protein: 0,
+      carbs: 0,
+      fat: 0
+    };
+    if (customItems && customItems.length && menu.items) {
+      const byId = {};
+      menu.items.forEach(it => {
+        if (it.foodId) byId[it.foodId] = it.food;
+      });
+      (foods || []).forEach(f => {
+        if (!byId[f.id]) byId[f.id] = f;
+      }); // alimentos que el coach agregó desde su catálogo al personalizar
+      const micros = {};
+      customItems.forEach(ci => {
+        const f = byId[ci.foodId];
+        if (!f) return;
+        const k = (ci.qty || 0) / 100;
+        t.kcal += (f.kcal || 0) * k;
+        t.protein += (f.protein || 0) * k;
+        t.carbs += (f.carbs || 0) * k;
+        t.fat += (f.fat || 0) * k;
+        addMicros(micros, f, k);
+      });
+      Object.keys(t).forEach(k => t[k] = Math.round(t[k]));
+      t.micros = micros;
+      return t;
+    }
+    const s = scale ?? 1;
+    const micros = {};
+    (menu.items || []).forEach(it => {
+      if (it.kcal != null && (it.kcal || it.protein || it.carbs || it.fat)) {
+        t.kcal += it.kcal;
+        t.protein += it.protein;
+        t.carbs += it.carbs;
+        t.fat += it.fat;
+      } else if (it.food) {
+        const k = it.qty / 100;
+        t.kcal += (it.food.kcal || 0) * k;
+        t.protein += (it.food.protein || 0) * k;
+        t.carbs += (it.food.carbs || 0) * k;
+        t.fat += (it.food.fat || 0) * k;
+        addMicros(micros, it.food, k);
+      }
+    });
+    Object.keys(t).forEach(k => t[k] = Math.round(t[k] * s));
+    t.micros = scaleMicros(micros, s);
+    return t;
+  };
+  // Por el ID real de la comida: el nombre no alcanza si hay dos iguales, ej. dos "Colación".
+  const loggedMealById = mealId => logs.find(l => l.plan_meal_id === mealId) || (
+    // Respaldo para registros viejos (de antes de este arreglo) que aún no tienen
+    // plan_meal_id guardado — esos siguen identificándose por nombre.
+    logs.find(l => !l.plan_meal_id && l.meal_name === (plan.meals.find(m => m.id === mealId) || {}).name)
+  );
+
+  // Nombre de cada opción dentro de su comida. Lleva número solo si el coach puso dos veces el mismo menú.
+  const claveDe = (m, i) => {
+    const id = optId(m.options[i]), n = m.options.slice(0, i).filter(o => optId(o) === id).length;
+    return n ? id + '#' + n : id;
+  };
+  const registroDe = m => {
+    const l = loggedMealById(m.id);
+    if (!l) return null;
+    if (!l.menu_id) return CB_PROPIO;
+    const suyas = m.options.map((_, i) => i).filter(i => optId(m.options[i]) === l.menu_id);
+    if (suyas.length < 2) return suyas.length ? suyas[0] : CB_OTRO;
+    const lejos = i => Math.abs((macrosDe(m, i) || l).kcal - l.kcal); // mismo menú, dos cantidades: la de calorías más parecidas
+    return suyas.reduce((a, b) => lejos(b) < lejos(a) ? b : a);
+  };
+  // Manda lo que está viendo ahora; si no ha tocado nada, lo que registró, y si no, lo que eligió hoy. Antes siempre
+  // volvía a la Opción 1, aunque hubiera registrado otra.
+  const vistaDe = m => {
+    const r = registroDe(m), v = sel[m.id];
+    if (v !== undefined && (v !== CB_OTRO || r === CB_OTRO)) return v;
+    if (r !== null) return r;
+    if (!m.options.length || dia.sel[m.id] === CB_PROPIO) return CB_PROPIO;
+    return Math.max(0, m.options.findIndex((_, i) => claveDe(m, i) === dia.sel[m.id]));
+  };
+  const nombreDe = (o, menu) => o && o.customName || (menu ? menu.name : 'otro platillo');
+  const nombreRegistrado = m => {
+    const r = registroDe(m);
+    return r === CB_PROPIO ? 'tu propio plato' : nombreDe(m.options[r], menuById(loggedMealById(m.id).menu_id));
+  };
+
+  const mealOptionRows = (m, optIdx) => {
+    const o = (m.options || [])[optIdx];
+    const menu = o ? menuById(optId(o)) : null;
+    if (!menu) return [];
+    const scale = optScale(o);
+    const customItems = o && typeof o === 'object' && o.customItems || null;
+    return customItems && customItems.length ? customItems.map(ci => {
+      const found = (menu.items || []).find(it => it.foodId === ci.foodId);
+      const catalogFood = !found && foods ? foods.find(f => f.id === ci.foodId) : null; // agregado desde el catálogo
+      return {
+        foodId: ci.foodId,
+        qty: ci.qty,
+        food: found ? found.food : catalogFood
+      };
+    }) : (menu.items || []).map(it => ({
+      foodId: it.foodId,
+      qty: (it.qty || 0) * scale,
+      food: it.food
+    }));
+  };
+  // ── Renglones de una opción, con los alimentos que cambió hoy ──
+  // `porciones`: cuántas vale en su grupo (null = no se puede cambiar). `antes`: el renglón del plan, si lo cambió.
+  // `nuevo` es el alimento recién elegido, que todavía no está en el estado.
+  const alimento = (id, nuevo) => nuevo && nuevo.id === id ? nuevo : elegidos[id] || (foods || []).find(f => f.id === id) || null;
+  const cambiosDe = (m, i) => (dia.cambios[m.id] || {})[claveDe(m, i)] || {};
+  const filasDe = (m, i, cambios = cambiosDe(m, i), nuevo) => mealOptionRows(m, i).map(r => {
+    const porciones = cbPorcionesDe(r.food, r.qty), id = cambios[r.foodId];
+    const food = id && alimento(id, nuevo), c = food && porciones && cbCantidadEquivalente(food, porciones);
+    return { ...r, porciones, pendiente: !!id && !food, ...(c ? { foodId: id, food, qty: c.g, medida: c.medida, antes: r } : {}) };
+  });
+  const macrosDe = (m, i, filas = filasDe(m, i)) => {
+    const o = m.options[i], menu = menuById(optId(o));
+    if (!menu) return null;
+    if (!filas.some(r => r.antes)) return menuMacros(menu, optScale(o), o.customItems || null);
+    const t = { kcal: 0, protein: 0, carbs: 0, fat: 0 };
+    filas.forEach(r => r.food && Object.keys(t).forEach(k => { t[k] += (r.food[k] || 0) * r.qty / 100; }));
+    Object.keys(t).forEach(k => { t[k] = Math.round(t[k]); });
+    return t;
+  };
+  // Con los alimentos a medio cargar se registraría con 0 kcal, o con menos de las que son.
+  const faltaCargar = filas => !menus.length || !foods && filas.some(r => !r.food || r.pendiente);
+  // Guardar y quitar regresan { bien, enTelefono, logs }: `logs` ya trae el cambio, para enseñarlo sin esperar otra respuesta de la base.
+  const resultado = (res, logsNuevos) => {
+    const enTelefono = !!(res && res.queuedOffline), bien = enTelefono || !(res && res.error);
+    return { bien, enTelefono, logs: bien ? logsNuevos : logs };
+  };
+  // Es una por comida: si ya había otra registrada, la reemplaza.
+  const guardar = async (m, menuId, macros) => {
+    const antes = loggedMealById(m.id), nuevo = { meal_name: m.name, plan_meal_id: m.id, menu_id: menuId || null };
+    ['kcal', 'protein', 'carbs', 'fat'].forEach(k => { nuevo[k] = Math.round(macros[k] || 0); });
+    return resultado(antes && antes.plan_meal_id !== m.id ? await window.CBS.updateMealLog(antes.id, menuId, macros, m.id)
+      : await window.CBS.logMeal(client.id, plan.coach_id, CB.TODAY, m.name, menuId, macros, m.id), logs.filter(l => l !== antes).concat(nuevo));
+  };
+  const quitar = async m => {
+    const l = loggedMealById(m.id);
+    return resultado(l && await window.CBS.removeMealLog(l, client.id, CB.TODAY), logs.filter(x => x !== l));
+  };
+  return { menuById, optId, optScale, menuMacros, loggedMealById, claveDe, registroDe, vistaDe, nombreDe, nombreRegistrado, mealOptionRows, cambiosDe, filasDe, macrosDe, faltaCargar, guardar, quitar };
+}
+const CB_SIN_SENAL = 'No se pudo guardar. Intenta de nuevo en un momento.', CB_MENU_CARGANDO = 'Tu menú todavía está cargando. Espera unos segundos e intenta de nuevo.';
+
+// Minutos del día del horario que escribió el coach ("14:30", "2:30 pm", "8"). null = no lo puso o no se entiende.
+function cbMinutosDe(m) {
+  const x = /(\d{1,2})(?:[:.](\d{2}))?\s*(?:h(?:rs?|oras?)?\.?)?\s*(?:([ap])\.?\s?m)?/i.exec(m.time || '');
+  if (!x || +x[1] > 23 || +(x[2] || 0) > 59) return null;
+  let h = +x[1];
+  if (x[3]) h = h % 12 + (/p/i.test(x[3]) ? 12 : 0);
+  // Sin "am" ni "pm": la comida a las 2:30 y la cena a las 8 son de la tarde.
+  else if (h && (h < 5 || h < 8 && /comida|tarde|merienda/i.test(m.name) || h < 12 && /cena|noche/i.test(m.name))) h += 12;
+  return h * 60 + +(x[2] || 0);
+}
+// Qué comida le toca: la primera sin marcar después de la última que marcó. Si ya pasó la mitad del camino a la que sigue, le toca
+// esa. Regresa también `orden` (por horario: el coach puede agregar una colación al final de la lista) y `atras`, las que dejó sin marcar.
+function cbComidaQueToca(meals, marcada, ahora) {
+  const min = meals.map(cbMinutosDe);
+  min.forEach((x, i) => { // sin horario: entre la anterior y la siguiente
+    if (x !== null) return;
+    const a = i ? min[i - 1] : null, d = min.slice(i + 1).find(y => y !== null);
+    min[i] = a === null ? d === undefined ? null : d - 120 : d > a ? (a + d) / 2 : a + 120;
+  });
+  const orden = meals.map((m, i) => ({ m, min: min[i], marcada: marcada(m) })).sort((a, b) => a.min - b.min);
+  const siguen = orden.slice(orden.map(x => x.marcada).lastIndexOf(true) + 1);
+  const toca = siguen.find((x, i) => i === siguen.length - 1 || x.min === null || ahora < (x.min + siguen[i + 1].min) / 2);
+  const atras = orden.slice(0, toca ? orden.indexOf(toca) : orden.length).filter(x => !x.marcada);
+  return { orden, toca: toca ? toca.m : null, atras: atras.map(x => x.m) };
+}
+// Anillo chico de un macro
+const cbAnillo = (valor, meta, color, fondo, size) => /*#__PURE__*/React.createElement("svg", { 'aria-hidden': true, width: size, height: size, viewBox: "0 0 30 30", style: { flexShrink: 0 } }, /*#__PURE__*/React.createElement("circle", {
+  cx: 15, cy: 15, r: 12, fill: "none", stroke: fondo, strokeWidth: 4
+}), /*#__PURE__*/React.createElement("circle", {
+  cx: 15, cy: 15, r: 12, fill: "none", stroke: color, strokeWidth: 4, strokeLinecap: "round",
+  strokeDasharray: 75.4, strokeDashoffset: 75.4 * (1 - (meta ? Math.max(0, Math.min(1, valor / meta)) : 0)), transform: "rotate(-90 15 15)"
+}));
+/* Lo primero que ve de su plan en Hoy: el platillo que sigue, cuántas comidas lleva y abajo los números del día.
+   `principal`: si su botón es el rojo de la pantalla (cuando hay entrenamiento, el rojo es el de entrenar).
+   `numeros`: la tarjeta que sale si el plan solo trae calorías y macros, sin platillos ni equivalentes. */
+function ComidaDeHoy({ client, plan, logs, cargarLogs, consumido, orbita, numeros, principal, go, T }) {
+  const e = React.createElement;
+  const [menus, setMenus] = React.useState(null); // null = todavía cargan
+  const [foods, cargarAlimentos] = useAlimentos();
+  const [dia] = React.useState(() => cbLeerDia(client.id));
+  const [conPorciones, setConPorciones] = React.useState({}); // comidas sin platillo: si traen equivalentes
+  const [ocupado, setOcupado] = React.useState(false);
+  const [pausa, setPausa] = React.useState(false); // recién marcada: un segundo toque sin querer marcaría también la que sigue
+  const [aviso, setAviso] = React.useState(null); // { m, texto } lo que acaba de marcar, o { error }
+  const [ahora, setAhora] = React.useState(() => new Date());
+  const pedirAlimentos = () => cargarAlimentos(cbIdsDelPlan(plan, dia));
+  React.useEffect(() => {
+    window.CBS.listMenus().then(setMenus);
+    pedirAlimentos();
+    plan.meals.forEach(x => x.options.length || window.CBS.getMealEquivalences(x.id).then(eqs => setConPorciones(p => ({ ...p, [x.id]: eqs.length > 0 }))));
+  }, [plan.id]);
+  React.useEffect(() => {
+    const alVolver = () => document.visibilityState === 'visible' && setAhora(new Date());
+    document.addEventListener('visibilitychange', alVolver);
+    return () => document.removeEventListener('visibilitychange', alVolver);
+  }, []);
+  const { menuById, optId, loggedMealById, vistaDe, nombreDe, filasDe, macrosDe, faltaCargar, guardar, quitar } = cbComidas({ client, plan, menus: menus || [], foods, logs, dia });
+  const { orden, toca, atras } = cbComidaQueToca(plan.meals, m => !!loggedMealById(m.id), ahora.getHours() * 60 + ahora.getMinutes());
+  const m = toca || atras[0], lleva = orden.filter(x => x.marcada).length, total = orden.length;
+  const sinPlatillo = !!m && !m.options.length;
+  if (plan.meals.every(x => conPorciones[x.id] === false)) return numeros;
+  const vista = m ? vistaDe(m) : null, o = typeof vista === 'number' ? m.options[vista] : null, menu = o ? menuById(optId(o)) : null;
+  const filas = menu ? filasDe(m, vista) : [], cambios = filas.filter(r => r.antes);
+
+  const aplicar = (r, siBien) => {
+    cargarLogs(r.logs);
+    setAviso(r.bien ? siBien : { error: CB_SIN_SENAL });
+    setOcupado(false);
+    setPausa(true);
+    setTimeout(() => setPausa(false), 700);
+  };
+  const yaLaComi = async () => {
+    if (faltaCargar(filas)) { pedirAlimentos(); return setAviso({ error: CB_MENU_CARGANDO }); }
+    setOcupado(true);
+    const r = await guardar(m, optId(o), macrosDe(m, vista, filas));
+    aplicar(r, { m, texto: 'Registraste ' + nombreDe(o, menu) + (r.enTelefono ? '. Se enviará sola cuando tengas señal.' : '.') });
+  };
+  const deshacer = async () => {
+    setOcupado(true);
+    aplicar(await quitar(aviso.m), null);
+  };
+
+  const boton = (texto, onClick, lleno) => e("button", {
+    type: 'button', onClick, disabled: ocupado || pausa,
+    style: { flex: '1 1 auto', minHeight: 48, padding: '0 10px', borderRadius: 9999, border: '1px solid ' + (lleno ? 'transparent' : cbColors.zinc300), background: lleno ? principal ? cbColors.marca : cbColors.sel : 'transparent', color: lleno ? '#fff' : T.text, fontSize: 15, fontWeight: 700, fontFamily: 'inherit', whiteSpace: 'nowrap', cursor: ocupado ? 'default' : 'pointer', opacity: ocupado ? 0.5 : 1 }
+  }, texto);
+  const verPlan = texto => boton(texto, () => go('nutricion', m.id), false);
+  const renglon = { fontSize: 14, lineHeight: 1.4, color: T.textSoft };
+  const FOTO = { width: 'calc(100% + 36px)', margin: '-18px -18px 15px' };
+  const platillo = !m ? e("div", { style: { display: 'flex', alignItems: 'center', gap: 12 } }, e("span", {
+    style: { width: 40, height: 40, borderRadius: 9999, background: '#047857', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }
+  }, e(CbIcon, { name: 'ok', size: 22, width: 2.6, color: '#fff' })), e("div", null, e("div", { style: { fontSize: 20, fontWeight: 800, letterSpacing: '-0.01em', lineHeight: 1.25, color: T.text } }, "Listo por hoy"), e("div", { style: renglon }, total === 1 ? "Ya registraste tu comida del día." : "Ya registraste tus " + total + " comidas del día.")))
+    : e(React.Fragment, null, menu ? e(MenuPhoto, { key: menu.id, menu, height: 160, style: FOTO }) : o && !menus ? e("div", { style: { ...FOTO, height: 160, background: cbColors.zinc100 } }) : null,
+      e("div", { style: renglon }, toca ? 'Te toca: ' : 'Te falta marcar: ', [m.name, m.time].filter(Boolean).join(', ')),
+      e("div", { style: { fontSize: 20, fontWeight: 800, letterSpacing: '-0.01em', lineHeight: 1.25, color: T.text, overflowWrap: 'anywhere' } },
+        menu ? nombreDe(o, menu) : o ? menus ? 'Tu platillo está en Nutrición' : 'Cargando…' : !sinPlatillo ? 'Tu propio plato' : conPorciones[m.id] === undefined ? 'Cargando…' : conPorciones[m.id] ? 'Arma tu comida con equivalentes' : 'Sin menú asignado'),
+      cambios.length ? e("div", { style: renglon }, 'Con ', cambios.map(r => r.food.name + ' en lugar de ' + r.antes.food.name).join(' y '), '.') : sinPlatillo && conPorciones[m.id] === false ? e("div", { style: renglon }, "Tu coach aún no asigna un menú para esta comida.") : null,
+      e("div", { style: { display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 13 } }, menu || o && !menus ? [
+        e(React.Fragment, { key: 1 }, boton(ocupado ? 'Guardando…' : 'Ya la comí', yaLaComi, true)), e(React.Fragment, { key: 2 }, verPlan('Ver cantidades'))
+      ] : verPlan(o || sinPlatillo && !conPorciones[m.id] ? 'Ver mi plan' : sinPlatillo ? 'Armar mi comida' : 'Ver mi plato')));
+  const enlace = { border: 'none', background: 'none', padding: '8px 0', margin: '-8px 0', minHeight: 36, fontFamily: 'inherit', fontSize: 14, fontWeight: 700, color: 'inherit', textDecoration: 'underline', cursor: 'pointer' };
+  return e("div", {
+    className: 'cb-card',
+    style: { background: T.card, border: T.cardBorder, boxShadow: T.cardShadow, borderRadius: 22, padding: 18, overflow: 'hidden' }
+  }, platillo, aviso ? e("div", {
+    role: aviso.error ? 'alert' : 'status',
+    style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, marginTop: 13, borderRadius: 14, padding: '9px 14px', fontSize: 14, lineHeight: 1.4, fontWeight: 600, background: aviso.error ? cbColors.red100 : cbColors.ok50, color: aviso.error ? cbColors.red700 : cbColors.ok700 }
+  }, e("span", { style: { minWidth: 0, overflowWrap: 'anywhere' } }, aviso.error || aviso.texto), aviso.error ? null : e("button", { type: 'button', onClick: deshacer, disabled: ocupado, style: { ...enlace, flexShrink: 0 } }, "Deshacer")) : null,
+  e("div", {
+    onClick: () => go('nutricion'),
+    style: { borderTop: '1px solid ' + T.divider, marginTop: 16, paddingTop: 16, cursor: 'pointer' }
+  }, e("div", { 'aria-hidden': true, style: { display: 'flex', gap: 6, marginBottom: 11 } }, orden.map(x => e("span", {
+    key: x.m.id, style: { flex: 1, height: 8, borderRadius: 9999, background: x.marcada ? cbColors.ok600 : T.ringTrack }
+  }))), e("div", { style: { display: 'flex', flexWrap: 'wrap', alignItems: 'baseline', justifyContent: 'space-between', gap: '2px 12px' } },
+    e("b", { style: { fontSize: 16, color: T.text } }, 'Llevas ', lleva, ' de ', total, total === 1 ? ' comida' : ' comidas'),
+    orbita ? null : e("span", { style: { fontSize: 14, color: T.textSoft } }, e("b", { style: { color: T.text } }, consumido.kcal), " de ", plan.kcal, " kcal")),
+  toca && atras.length ? e("button", {
+    type: 'button', onClick: ev => { ev.stopPropagation(); go('nutricion', atras[0].id); }, style: { ...enlace, display: 'block', fontWeight: 500, textAlign: 'left', color: T.textSoft, margin: '-4px 0 -6px' }
+  }, 'Te falta marcar: ', atras.map(x => x.name).join(', ')) : null,
+  orbita ? e("div", { style: { display: 'flex', alignItems: 'center', gap: 18, marginTop: 14 } }, orbita) : e("div", {
+    style: { display: 'flex', gap: 10, marginTop: 14 }
+  }, [['proteína', 'protein'], ['carbs', 'carbs'], ['grasa', 'fat']].map(([nombre, k]) => e("div", { key: k, style: { flex: '1 1 auto', display: 'flex', alignItems: 'center', gap: 8 } }, cbAnillo(consumido[k], plan[k], MACRO_COLORS[k], T.ringTrack, 26), e("span", {
+    style: { fontSize: 15, lineHeight: 1.25, color: T.text }
+  }, e("b", null, consumido[k], " g"), e("span", { style: { display: 'block', fontSize: 13, color: T.textSoft } }, nombre)))))));
+}
+
 function CHome({
   client,
   user,
@@ -1509,8 +1852,7 @@ function CHome({
     : null;
   const dueSoon = daysToDue !== null && daysToDue >= 0 && daysToDue <= 3;
   const [plan, setPlan] = React.useState(undefined);
-  const [planMenus, setPlanMenus] = React.useState([]);
-  const [nutritionLogs, setNutritionLogs] = React.useState([]);
+  const [nutritionLogs, cargarLogs, logsListos] = useRegistroDeHoy(client.id);
   const [nutritionStreak, setNutritionStreak] = React.useState(0);
   const [newBadge, setNewBadge] = React.useState(null);
   React.useEffect(() => {
@@ -1579,11 +1921,8 @@ function CHome({
   React.useEffect(() => {
     loadHabits();
     loadCheckins();
-    window.CBS.getActiveNutritionPlan(client.id).then(p => {
-      setPlan(p || null);
-      if (p) window.CBS.listMenus().then(setPlanMenus);
-    });
-    window.CBS.getNutritionLogs(client.id, CB.TODAY).then(setNutritionLogs);
+    window.CBS.getActiveNutritionPlan(client.id).then(p => setPlan(p || null));
+    cargarLogs();
   }, [client.id]);
   const lastCheckin = checkins && checkins[0];
   const daysSinceCheckin = lastCheckin ? Math.floor((new Date(CB.TODAY) - new Date(lastCheckin.created_at.slice(0, 10))) / 864e5) : null;
@@ -1614,6 +1953,8 @@ function CHome({
   // (antes salía también sin programa o en pacientes de solo nutrición).
   const curWeekDays = program && program.weeks.length ? (program.weeks.find(w2 => w2.week === curWeek) || { days: [] }).days : [];
   const weekCompleted = curWeekDays.length > 0 && curWeekDays.every(d => d.done);
+  // Un solo botón rojo en Hoy: el de entrenar, cuando hay una sesión para hoy o una pendiente.
+  const entrenoPrincipal = !!toca && (!weekCompleted || toca.hechas.some(d => d.abierta)) && String(program.startDate || '').slice(0, 10) <= CB.TODAY && (toca.hoy.length > 0 || toca.hechas.some(d => d.abierta) || toca.atras.length > 0 && !toca.hechas.length);
   const [trainingStreak, setTrainingStreak] = React.useState(0);
   const [olvidada, setOlvidada] = React.useState(null);
   React.useEffect(() => {
@@ -1734,28 +2075,14 @@ function CHome({
   };
   const kcalR = 44,
     kcalC = 2 * Math.PI * kcalR;
-  const miniR = 12,
-    miniC = 2 * Math.PI * miniR;
   const pct = (value, target) => target ? Math.max(0, Math.min(1, value / target)) : 0;
   const macroMiniRow = (label, value, target, color) => /*#__PURE__*/React.createElement("div", {
     style: { display: 'flex', alignItems: 'center', gap: 10 }
-  }, /*#__PURE__*/React.createElement("svg", { width: 28, height: 28, viewBox: "0 0 30 30" }, /*#__PURE__*/React.createElement("circle", {
-    cx: 15, cy: 15, r: miniR, fill: "none", stroke: T.ringTrack, strokeWidth: 4
-  }), /*#__PURE__*/React.createElement("circle", {
-    cx: 15, cy: 15, r: miniR, fill: "none", stroke: color, strokeWidth: 4, strokeLinecap: "round",
-    strokeDasharray: miniC, strokeDashoffset: miniC * (1 - pct(value, target)),
-    transform: "rotate(-90 15 15)"
-  })), /*#__PURE__*/React.createElement("div", {
+  }, cbAnillo(value, target, color, T.ringTrack, 28), /*#__PURE__*/React.createElement("div", {
     style: { fontSize: 15, color: T.text }
   }, /*#__PURE__*/React.createElement("strong", { style: { fontWeight: 700 } }, value, " g"), " ", /*#__PURE__*/React.createElement("span", { style: { color: T.textSoft } }, label)));
-  const nutritionHero = plan ? /*#__PURE__*/React.createElement("div", {
-    onClick: () => go('nutricion'),
-    className: 'cb-card',
-    style: {
-      background: T.card, border: T.cardBorder, boxShadow: T.cardShadow, borderRadius: 22,
-      padding: '20px 18px', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 18
-    }
-  }, /*#__PURE__*/(cbActiveStyle === 'constelacion' ? /*#__PURE__*/React.createElement("div", { className: 'morbit-wrap' },
+  // Los números del día en grande: cuando el plan no trae comidas, y siempre en Constelación, que tiene su órbita.
+  const numeros = plan ? /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/(cbActiveStyle === 'constelacion' ? /*#__PURE__*/React.createElement("div", { className: 'morbit-wrap' },
     /*#__PURE__*/React.createElement("div", { className: 'morbit-guide r1' }),
     /*#__PURE__*/React.createElement("div", { className: 'morbit-guide r2' }),
     /*#__PURE__*/React.createElement("div", { className: 'morbit-guide r3' }),
@@ -1781,6 +2108,18 @@ function CHome({
   }, "de ", plan.kcal, " kcal"))), /*#__PURE__*/React.createElement("div", {
     style: { flex: 1, display: 'flex', flexDirection: 'column', gap: 10 }
   }, macroMiniRow('proteína', consumed.protein, plan.protein, MACRO_COLORS.protein), macroMiniRow('carbs', consumed.carbs, plan.carbs, MACRO_COLORS.carbs), macroMiniRow('grasa', consumed.fat, plan.fat, MACRO_COLORS.fat))) : null;
+  const soloNumeros = /*#__PURE__*/React.createElement("div", {
+    onClick: () => go('nutricion'),
+    className: 'cb-card',
+    style: {
+      background: T.card, border: T.cardBorder, boxShadow: T.cardShadow, borderRadius: 22,
+      padding: '20px 18px', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 18
+    }
+  }, numeros);
+  const nutritionHero = !plan || !logsListos ? null : plan.meals.length ? /*#__PURE__*/React.createElement(ComidaDeHoy, {
+    client, plan, logs: nutritionLogs, cargarLogs, consumido: consumed, orbita: cbActiveStyle === 'constelacion' ? numeros : null,
+    numeros: soloNumeros, principal: !pendingSession && !entrenoPrincipal, go, T
+  }) : soloNumeros;
   const e = React.createElement;
   const cardStyle = { background: T.card, border: T.cardBorder, boxShadow: T.cardShadow, borderRadius: 22, padding: 18 };
   const firstName = user.name.split(' ')[0];
@@ -1843,6 +2182,8 @@ function CHome({
     const pendiente = atras.length ? renglonCta('Te quedó pendiente ' + atras[0].name + ', del ' + DIAS_CB[atras[0].dayOfWeek] + (atras.length > 1 ? ', y ' + (atras.length - 1) + ' más' : '') + '.', 'Hacerla', atras[0]) : null;
     if ((program.startDate || '').slice(0, 10) > CB.TODAY && (d || luego[0] || atras[0])) { const p = [...atras, ...hoy, ...luego].sort((a, b) => a.dayIndex - b.dayIndex)[0]; return ctaCard('Tu programa empieza el ' + CB.fmtDate(program.startDate), p.name, resumenDe(p), ctaBtn('Empezar hoy', abre(p), true)); }
     if (d) return ctaCard(sinDias ? 'Sigue' : 'Hoy te toca', d.name, resumenDe(d), ctaBtn('Empezar', abre(d)), abre(d), pendiente || (hoy[1] ? renglonCta('Después: ' + hoy[1].name + (hoy[1].scheduledTime ? ', ' + String(hoy[1].scheduledTime).slice(0, 5) : '') + '.') : null));
+    const media = hechas.find(x => x.abierta);
+    if (media) return ctaCard('Te falta terminarla', media.name, 'Lo que anotaste está guardado.', ctaBtn('Continuar', abre(media)), abre(media), pendiente);
     if (hechas.length) return ctaCard('Hoy ya entrenaste', hechas[hechas.length - 1].name, atras.length ? null : luego[0] ? 'Sigue ' + luego[0].name + ', ' + cuando(luego[0]) + '.' : null, null, null, pendiente);
     if (atras.length) return ctaCard('Te quedó pendiente', atras[0].name, 'Era del ' + DIAS_CB[atras[0].dayOfWeek] + '. Hoy no tienes otra sesión.', ctaBtn('Empezar', abre(atras[0])), abre(atras[0]));
     return ctaCard('Hoy no tienes sesión', 'Descansa', 'Sigue ' + luego[0].name + ', ' + cuando(luego[0]) + '.', ctaBtn('Adelantarla', abre(luego[0]), true));
@@ -1850,7 +2191,7 @@ function CHome({
   // Lo primero de la pantalla: retomar lo que quedó a medias, la sesión de hoy o la semana cumplida.
   const trainingCard = pendingSession ? ctaCard('Entrenamiento sin terminar', pendingDayName || 'Continúa donde te quedaste', null, e("div", {
     style: { display: 'flex', gap: 8 }
-  }, ctaBtn('Continuar', () => go('entreno')), ctaBtn('Descartar', () => setPendingSession(null), true))) : toca && !weekCompleted && (toca.hoy.length || toca.atras.length || toca.luego.length || toca.hechas.length) ? sesionDeHoy() : weekCompleted ? e("div", {
+  }, ctaBtn('Continuar', () => go('entreno')), ctaBtn('Descartar', () => setPendingSession(null), true))) : toca && (!weekCompleted && (toca.hoy.length || toca.atras.length || toca.luego.length || toca.hechas.length) || toca.hechas.some(d => d.abierta)) ? sesionDeHoy() : weekCompleted ? e("div", {
     style: { background: T.doneBg, border: T.doneBorder, borderRadius: 22, padding: 18, display: 'flex', gap: 12, alignItems: 'center' }
   }, e(CbIcon, { name: 'trofeo', color: T.doneTitle }), e("div", null, e("div", { style: { fontSize: 17, fontWeight: 700, color: T.doneTitle } }, "Semana completada"), e("div", { style: { fontSize: 14, color: T.doneText, marginTop: 2 } }, "Ya registraste todas tus sesiones de esta semana."))) : null;
   const welcomeLine = (icon, content) => e("div", { style: { display: 'flex', gap: 10, alignItems: 'flex-start' } }, e(CbIcon, { name: icon, size: 20 }), e("span", null, content));
@@ -2683,27 +3024,97 @@ function ListaEquivalentes({ grupo, porciones, propios, menus, elegir, elegido, 
     onClick: pedir
   }, "Reintentar")) : !primeros.length && !demas.length ? aviso('Pregúntale a tu coach qué opciones usar en este grupo.') : mas && !lista.length ? aviso(palabras.length ? 'No hay alimentos con ese nombre en este grupo.' : 'No hay más alimentos en este grupo.') : mas && lista.length > tope ? React.createElement("div", { ref: fin, style: { height: 1 } }) : null);
 }
+/* Lista de súper: cuánto comprar para 1, 3 o 7 días. Los días, los platillos y lo que ya echó al carrito se quedan en el teléfono,
+   porque en la tienda se abre y se cierra muchas veces. `comidas`: [{ id, nombre, vista, platillos: [{ id, nombre, filas, hoy }] }] */
+const CB_PASILLOS = [['verdura', 'Verduras'], ['fruta', 'Frutas'], ['proteina', 'Proteínas'], ['lacteo', 'Lácteos'], ['carbohidrato', 'Carbohidratos'], ['grasa', 'Grasas'], ['azucar', 'Azúcares'], ['otro', 'Otros']];
+function ListaSuper({ clientId, comidas, cargando, cerrar }) {
+  const e = React.createElement;
+  const guardado = (clave, si) => {
+    const [v, set] = React.useState(() => {
+      try { return { ...si, ...JSON.parse(localStorage.getItem(clave + clientId) || '{}') }; } catch (err) { return si; }
+    });
+    React.useEffect(() => { try { localStorage.setItem(clave + clientId, JSON.stringify(v)); } catch (err) {} }, [v]);
+    return [v, set];
+  };
+  const [lista, setLista] = guardado('cb_shoplist_', { dias: 7, elegir: false, sel: {} });
+  const [carrito, setCarrito] = guardado('cb_shoplist_checked_', {});
+  const poner = x => setLista(p => ({ ...p, ...x }));
+  const marcados = c => lista.sel[c.id] || { [c.vista]: true };
+  // Si marcó varios platillos en una comida, los días se reparten parejo: 7 días con 2 platillos son 4 y 3.
+  const diasDe = (c, p) => {
+    if (!lista.elegir) return p.id === c.vista ? lista.dias : 0;
+    const suyos = c.platillos.filter(x => marcados(c)[x.id]), i = suyos.indexOf(p);
+    return i < 0 ? 0 : Math.max(1, Math.floor(lista.dias / suyos.length) + (i < lista.dias % suyos.length ? 1 : 0));
+  };
+  const suma = {};
+  let faltan = cargando || comidas.some(c => c.cargando), cambioHoy = false;
+  const sumar = (filas, dias) => filas.forEach(r => {
+    if (!r.food) return;
+    const x = suma[r.foodId] = suma[r.foodId] || { id: r.foodId, food: r.food, qty: 0 };
+    x.qty += (parseFloat(r.qty) || 0) * dias;
+  });
+  comidas.forEach(c => c.platillos.forEach(p => {
+    const dias = diasDe(c, p);
+    if (!dias) return;
+    if (!p.hoy || lista.elegir) return sumar(p.filas, dias);
+    sumar(p.hoy, 1);
+    if (dias > 1) { sumar(p.filas, dias - 1); cambioHoy = true; }
+  }));
+  // Comidas que se quedan fuera de la lista porque todavía no elige qué va a comer ahí: se dice, para que no le falte al cocinar.
+  const fuera = lista.elegir || faltan ? [] : comidas.filter(c => !c.platillos.some(p => p.id === c.vista)).map(c => c.nombre);
+  const grupo = x => CB_PASILLOS.some(([k]) => k === x.food.category) ? x.food.category : 'otro';
+  const todo = Object.values(suma).filter(x => x.qty > 0).sort((a, b) => a.food.name.localeCompare(b.food.name));
+  const enCarrito = todo.filter(x => carrito[x.id]).length, hayCocido = x => /\bcocid[oa]s?\b/i.test(x.food.name);
+  const dias = n => n === 1 ? '1 día' : n + ' días';
+  const texto = { fontSize: 14, lineHeight: 1.4, color: cbColors.zinc600 }, titulo = { fontSize: 15, fontWeight: 700, color: cbColors.zinc900 };
+  const boton = (on, lleno) => ({ flex: lleno ? 1 : '1 1 auto', minHeight: 44, padding: '0 8px', borderRadius: 9999, border: '1.5px solid ' + (on ? cbColors.sel : cbColors.zinc300), background: on ? lleno ? cbColors.sel : cbColors.zinc100 : 'transparent', color: on && lleno ? '#fff' : on ? cbColors.zinc900 : cbColors.zinc600, fontSize: 15, fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit' });
+  return e(Modal, {
+    title: "Lista de súper",
+    onClose: cerrar,
+    footer: e(React.Fragment, null, e("div", { style: { ...texto, marginRight: 'auto', alignSelf: 'center' } }, e("div", { role: 'status' }, enCarrito, " de ", todo.length, " en el carrito"), enCarrito ? e("button", { type: 'button', onClick: () => setCarrito({}), style: { border: 'none', background: 'none', padding: '6px 0', margin: '-2px 0 -6px', fontFamily: 'inherit', fontSize: 14, fontWeight: 700, color: cbColors.zinc900, textDecoration: 'underline', cursor: 'pointer' } }, "Desmarcar todo") : null), e(Btn, { onClick: cerrar, style: { minHeight: 44 } }, "Cerrar"))
+  }, e("div", { style: titulo }, "¿Para cuántos días?"),
+  e("div", { style: { display: 'flex', gap: 8, margin: '8px 0 14px' } }, [1, 3, 7].map(n => e("button", { key: n, type: 'button', 'aria-pressed': lista.dias === n, onClick: () => poner({ dias: n }), style: boton(lista.dias === n, true) }, dias(n)))),
+  e("div", { style: { display: 'flex', gap: 8 } }, [[false, "Lo que tengo elegido"], [true, "Elegir opciones"]].map(([v, t]) => e("button", { key: t, type: 'button', 'aria-pressed': lista.elegir === v, onClick: () => poner({ elegir: v }), style: { ...boton(lista.elegir === v), fontSize: 14 } }, t))),
+  e("div", { style: { ...texto, margin: '10px 0 16px' } }, lista.elegir ? "Marca los platillos que vas a cocinar. Si marcas varios en una comida, la app reparte los días entre ellos."
+    : lista.dias === 1 ? "Son los platillos que tienes elegidos hoy." : ["Son los platillos que tienes elegidos hoy, para ", dias(lista.dias), ". Para variar, toca “Elegir opciones”.", cambioHoy ? " Lo que cambiaste hoy cuenta solo un día." : null]),
+  lista.elegir ? comidas.map(c => e("div", { key: c.id, role: 'group', 'aria-label': c.nombre, style: { marginBottom: 14 } }, e("div", { style: { ...titulo, marginBottom: 6 } }, c.nombre),
+    c.platillos.length ? c.platillos.map(p => {
+      const n = diasDe(c, p);
+      return e("button", {
+        key: p.id, type: 'button', role: 'checkbox', 'aria-checked': n > 0,
+        onClick: () => poner({ sel: { ...lista.sel, [c.id]: { ...marcados(c), [p.id]: !n } } }),
+        style: { display: 'flex', alignItems: 'center', gap: 10, width: '100%', minHeight: 48, padding: '6px 14px', marginBottom: 6, borderRadius: 14, border: '1.5px solid ' + (n ? cbColors.sel : cbColors.zinc200), background: n ? cbColors.zinc100 : 'transparent', color: n ? cbColors.zinc900 : cbColors.zinc600, fontFamily: 'inherit', fontSize: 15, fontWeight: 600, lineHeight: 1.3, textAlign: 'left', cursor: 'pointer' }
+      }, e("span", { style: { flex: 1, minWidth: 0, overflowWrap: 'anywhere' } }, p.nombre), n ? e("b", { style: { flexShrink: 0 } }, dias(n)) : null);
+    }) : e("div", { style: texto }, "Esta comida no tiene platillos."))) : null,
+  fuera.length && todo.length ? e("div", { style: { ...texto, color: cbColors.zinc900, background: cbColors.zinc50, borderRadius: 14, padding: '10px 14px', marginBottom: 14 } }, "No incluye ", e("b", null, fuera.join(', ')), ": ahí todavía no eliges tus alimentos.") : null,
+  faltan ? e("div", { role: 'status', style: { ...texto, padding: '4px 0 14px' } }, "Todavía están cargando algunos alimentos…") : null,
+  !todo.length ? faltan ? null : e("div", { style: { ...texto, padding: '12px 0', textAlign: 'center' } }, lista.elegir ? "Marca arriba los platillos que vas a cocinar." : comidas.length ? "Elige primero tus alimentos en cada comida." : "Todavía no hay platillos en tu plan.")
+    : e("div", { style: { borderTop: '1px solid ' + cbColors.zinc100, paddingTop: 14 } }, CB_PASILLOS.map(([k, nombre]) => {
+      const suyos = todo.filter(x => grupo(x) === k);
+      return suyos.length ? e("div", { key: k, style: { marginBottom: 14 } }, e("div", { style: { fontSize: 13, fontWeight: 700, color: cbColors.zinc500, textTransform: 'uppercase', letterSpacing: '0.04em', marginBottom: 2 } }, nombre), suyos.map(x => {
+        const on = !!carrito[x.id], { cuanto, peso } = cbCantidadSuper(x.food, x.qty), abajo = peso || (hayCocido(x) ? 'ya cocido' : null);
+        return e("label", { key: x.id, style: { display: 'flex', alignItems: 'center', gap: 12, minHeight: 44, padding: '4px 0', cursor: 'pointer', opacity: on ? 0.5 : 1 } },
+          e("input", { type: 'checkbox', checked: on, onChange: () => setCarrito(p => ({ ...p, [x.id]: !on })), style: { width: 20, height: 20, flexShrink: 0, accentColor: cbColors.ok600 } }),
+          e("span", { style: { flex: 1, minWidth: 0, fontSize: 15, lineHeight: 1.3, color: cbColors.zinc900, textDecoration: on ? 'line-through' : 'none' } }, x.food.name),
+          e("span", { style: { flexShrink: 0, textAlign: 'right', fontSize: 15, lineHeight: 1.25, color: cbColors.zinc900 } }, e("b", null, cuanto), abajo ? e("span", { style: { display: 'block', fontSize: 13, color: cbColors.zinc600 } }, abajo) : null));
+      })) : null;
+    }), todo.some(hayCocido) ? e("div", { style: { ...texto, background: cbColors.zinc50, borderRadius: 14, padding: '10px 14px' } }, e("b", { style: { color: cbColors.zinc900 } }, "Ya cocido"), " es el peso después de cocinarlo. En crudo, el arroz, la pasta y los frijoles pesan menos, y el pollo y la carne pesan más.") : null));
+}
 /* ── Nutrición ── */
 function CNutrition({
-  client
+  client,
+  comida
 }) {
   const [openMeals, setOpenMeals] = React.useState({}); // lo que el paciente abrió o cerró a mano
   const [plan, setPlan] = React.useState(undefined);
   const [menus, setMenus] = React.useState([]);
   const [menusListos, setMenusListos] = React.useState(false);
   const [sel, setSel] = React.useState({}); // lo que está viendo en cada comida (ver vistaDe)
-  // Lo que eligió HOY: qué opción ve y qué alimento cambió por otro. Mañana vuelve a empezar con el plan del coach.
-  // En la base solo caben las calorías y los macros de la comida; el detalle del cambio vive en este teléfono.
-  const [dia, setDia] = React.useState(() => {
-    let d = null;
-    try { d = JSON.parse(localStorage.getItem('cb_cambios_' + client.id) || 'null'); } catch (e) {}
-    d = d && d.fecha === CB.TODAY ? d : {};
-    return { fecha: CB.TODAY, sel: d.sel || {}, cambios: d.cambios || {} };
-  });
+  const [dia, setDia] = React.useState(() => cbLeerDia(client.id)); // qué opción y qué alimentos eligió hoy
   React.useEffect(() => {
     try { localStorage.setItem('cb_cambios_' + client.id, JSON.stringify(dia)); } catch (e) {}
   }, [dia]);
-  const [logs, setLogs] = React.useState([]);
+  const [logs, cargarLogs, logsListos] = useRegistroDeHoy(client.id);
   const [logging, setLogging] = React.useState(null);
   const [logError, setLogError] = React.useState(null); // { m: id de la comida, t: texto }: sale en esa tarjeta
   const [eqData, setEqData] = React.useState({});
@@ -2725,48 +3136,18 @@ function CNutrition({
     } catch (e) {}
   }, [eqSel]);
 
-  // ── Lista de súper ──
-  const [shopOpen, setShopOpen] = React.useState(false);
-  const [shopScope, setShopScope] = React.useState('all'); // 'all' | 'custom'
-  const [shopOptsSel, setShopOptsSel] = React.useState({}); // {mealId: {optIdx: true/false}}
-  const [shopChecked, setShopChecked] = React.useState(() => {
-    try {
-      return JSON.parse(localStorage.getItem('cb_shoplist_checked_' + client.id) || '{}');
-    } catch (e) {
-      return {};
-    }
-  });
-  React.useEffect(() => {
-    try {
-      localStorage.setItem('cb_shoplist_checked_' + client.id, JSON.stringify(shopChecked));
-    } catch (e) {}
-  }, [shopChecked]);
-  // Alimentos que el coach puso al personalizar un menú y que no vienen en la receta. null = todavía no
-  // llegan. Antes se bajaba el catálogo entero (más de 8,000) en cada apertura solo para estos.
-  const [allFoods, setAllFoods] = React.useState(null);
+  const [superAbierto, setSuperAbierto] = React.useState(false); // la lista de súper
+  const [allFoods, cargarAlimentos] = useAlimentos();
   const [eqElegidos, setEqElegidos] = React.useState({}); // alimentos que eligió ahora, para no volver a pedirlos
   const [eligiendo, setEligiendo] = React.useState(null); // la lista abierta para elegir un alimento
-  const agregados = React.useRef({ vivo: true });
-  React.useEffect(() => {
-    agregados.current.vivo = true;
-    return () => { agregados.current.vivo = false; clearTimeout(agregados.current.reloj); };
-  }, []);
   const cargarAgregados = p => {
-    const a = agregados.current;
-    clearTimeout(a.reloj);
-    const ids = (p.meals || []).flatMap(m => (m.options || []).flatMap(o => (o && o.customItems || []).map(ci => ci.foodId)));
+    const ids = cbIdsDelPlan(p, dia);
     // También los importados que ya había elegido en "Arma tu menú": no vienen entre los del coach.
     Object.keys(eqSel).forEach(k => {
       const elegidos = k.endsWith('_rows') ? (eqSel[k] || []).map(r => r.f) : k.endsWith('_pick') ? [eqSel[k]] : [];
       ids.push(...elegidos.filter(id => cbEsImportado({ id })));
     });
-    Object.values(dia.cambios).forEach(opciones => Object.values(opciones).forEach(c => ids.push(...Object.values(c))));
-    window.CBS.loadFoodsByIds(ids).then(r => {
-      if (!a.vivo) return;
-      if (!r.error) return setAllFoods(r.data);
-      clearTimeout(a.reloj);
-      a.reloj = setTimeout(() => cargarAgregados(p), 8000); // no llegaron: se vuelven a pedir solos
-    });
+    cargarAlimentos(ids);
   };
   const EQ_GROUPS = [{
     key: 'carbohidrato',
@@ -2831,7 +3212,7 @@ function CNutrition({
       if (p) {
         cargarAgregados(p);
         window.CBS.listMenus().then(x => { setMenus(x); setMenusListos(true); });
-        window.CBS.getNutritionLogs(client.id, CB.TODAY).then(setLogs);
+        cargarLogs();
         (p.meals || []).forEach(m => {
           window.CBS.getMealEquivalences(m.id).then(eqs => {
             if (eqs.length) {
@@ -2858,6 +3239,14 @@ function CNutrition({
   React.useEffect(() => {
     load();
   }, [client.id]);
+  // Si tocó una comida en Hoy, llega directo a ella en cuanto ya están los platillos y se recogieron las que ya marcó.
+  const irA = React.useRef(comida);
+  React.useEffect(() => {
+    const tarjeta = irA.current && plan && menusListos && logsListos && document.getElementById('cb-comida-' + irA.current);
+    if (!tarjeta) return;
+    irA.current = null;
+    tarjeta.scrollIntoView();
+  });
   if (plan === undefined) return /*#__PURE__*/React.createElement("div", {
     style: {
       padding: 32,
@@ -2870,73 +3259,10 @@ function CNutrition({
     title: "Sin plan activo",
     sub: "Tu coach a\xFAn no ha asignado un plan nutricional."
   });
-  const menuById = id => menus.find(m => m.id === id);
-  const optId = o => typeof o === 'string' ? o : o.id;
-  const optScale = o => typeof o === 'string' ? 1 : o.scale ?? 1;
-  const addMicros = (dst, food, factor) => {
-    if (!food || !food.micros) return;
-    Object.keys(food.micros).forEach(k => {
-      const v = food.micros[k];
-      if (typeof v !== 'number') return;
-      dst[k] = (dst[k] || 0) + v * factor;
-    });
-  };
-  const scaleMicros = (obj, s) => {
-    const out = {};
-    Object.keys(obj).forEach(k => out[k] = obj[k] * s);
-    return out;
-  };
-  const menuMacros = (menu, scale, customItems) => {
-    const t = {
-      kcal: 0,
-      protein: 0,
-      carbs: 0,
-      fat: 0
-    };
-    if (customItems && customItems.length && menu.items) {
-      const byId = {};
-      menu.items.forEach(it => {
-        if (it.foodId) byId[it.foodId] = it.food;
-      });
-      (allFoods || []).forEach(f => {
-        if (!byId[f.id]) byId[f.id] = f;
-      }); // alimentos que el coach agregó desde su catálogo al personalizar
-      const micros = {};
-      customItems.forEach(ci => {
-        const f = byId[ci.foodId];
-        if (!f) return;
-        const k = (ci.qty || 0) / 100;
-        t.kcal += (f.kcal || 0) * k;
-        t.protein += (f.protein || 0) * k;
-        t.carbs += (f.carbs || 0) * k;
-        t.fat += (f.fat || 0) * k;
-        addMicros(micros, f, k);
-      });
-      Object.keys(t).forEach(k => t[k] = Math.round(t[k]));
-      t.micros = micros;
-      return t;
-    }
-    const s = scale ?? 1;
-    const micros = {};
-    (menu.items || []).forEach(it => {
-      if (it.kcal != null && (it.kcal || it.protein || it.carbs || it.fat)) {
-        t.kcal += it.kcal;
-        t.protein += it.protein;
-        t.carbs += it.carbs;
-        t.fat += it.fat;
-      } else if (it.food) {
-        const k = it.qty / 100;
-        t.kcal += (it.food.kcal || 0) * k;
-        t.protein += (it.food.protein || 0) * k;
-        t.carbs += (it.food.carbs || 0) * k;
-        t.fat += (it.food.fat || 0) * k;
-        addMicros(micros, it.food, k);
-      }
-    });
-    Object.keys(t).forEach(k => t[k] = Math.round(t[k] * s));
-    t.micros = scaleMicros(micros, s);
-    return t;
-  };
+  const {
+    menuById, optId, optScale, menuMacros, loggedMealById, claveDe, registroDe, vistaDe, nombreDe, nombreRegistrado,
+    mealOptionRows, cambiosDe, filasDe, macrosDe, faltaCargar, guardar, quitar
+  } = cbComidas({ client, plan, menus, foods: allFoods, elegidos: eqElegidos, logs, dia, sel });
   const cAge = CB.ageFrom(client.birthDate) ?? client.age;
   const cMale = client.sex === 'Masculino';
   // Macros consumidas hoy (suma de logs)
@@ -2962,90 +3288,11 @@ function CNutrition({
     fat: (plan.fat || 0) - consumed.fat
   };
   const pctKcal = plan.kcal ? Math.min(100, Math.round(consumed.kcal / plan.kcal * 100)) : 0;
-  // Por el ID real de la comida: el nombre no alcanza si hay dos iguales, ej. dos "Colación".
-  const loggedMealById = mealId => logs.find(l => l.plan_meal_id === mealId) || (
-    // Respaldo para registros viejos (de antes de este arreglo) que aún no tienen
-    // plan_meal_id guardado — esos siguen identificándose por nombre.
-    logs.find(l => !l.plan_meal_id && l.meal_name === (plan.meals.find(m => m.id === mealId) || {}).name)
-  );
-
-  // ── Qué se ve en la tarjeta de cada comida ──
-  // Un número (la opción del plan), PROPIO (su plato con equivalentes) u OTRO (registró un menú que ya no está en su plan).
-  const PROPIO = 'propio', OTRO = 'otro';
-  // Nombre de cada opción dentro de su comida. Lleva número solo si el coach puso dos veces el mismo menú.
-  const claveDe = (m, i) => {
-    const id = optId(m.options[i]), n = m.options.slice(0, i).filter(o => optId(o) === id).length;
-    return n ? id + '#' + n : id;
-  };
-  const registroDe = m => {
-    const l = loggedMealById(m.id);
-    if (!l) return null;
-    if (!l.menu_id) return PROPIO;
-    const suyas = m.options.map((_, i) => i).filter(i => optId(m.options[i]) === l.menu_id);
-    if (suyas.length < 2) return suyas.length ? suyas[0] : OTRO;
-    const lejos = i => Math.abs((macrosDe(m, i) || l).kcal - l.kcal); // mismo menú, dos cantidades: la de calorías más parecidas
-    return suyas.reduce((a, b) => lejos(b) < lejos(a) ? b : a);
-  };
-  // Manda lo que está viendo ahora; si no ha tocado nada, lo que registró, y si no, lo que eligió hoy. Antes siempre
-  // volvía a la Opción 1, aunque hubiera registrado otra.
-  const vistaDe = m => {
-    const r = registroDe(m), v = sel[m.id];
-    if (v !== undefined && (v !== OTRO || r === OTRO)) return v;
-    if (r !== null) return r;
-    if (!m.options.length || dia.sel[m.id] === PROPIO) return PROPIO;
-    return Math.max(0, m.options.findIndex((_, i) => claveDe(m, i) === dia.sel[m.id]));
-  };
   const ver = (m, v) => {
     setLogError(null);
     setSel(p => ({ ...p, [m.id]: v }));
-    setDia(d => ({ ...d, sel: { ...d.sel, [m.id]: v === PROPIO ? v : claveDe(m, v) } }));
+    setDia(d => ({ ...d, sel: { ...d.sel, [m.id]: v === CB_PROPIO ? v : claveDe(m, v) } }));
   };
-  const nombreDe = (o, menu) => o && o.customName || (menu ? menu.name : 'otro platillo');
-  const nombreRegistrado = m => {
-    const r = registroDe(m);
-    return r === PROPIO ? 'tu propio plato' : nombreDe(m.options[r], menuById(loggedMealById(m.id).menu_id));
-  };
-
-  const mealOptionRows = (m, optIdx) => {
-    const o = (m.options || [])[optIdx];
-    const menu = o ? menuById(optId(o)) : null;
-    if (!menu) return [];
-    const scale = optScale(o);
-    const customItems = o && typeof o === 'object' && o.customItems || null;
-    return customItems && customItems.length ? customItems.map(ci => {
-      const found = (menu.items || []).find(it => it.foodId === ci.foodId);
-      const catalogFood = !found && allFoods ? allFoods.find(f => f.id === ci.foodId) : null; // agregado desde el catálogo
-      return {
-        foodId: ci.foodId,
-        qty: ci.qty,
-        food: found ? found.food : catalogFood
-      };
-    }) : (menu.items || []).map(it => ({
-      foodId: it.foodId,
-      qty: (it.qty || 0) * scale,
-      food: it.food
-    }));
-  };
-  // ── Renglones de una opción, con los alimentos que cambió hoy ──
-  // `porciones`: cuántas vale en su grupo (null = no se puede cambiar). `antes`: el renglón del plan, si lo cambió.
-  // `nuevo` es el alimento recién elegido, que todavía no está en el estado.
-  const alimento = (id, nuevo) => nuevo && nuevo.id === id ? nuevo : eqElegidos[id] || (allFoods || []).find(f => f.id === id) || null;
-  const cambiosDe = (m, i) => (dia.cambios[m.id] || {})[claveDe(m, i)] || {};
-  const filasDe = (m, i, cambios = cambiosDe(m, i), nuevo) => mealOptionRows(m, i).map(r => {
-    const porciones = cbPorcionesDe(r.food, r.qty), id = cambios[r.foodId];
-    const food = id && alimento(id, nuevo), c = food && porciones && cbCantidadEquivalente(food, porciones);
-    return { ...r, porciones, pendiente: !!id && !food, ...(c ? { foodId: id, food, qty: c.g, medida: c.medida, antes: r } : {}) };
-  });
-  const macrosDe = (m, i, filas = filasDe(m, i)) => {
-    const o = m.options[i], menu = menuById(optId(o));
-    if (!menu) return null;
-    if (!filas.some(r => r.antes)) return menuMacros(menu, optScale(o), o.customItems || null);
-    const t = { kcal: 0, protein: 0, carbs: 0, fat: 0 };
-    filas.forEach(r => r.food && Object.keys(t).forEach(k => { t[k] += (r.food[k] || 0) * r.qty / 100; }));
-    Object.keys(t).forEach(k => { t[k] = Math.round(t[k]); });
-    return t;
-  };
-
   // Micros planeados del día (suma de la opción seleccionada de cada comida) --
   // no son "consumidos": nutrition_logs solo guarda macros, así que esto refleja
   // el plan tal cual, igual que ya se hacía para kcal/proteína/carbos/grasa arriba.
@@ -3065,26 +3312,17 @@ function CNutrition({
   // ── Registrar ──
   const avisar = (m, t) => { setLogError({ m: m.id, t }); return false; };
   const SIN_MACROS = { kcal: 0, protein: 0, carbs: 0, fat: 0 };
-  const guardado = (m, res) => {
-    const bien = !(res && res.error) || !!res.queuedOffline;
-    if (!bien) avisar(m, 'No se pudo guardar. Intenta de nuevo en un momento.');
-    window.CBS.getNutritionLogs(client.id, CB.TODAY).then(setLogs);
-    return bien;
+  const guardado = (m, r) => {
+    if (!r.bien) avisar(m, CB_SIN_SENAL);
+    cargarLogs(r.logs);
+    return r.bien;
   };
-  // Es una por comida: si ya había otra registrada, la reemplaza.
-  const registrar = async (m, menuId, macros) => {
-    const antes = loggedMealById(m.id);
-    return guardado(m, antes && antes.plan_meal_id !== m.id
-      ? await window.CBS.updateMealLog(antes.id, menuId, macros, m.id)
-      : await window.CBS.logMeal(client.id, plan.coach_id, CB.TODAY, m.name, menuId, macros, m.id));
-  };
+  const registrar = async (m, menuId, macros) => guardado(m, await guardar(m, menuId, macros));
   const registrarOpcion = async (m, i, cambios, nuevo) => {
     const o = m.options[i], filas = filasDe(m, i, cambios, nuevo);
-    if (!menus.length || !allFoods && filas.some(r => !r.food || r.pendiente)) {
-      // El menú (o un alimento que agregó el coach o que cambió el paciente) todavía no termina de cargar: guardar
-      // ahora registraría la comida con 0 kcal o con menos de las que son.
+    if (faltaCargar(filas)) {
       if (menus.length) cargarAgregados(plan); // por si la primera vez no llegó
-      return avisar(m, 'Tu menú todavía está cargando. Espera unos segundos e intenta de nuevo.');
+      return avisar(m, CB_MENU_CARGANDO);
     }
     return registrar(m, optId(o), macrosDe(m, i, filas) || SIN_MACROS);
   };
@@ -3099,8 +3337,8 @@ function CNutrition({
     setLogging(m.id);
     setLogError(null);
     setSel(p => ({ ...p, [m.id]: v })); // al guardar o quitar la marca, la tarjeta se queda donde está
-    if (v === registroDe(m)) guardado(m, await window.CBS.deleteMealLog(loggedMealById(m.id).id));
-    else await (v === PROPIO ? registrarPropio(m) : registrarOpcion(m, v));
+    if (v === registroDe(m)) guardado(m, await quitar(m));
+    else await (v === CB_PROPIO ? registrarPropio(m) : registrarOpcion(m, v));
     setLogging(null);
   };
 
@@ -3144,16 +3382,6 @@ function CNutrition({
     });
   };
 
-  const CATEGORY_LABELS = {
-    carbohidrato: 'Carbohidratos',
-    proteina: 'Proteínas',
-    lacteo: 'Lácteos',
-    grasa: 'Grasas',
-    verdura: 'Verduras',
-    fruta: 'Frutas',
-    azucar: 'Azúcares',
-    otro: 'Otros'
-  };
   // ── Su propio plato, armado con las porciones de la comida. null si la comida no trae equivalentes ──
   const porcionesDeComida = m => (eqData[m.id] || []).filter(eq => parseFloat(eq.portions) > 0);
   const platoPropio = m => {
@@ -3311,7 +3539,7 @@ function CNutrition({
     const plato = platoPropio(m);
     if (!plato) return null;
     const { groups, chosen, tot, target, pct, pendientes } = plato;
-    const open = eqSel[m.id + '_build_open'], registrado = registroDe(m) === PROPIO;
+    const open = eqSel[m.id + '_build_open'], registrado = registroDe(m) === CB_PROPIO;
     const clear = () => setEqSel(prev => {
       const n = {
         ...prev
@@ -3577,42 +3805,17 @@ function CNutrition({
   // La pista de que un alimento se puede cambiar sale una sola vez: en la primera comida que esté abierta.
   const abierta = m => openMeals[m.id] !== undefined ? openMeals[m.id] : !loggedMealById(m.id);
   const conPista = (plan.meals || []).find(m => abierta(m) && typeof vistaDe(m) === 'number' && filasDe(m, vistaDe(m)).some(r => r.porciones));
-  const buildShoppingList = () => {
-    const totals = {}; // foodId -> { name, base_unit, category, qty }
-    (plan.meals || []).forEach(m => {
-      const vista = vistaDe(m);
-      const elegidas = shopScope === 'custom' ? m.options.flatMap((_, i) => (shopOptsSel[m.id] || {})[i] ? [mealOptionRows(m, i)] : [])
-        : typeof vista === 'number' ? [filasDe(m, vista)] // con lo que cambió hoy
-        : vista === PROPIO ? [((platoPropio(m) || {}).chosen || []).map(c => ({ foodId: c.f.id, qty: c.qty, food: c.f }))] : [];
-      elegidas.forEach(filas => {
-        filas.forEach(r => {
-          if (!r.food) return;
-          if (!totals[r.foodId]) totals[r.foodId] = {
-            name: r.food.name,
-            base_unit: r.food.base_unit || 'g',
-            category: r.food.category || 'otro',
-            qty: 0
-          };
-          totals[r.foodId].qty += parseFloat(r.qty) || 0;
-        });
-      });
+  // Lo que puede comprar en cada comida: los platillos de su plan y, si ya lo armó, su propio plato. `hoy` son los renglones con lo
+  // que cambió, porque ese cambio es de un solo día.
+  const comidasDelSuper = () => (plan.meals || []).map(m => {
+    const vista = vistaDe(m), propio = platoPropio(m);
+    const platillos = m.options.map((o, i) => {
+      const filas = mealOptionRows(m, i), hoy = i === vista ? filasDe(m, i) : [];
+      return { id: i, nombre: nombreDe(o, menuById(optId(o))), filas, hoy: hoy.some(r => r.antes) ? hoy : null };
     });
-    const list = Object.entries(totals).map(([foodId, v]) => ({
-      foodId,
-      name: v.name,
-      category: v.category,
-      qty: v.base_unit === 'g' || v.base_unit === 'ml' ? Math.round(v.qty / 5) * 5 : Math.round(v.qty * 10) / 10,
-      unit: v.base_unit
-    })).sort((a, b) => a.name.localeCompare(b.name));
-    const byCategory = {};
-    list.forEach(it => {
-      (byCategory[it.category] = byCategory[it.category] || []).push(it);
-    });
-    return {
-      list,
-      byCategory
-    };
-  };
+    if (propio && propio.chosen.length) platillos.push({ id: CB_PROPIO, nombre: 'Tu propio plato', filas: propio.chosen.map(c => ({ foodId: c.f.id, qty: c.qty, food: c.f })) });
+    return { id: m.id, nombre: m.name, vista: vista === CB_OTRO ? 0 : vista, platillos, cargando: !!(propio && propio.cargando) };
+  });
   return /*#__PURE__*/React.createElement("div", {
     style: {
       display: 'flex',
@@ -3627,18 +3830,9 @@ function CNutrition({
   }, "Plan nutricional"), /*#__PURE__*/React.createElement("button", {
     'aria-label': 'Lista de súper',
     title: 'Lista de súper',
-    onClick: () => {
-      const init = {};
-      (plan.meals || []).forEach(m => {
-        init[m.id] = {
-          [vistaDe(m)]: true
-        };
-      });
-      setShopOptsSel(init);
-      setShopOpen(true);
-    },
-    style: { border: '1px solid ' + cbColors.zinc200, background: cbColors.cardBg, color: cbColors.zinc900, borderRadius: 9999, width: 44, height: 44, padding: 0, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }
-  }, /*#__PURE__*/React.createElement(CbIcon, { name: 'super', size: 21 }))), /*#__PURE__*/React.createElement(Card, {
+    onClick: () => setSuperAbierto(true),
+    style: { border: '1px solid ' + cbColors.zinc300, background: cbColors.cardBg, color: cbColors.zinc900, borderRadius: 9999, minHeight: 44, padding: '0 16px 0 12px', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 7, flexShrink: 0, fontFamily: 'inherit', fontSize: 15, fontWeight: 700 }
+  }, /*#__PURE__*/React.createElement(CbIcon, { name: 'super', size: 21 }), "Súper")), /*#__PURE__*/React.createElement(Card, {
     pad: 18,
     style: { borderRadius: 22 }
   }, /*#__PURE__*/React.createElement("div", {
@@ -3697,7 +3891,7 @@ function CNutrition({
     title: "Micronutrientes del d\xEDa"
   })), /*#__PURE__*/React.createElement(FoodPhotoLogger, {
     client: client,
-    onLogged: () => window.CBS.getNutritionLogs(client.id, CB.TODAY).then(setLogs)
+    onLogged: () => cargarLogs()
   }), plan.notes ? /*#__PURE__*/React.createElement("div", {
     style: { padding: '0 6px' }
   }, /*#__PURE__*/React.createElement("div", {
@@ -3707,20 +3901,21 @@ function CNutrition({
   }, plan.notes)) : null, (plan.meals || []).map(m => {
     const vista = vistaDe(m), logged = loggedMealById(m.id), marcada = !!logged && registroDe(m) === vista;
     const o = typeof vista === 'number' ? m.options[vista] : null;
-    const menu = o ? menuById(optId(o)) : vista === OTRO ? menuById(logged.menu_id) : null;
+    const menu = o ? menuById(optId(o)) : vista === CB_OTRO ? menuById(logged.menu_id) : null;
     const filas = o && menu ? filasDe(m, vista) : [];
     const cargando = !allFoods && filas.some(r => !r.food || r.pendiente);
     const mm = marcada ? logged : o && menu ? macrosDe(m, vista, filas) : null;
     // Pendiente = abierta con foto grande; ya comida = recogida. Tocar el nombre abre o cierra.
     const mealOpen = abierta(m);
     const hasEq = porcionesDeComida(m).length > 0, cambio = filas.some(r => r.antes);
-    const enLugar = m.options.length > 0 && (vista === PROPIO || vista === OTRO); // no es un platillo de su plan
+    const enLugar = m.options.length > 0 && (vista === CB_PROPIO || vista === CB_OTRO); // no es un platillo de su plan
     const titulo = menu ? nombreDe(o, menu) : o && !menusListos ? 'Cargando…' : enLugar || marcada && hasEq ? 'Tu propio plato' : hasEq ? 'Arma tu comida con equivalentes' : 'Sin menú asignado';
     const ajustado = o && menu && o.customItems && !o.customName;
     return /*#__PURE__*/React.createElement(Card, {
       key: m.id,
+      id: 'cb-comida-' + m.id,
       pad: 18,
-      style: { borderRadius: 22, overflow: 'hidden' }
+      style: { borderRadius: 22, overflow: 'hidden', scrollMarginTop: 82 }
     }, menu && mealOpen ? /*#__PURE__*/React.createElement(MenuPhoto, {
       key: 'foto-' + menu.id,
       menu: menu,
@@ -3772,7 +3967,7 @@ function CNutrition({
       style: { border: '1.5px solid ' + (i === vista ? 'transparent' : cbColors.zinc300), background: i === vista ? cbColors.emerald50 : 'transparent', color: i === vista ? cbColors.emerald700 : cbColors.zinc700, borderRadius: 9999, minHeight: 44, padding: '0 16px', fontSize: 15, fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit' }
     }, "Opci\xF3n ", i + 1))) : null, logged && !marcada ? /*#__PURE__*/React.createElement("div", {
       style: { fontSize: 14, lineHeight: 1.4, color: cbColors.zinc700, background: cbColors.zinc50, borderRadius: 14, padding: '10px 14px', marginBottom: 12 }
-    }, "Ya registraste ", /*#__PURE__*/React.createElement("b", { style: { color: cbColors.zinc900 } }, nombreRegistrado(m)), vista === PROPIO ? ". Si registras tu plato, lo reemplaza." : ". Si marcas este platillo, lo reemplaza.") : null, filas.length ? /*#__PURE__*/React.createElement("div", {
+    }, "Ya registraste ", /*#__PURE__*/React.createElement("b", { style: { color: cbColors.zinc900 } }, nombreRegistrado(m)), vista === CB_PROPIO ? ". Si registras tu plato, lo reemplaza." : ". Si marcas este platillo, lo reemplaza.") : null, filas.length ? /*#__PURE__*/React.createElement("div", {
       style: { display: 'flex', flexDirection: 'column' }
     }, filas.map((r, i) => renglon(m, vista, filas, r, i, cargando))) : null, mm && (menu || mm.kcal > 0) ? /*#__PURE__*/React.createElement("div", {
       style: { borderTop: filas.length ? '1px solid ' + cbColors.zinc100 : 'none', paddingTop: filas.length ? 11 : 0, marginBottom: filas.length ? 0 : 12, fontSize: 14, color: cbColors.zinc600 }
@@ -3780,9 +3975,9 @@ function CNutrition({
       style: { marginTop: 12, background: cbColors.zinc50, borderRadius: 14, padding: '12px 14px', fontSize: 14, lineHeight: 1.4, color: cbColors.zinc700 }
     }, /*#__PURE__*/React.createElement("b", { style: { color: cbColors.zinc900 } }, cambio ? "Tu cambio es solo por hoy. " : "¿No tienes algo? "), cambio ? "Mañana regresa el platillo de tu plan." : "Toca el alimento y cámbialo por otro que vale lo mismo.") : null, filas.length && hasEq ? /*#__PURE__*/React.createElement(Btn, {
       variant: 'outline',
-      onClick: () => ver(m, PROPIO),
+      onClick: () => ver(m, CB_PROPIO),
       style: { width: '100%', minHeight: 46, justifyContent: 'center', marginTop: 10 }
-    }, "Prefiero armar otro plato") : null, vista === PROPIO && enLugar ? armarPlato(m, true) : null, menu || enLugar || o && !menusListos ? null : hasEq ? /*#__PURE__*/React.createElement(React.Fragment, null, listaGrupos(m), armarPlato(m, false)) : /*#__PURE__*/React.createElement("div", {
+    }, "Prefiero armar otro plato") : null, vista === CB_PROPIO && enLugar ? armarPlato(m, true) : null, menu || enLugar || o && !menusListos ? null : hasEq ? /*#__PURE__*/React.createElement(React.Fragment, null, listaGrupos(m), armarPlato(m, false)) : /*#__PURE__*/React.createElement("div", {
       style: { fontSize: 14, color: cbColors.zinc600 }
     }, "Tu coach a\xFAn no asigna un men\xFA para esta comida.")));
   }), extraLogs.length > 0 ? /*#__PURE__*/React.createElement(Card, {
@@ -3815,190 +4010,12 @@ function CNutrition({
       fontWeight: 700,
       color: cbColors.zinc700
     }
-  }, l.kcal, " kcal")))) : null, shopOpen ? (() => {
-    const {
-      list,
-      byCategory
-    } = buildShoppingList();
-    const catOrder = ['verdura', 'fruta', 'proteina', 'lacteo', 'carbohidrato', 'grasa', 'azucar', 'otro'];
-    const cats = catOrder.filter(c => byCategory[c] && byCategory[c].length);
-    const totalItems = list.length;
-    const boughtCount = list.filter(it => shopChecked[it.foodId]).length;
-    return /*#__PURE__*/React.createElement(Modal, {
-      title: "Lista de s\xFAper",
-      onClose: () => setShopOpen(false),
-      footer: /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("span", {
-        style: {
-          fontSize: 12,
-          color: cbColors.zinc500,
-          marginRight: 'auto'
-        }
-      }, boughtCount, "/", totalItems, " en el carrito"), /*#__PURE__*/React.createElement(Btn, {
-        variant: "outline",
-        onClick: () => setShopChecked({})
-      }, "Reiniciar marcados"), /*#__PURE__*/React.createElement(Btn, {
-        onClick: () => setShopOpen(false)
-      }, "Cerrar"))
-    }, /*#__PURE__*/React.createElement("div", {
-      style: {
-        display: 'flex',
-        gap: 6,
-        marginBottom: 12
-      }
-    }, /*#__PURE__*/React.createElement("button", {
-      onClick: () => setShopScope('all'),
-      style: {
-        flex: 1,
-        border: '1.5px solid ' + (shopScope === 'all' ? cbColors.emerald500 : cbColors.zinc200),
-        background: shopScope === 'all' ? cbColors.emerald50 : cbColors.cardBg,
-        color: shopScope === 'all' ? cbColors.emerald700 : cbColors.zinc500,
-        borderRadius: 10,
-        padding: '7px 10px',
-        fontSize: 12.5,
-        fontWeight: 700,
-        cursor: 'pointer',
-        fontFamily: 'inherit'
-      }
-    }, "Lo que tengo elegido"), /*#__PURE__*/React.createElement("button", {
-      onClick: () => setShopScope('custom'),
-      style: {
-        flex: 1,
-        border: '1.5px solid ' + (shopScope === 'custom' ? cbColors.emerald500 : cbColors.zinc200),
-        background: shopScope === 'custom' ? cbColors.emerald50 : cbColors.cardBg,
-        color: shopScope === 'custom' ? cbColors.emerald700 : cbColors.zinc500,
-        borderRadius: 10,
-        padding: '7px 10px',
-        fontSize: 12.5,
-        fontWeight: 700,
-        cursor: 'pointer',
-        fontFamily: 'inherit'
-      }
-    }, "Elegir opciones")), shopScope === 'custom' ? /*#__PURE__*/React.createElement("div", {
-      style: {
-        display: 'flex',
-        flexDirection: 'column',
-        gap: 10,
-        marginBottom: 14,
-        background: cbColors.zinc50,
-        borderRadius: 10,
-        padding: '10px 12px'
-      }
-    }, /*#__PURE__*/React.createElement("div", {
-      style: {
-        fontSize: 11.5,
-        color: cbColors.zinc500
-      }
-    }, "Marca todas las opciones que planeas cocinar esta semana \u2014 la lista suma los ingredientes de todas las que elijas."), (plan.meals || []).map(m => /*#__PURE__*/React.createElement("div", {
-      key: m.id
-    }, /*#__PURE__*/React.createElement("div", {
-      style: {
-        fontSize: 12,
-        fontWeight: 700,
-        color: cbColors.zinc600,
-        marginBottom: 4
-      }
-    }, m.name), /*#__PURE__*/React.createElement("div", {
-      style: {
-        display: 'flex',
-        flexWrap: 'wrap',
-        gap: 6
-      }
-    }, (m.options || []).map((opt, oi) => {
-      const menu = menuById(optId(opt));
-      const on = !!(shopOptsSel[m.id] || {})[oi];
-      return /*#__PURE__*/React.createElement("button", {
-        key: oi,
-        onClick: () => setShopOptsSel(prev => ({
-          ...prev,
-          [m.id]: {
-            ...(prev[m.id] || {}),
-            [oi]: !on
-          }
-        })),
-        style: {
-          border: '1.5px solid ' + (on ? cbColors.emerald300 : cbColors.zinc200),
-          background: on ? cbColors.emerald50 : cbColors.cardBg,
-          color: on ? cbColors.emerald700 : cbColors.zinc400,
-          borderRadius: 9999,
-          padding: '5px 12px',
-          fontSize: 12,
-          fontWeight: 600,
-          cursor: 'pointer',
-          fontFamily: 'inherit'
-        }
-      }, on ? '✓ ' : '', "Op. ", oi + 1, menu ? ' · ' + nombreDe(opt, menu) : '');
-    }), !(m.options || []).length ? /*#__PURE__*/React.createElement("span", {
-      style: {
-        fontSize: 11.5,
-        color: cbColors.zinc400
-      }
-    }, "Sin men\xFAs asignados") : null)))) : null, !totalItems ? /*#__PURE__*/React.createElement("div", {
-      style: {
-        padding: '20px 0',
-        textAlign: 'center',
-        color: cbColors.zinc400,
-        fontSize: 13
-      }
-    }, "No hay men\xFAs ", shopScope === 'custom' ? 'elegidos arriba' : 'asignados en tu plan', " todav\xEDa.") : /*#__PURE__*/React.createElement("div", {
-      style: {
-        display: 'flex',
-        flexDirection: 'column',
-        gap: 14
-      }
-    }, cats.map(cat => /*#__PURE__*/React.createElement("div", {
-      key: cat
-    }, /*#__PURE__*/React.createElement("div", {
-      style: {
-        fontSize: 12,
-        fontWeight: 700,
-        color: cbColors.zinc400,
-        textTransform: 'uppercase',
-        letterSpacing: '0.04em',
-        marginBottom: 6
-      }
-    }, CATEGORY_LABELS[cat] || cat), /*#__PURE__*/React.createElement("div", {
-      style: {
-        display: 'flex',
-        flexDirection: 'column',
-        gap: 2
-      }
-    }, byCategory[cat].map(it => /*#__PURE__*/React.createElement("label", {
-      key: it.foodId,
-      style: {
-        display: 'flex',
-        alignItems: 'center',
-        gap: 10,
-        padding: '6px 4px',
-        cursor: 'pointer',
-        opacity: shopChecked[it.foodId] ? 0.45 : 1
-      }
-    }, /*#__PURE__*/React.createElement("input", {
-      type: "checkbox",
-      checked: !!shopChecked[it.foodId],
-      onChange: () => setShopChecked(prev => ({
-        ...prev,
-        [it.foodId]: !prev[it.foodId]
-      })),
-      style: {
-        width: 17,
-        height: 17,
-        accentColor: cbColors.emerald500
-      }
-    }), /*#__PURE__*/React.createElement("span", {
-      style: {
-        flex: 1,
-        fontSize: 13.5,
-        color: cbColors.zinc700,
-        textDecoration: shopChecked[it.foodId] ? 'line-through' : 'none'
-      }
-    }, it.name), /*#__PURE__*/React.createElement("span", {
-      style: {
-        fontSize: 13,
-        fontWeight: 700,
-        color: cbColors.zinc700
-      }
-    }, it.qty, " ", it.unit))))))));
-  })() : null, eligiendo ? /*#__PURE__*/React.createElement(Modal, {
+  }, l.kcal, " kcal")))) : null, superAbierto ? /*#__PURE__*/React.createElement(ListaSuper, {
+    clientId: client.id,
+    comidas: comidasDelSuper(),
+    cargando: !menusListos || !allFoods,
+    cerrar: () => setSuperAbierto(false)
+  }) : null, eligiendo ? /*#__PURE__*/React.createElement(Modal, {
     title: eligiendo.nombre,
     onClose: () => setEligiendo(null)
   }, eligiendo.regresar ? /*#__PURE__*/React.createElement(Btn, {
@@ -4091,9 +4108,9 @@ function CTraining({
     capacidad: 'Capacidad'
   };
   const energySummaryCB = dx => {
-    const parts = [];
-    if (dx.energySystem) parts.push(ENERGY_SYSTEM_LABEL_CB[dx.energySystem]);
-    if (dx.energyQuality) parts.push(ENERGY_QUALITY_LABEL_CB[dx.energyQuality]);
+    const parts = [], deporte = cbPerfil(program && program.goal) !== CB_PERFILES.hipertrofia; // en hipertrofia y salud, solo los minutos
+    if (deporte && dx.energySystem) parts.push(ENERGY_SYSTEM_LABEL_CB[dx.energySystem]);
+    if (deporte && dx.energyQuality) parts.push(ENERGY_QUALITY_LABEL_CB[dx.energyQuality]);
     parts.push(dx.durationMin ? dx.durationMin + ' min' : 'sin duración definida');
     return parts.join(' · ');
   };
@@ -4124,12 +4141,15 @@ function CTraining({
 
   // Restaurar la sesión cuando el programa ya cargó (llega async de Supabase).
   // Con useState no funcionaba: al montar, program aún era null y nunca se reintentaba.
+  // Solo una vez: al tocar "Volver" el programa se vuelve a leer, y sin esto la sesión se abría otra vez.
+  const restaurada = React.useRef(false);
   React.useEffect(() => {
-    if (logging || !savedSession || !program || !program.weeks || !program.weeks.length) return;
+    if (restaurada.current || logging || !savedSession || !program || !program.weeks || !program.weeks.length) return;
     const wk = program.weeks.find(x => x.week === (savedSession.weekIdx != null ? savedSession.weekIdx : 1));
     const day = wk && wk.days.find(d => d.id === savedSession.dayId);
     if (day && (day.exercises && day.exercises.length || isSportDayCB(day))) {
       if (savedSession.weekIdx != null) setWeekIdx(savedSession.weekIdx);
+      restaurada.current = true;
       setLogging(day);
     }
   }, [program]);
@@ -4166,6 +4186,7 @@ function CTraining({
     try {
       localStorage.removeItem(SESSION_KEY);
     } catch {}
+    restaurada.current = true;
     setLogging(null);
     onLogged();
   };
@@ -4192,7 +4213,7 @@ function CTraining({
     onBack: stopLogging
   });
   const toca = queToca(program, wk), esHoy = d => w === curWeek && !toca.sinDias && d.dayOfWeek === diaDeLaSemana(CB.TODAY);
-  const firstPending = w === curWeek && toca.hoy[0] || wk.days.find(d => !d.done);
+  const firstPending = w === curWeek && (toca.hoy[0] || toca.hechas.find(d => d.abierta)) || wk.days.find(d => !d.done);
   return /*#__PURE__*/React.createElement("div", {
     style: {
       display: 'flex',
@@ -4282,8 +4303,8 @@ function CTraining({
         fontSize: 17
       }
     }, day.name), day.done ? /*#__PURE__*/React.createElement(Badge, {
-      tone: "success"
-    }, "Registrada") : esHoy(day) ? /*#__PURE__*/React.createElement("span", { style: { fontSize: 13, fontWeight: 700, color: '#fff', background: cbColors.sel, borderRadius: 9999, padding: '3px 10px' } }, "Hoy") : null), /*#__PURE__*/React.createElement("div", {
+      tone: esHoy(day) && day.abierta ? "warning" : "success"
+    }, esHoy(day) && day.abierta ? "Sin terminar" : "Registrada") : esHoy(day) ? /*#__PURE__*/React.createElement("span", { style: { fontSize: 13, fontWeight: 700, color: '#fff', background: cbColors.sel, borderRadius: 9999, padding: '3px 10px' } }, "Hoy") : null), /*#__PURE__*/React.createElement("div", {
       style: {
         fontSize: 13.5,
         color: cbColors.zinc600,
@@ -4371,7 +4392,7 @@ function CTraining({
     }, techniqueSummaryCB(dx)) : null)), day.exercises.length || isSportDayCB(day) ? /*#__PURE__*/React.createElement(Btn, {
       onClick: () => startLogging(day),
       style: { marginTop: 8, minHeight: 52, justifyContent: 'center', fontSize: 16, fontWeight: 700, background: cbColors.marca }
-    }, day.done ? 'Editar registro' : 'Registrar sesión') : null) : null);
+    }, day.done ? esHoy(day) && day.abierta ? 'Continuar' : 'Editar registro' : 'Registrar sesión') : null) : null);
   }), program.notes ? /*#__PURE__*/React.createElement("div", {
     style: { padding: '0 6px' }
   }, /*#__PURE__*/React.createElement("div", {
@@ -5968,7 +5989,7 @@ function SessionLoggerSupa({
       color: cbColors.zinc600,
       fontFamily: 'inherit'
     }
-  }, 'Descanso solo: ', autoDescanso ? 'sí' : 'no')), /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("div", {
+  }, 'Descanso automático: ', autoDescanso ? 'sí' : 'no')), /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("div", {
     style: {
       display: 'flex',
       justifyContent: 'space-between',

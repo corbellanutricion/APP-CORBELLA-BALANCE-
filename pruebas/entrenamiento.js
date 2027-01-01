@@ -70,6 +70,16 @@ const pruebas = {
     await irA(p, 'Entreno'); await irA(p, 'Registrar sesión'); await serie(p, 1, 'Sentadilla').waitFor();
   },
 
+  async 'una sesión a medias se retoma desde Hoy y desde Entreno; terminada, ya no'(abrir) {
+    const p = await hoy(abrir);
+    await serie(p, 1, 'Sentadilla').click(); await p.waitForTimeout(1500); await irA(p, 'Volver');
+    await p.getByText('Sin terminar', { exact: true }).waitFor(); await irA(p, 'Continuar'); await serie(p, 2, 'Sentadilla').waitFor();
+    igual(await serie(p, 1, 'Sentadilla').getAttribute('aria-checked'), 'true', 'sigue marcada');
+    await p.getByRole('radio', { name: /^RPE 7/ }).click(); await p.getByLabel('Duración en minutos').fill('40');
+    await p.getByRole('button', { name: 'Terminar y guardar sesión' }).click(); await p.getByRole('button', { name: 'Terminar así' }).click();
+    await p.getByRole('button', { name: 'Volver al inicio' }).click(); await irA(p, 'Hoy'); await p.getByText('Hoy ya entrenaste').or(p.getByText('Semana completada')).first().waitFor();
+  },
+
   async 'Hoy avisa la que quedó pendiente'(abrir) {
     const p = await abrir('?as=p2', "__T.workout_logs = __T.workout_logs.filter(l => l.program_day_id !== 'pr_hoyw3d0')");
     await p.getByText('Te quedó pendiente Torso, del lunes.').waitFor();
@@ -123,8 +133,7 @@ const pruebas = {
     await irA(p, 'kg → lb'); await p.getByText('La vez pasada, 25 dic: 137.8 lb × 8, 8, 8').waitFor();
     await serie(p, 1, 'Sentadilla').click(); await p.waitForTimeout(1500);
     igual(await guardadas(p, 'e0'), [[1, 62.5, 8, 2]], 'en la base sigue en kg');
-    await irA(p, 'Volver'); await irA(p, 'Hoy'); await irA(p, 'Entreno');
-    await p.getByRole('button', { name: /Registrar sesión|Editar registro|Continuar/ }).first().click();
+    await irA(p, 'Volver'); await irA(p, 'Hoy'); await p.getByText('Te falta terminarla').waitFor(); await irA(p, 'Continuar');
     await p.getByText('La vez pasada, 25 dic: 137.8 lb × 8, 8, 8').waitFor();
   },
 
@@ -151,6 +160,14 @@ const pruebas = {
     await p.waitForFunction(() => __T.workout_logs.some(l => l.program_day_id === 'pr_hoyw3d1' && l.session_rpe === 7));
     await p.waitForFunction(() => (JSON.parse(localStorage.cb_pending_workout_sessions || '[]')).length === 0);
     igual([(await guardadas(p, 'e0')).length, (await guardadas(p, 'e2')).length, (await refs(p, 'e0'))[0]], [3, 3, 62.5], 'completa');
+  },
+
+  async 'cardio: en hipertrofia dice los minutos; en alto rendimiento, también el sistema'(abrir) {
+    const pon = goal => `__T.programs.find(x => x.id === 'pr_hoy').goal = '${goal}'; __T.program_exercises.push({ ...__T.program_exercises.find(e => e.program_day_id === 'pr_hoyw3d1'), id: 'cardio1', pillar: 'sistemas_energeticos', energy_system: 'alactico', energy_quality: 'potencia', duration_min: 20, sort: 9 });`;
+    for (const [goal, sale] of [['hipertrofia', false], ['rendimiento', true]]) {
+      const p = await abrir('?as=p2', pon(goal)); await p.getByText('Hoy te toca').waitFor(); await irA(p, 'Entreno'); await p.getByText(/\b20 min/).first().waitFor();
+      igual(/Aláctico/.test(await p.locator('main').innerText()), sale, goal); await p.close();
+    }
   },
 
   async 'modo tablet: un toque, descanso y cierre en la misma pantalla'(abrir) {
