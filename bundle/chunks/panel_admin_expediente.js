@@ -8234,7 +8234,7 @@ function PasosPrograma({ delExpediente, prioridades, semana, series, puestos, co
   return h(Card, { pad: 16 }, h("div", { style: { fontSize: 16, fontWeight: 700, marginBottom: 10 } }, 'Así se arma el programa'), h("ol", { style: { listStyle: 'none', margin: 0, padding: 0, display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: 12 } }, pasos.map((p, i) => h("li", {
     key: p.t, 'aria-current': i === sigue ? 'step' : undefined,
     style: { display: 'flex', flexDirection: 'column', gap: 6, border: (i === sigue ? '2px solid ' + cbColors.sel : '1px solid ' + cbColors.zinc200), borderRadius: 12, padding: i === sigue ? 11 : 12 }
-  }, h("div", { style: { display: 'flex', alignItems: 'center', gap: 8, fontSize: 14.5, fontWeight: 700 } }, h("span", { 'aria-hidden': true, style: { width: 24, height: 24, flexShrink: 0, borderRadius: '50%', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', fontSize: 13, background: p.ok ? cbColors.ok50 : i === sigue ? cbColors.sel : cbColors.zinc100, color: p.ok ? cbColors.ok700 : i === sigue ? '#fff' : cbColors.zinc600 } }, p.ok ? '✓' : i + 1), p.t, p.ok ? h("span", { style: { fontSize: 12.5, fontWeight: 600, color: cbColors.ok700 } }, 'Listo') : i === sigue ? h("span", { style: { fontSize: 12.5, fontWeight: 600, color: cbColors.zinc600 } }, 'Sigue este') : null), h("div", { style: { flex: 1, fontSize: 13, lineHeight: 1.5, color: cbColors.zinc600 } }, p.d), h("div", { style: { display: 'flex', flexWrap: 'wrap', gap: 8 } }, p.b.map(([txt, f], k) => h(Btn, { key: txt, size: 'sm', variant: i === sigue && !k ? undefined : 'outline', onClick: f, style: { minHeight: 40, whiteSpace: 'normal' } }, txt)))))), h("div", { style: { fontSize: 13, lineHeight: 1.5, color: cbColors.zinc600, marginTop: 10 } }, 'La tabla de abajo es este mismo plan, semana por semana. No hace falta llenarla: úsala para revisar, o para cambiar un solo día o una sola semana.'));
+  }, h("div", { style: { display: 'flex', alignItems: 'center', gap: 8, fontSize: 14.5, fontWeight: 700 } }, h("span", { 'aria-hidden': true, style: { width: 24, height: 24, flexShrink: 0, borderRadius: '50%', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', fontSize: 13, background: p.ok ? cbColors.ok50 : i === sigue ? cbColors.sel : cbColors.zinc100, color: p.ok ? cbColors.ok700 : i === sigue ? '#fff' : cbColors.zinc600 } }, p.ok ? '✓' : i + 1), p.t, p.ok ? h("span", { style: { fontSize: 12.5, fontWeight: 600, color: cbColors.ok700 } }, 'Listo') : i === sigue ? h("span", { style: { fontSize: 12.5, fontWeight: 600, whiteSpace: 'nowrap', color: cbColors.zinc600 } }, 'Sigue este') : null), h("div", { style: { flex: 1, fontSize: 13, lineHeight: 1.5, color: cbColors.zinc600 } }, p.d), h("div", { style: { display: 'flex', flexWrap: 'wrap', gap: 8 } }, p.b.map(([txt, f], k) => h(Btn, { key: txt, size: 'sm', variant: i === sigue && !k ? undefined : 'outline', onClick: f, style: { minHeight: 40, whiteSpace: 'normal' } }, txt)))))), h("div", { style: { fontSize: 13, lineHeight: 1.5, color: cbColors.zinc600, marginTop: 10 } }, 'La tabla de abajo es este mismo plan, semana por semana. No hace falta llenarla: úsala para revisar, o para cambiar un solo día o una sola semana.'));
 }
 /* ── Prioridades y volumen. Abre con las MISMAS series que tiene la tabla de Dosificación y solo cambia lo que el coach
    mueve; lo demás se queda como está. Escribe al tocar "Aplicar al plan" y nunca toca ejercicios, registros ni semanas
@@ -8391,7 +8391,7 @@ function VolumenFasesModal({ program, coachId, groups, curWeek, week, targetOf, 
       onClick: apply, disabled: busy || !hayCambios || !!noDays.length
     }, busy ? 'Guardando…' : 'Aplicar al plan'))
   }, h("div", { style: { fontSize: 13.5, color: cbColors.zinc600, marginBottom: 12, lineHeight: 1.5 } }, h("b", null, '1. '), 'Elige una prioridad y con cuántas series arranca. ', h("b", null, '2. '), 'Toca los músculos que van en ella. ', h("b", null, '3. '), 'Toca "Aplicar al plan". Las series son por semana y cuentan directas más indirectas.'), h(AvisoInteres, { interes, groups, rows, onAssign: assign, onRetry: onLeerInteres }), h(PrioridadesEnGrupo, {
-    groups, rows, plan, fases, weeks: program.weeks, i0, coachId, program, arranqueDe: k => arranqueDe(b, k), onArranque: ponerArranque, onSeries: (g, v) => ponerFila(g, conInicio(b, g, v), 'start ' + g), onAssign: assign, onUndo: hist.length ? deshacer : null
+    groups, rows, plan, fases, weeks: program.weeks, i0, coachId, program, arranqueDe: k => arranqueDe(b, k), elegido: b.arr, onArranque: ponerArranque, onSeries: (g, v) => ponerFila(g, conInicio(b, g, v), 'start ' + g), onAssign: assign, onUndo: hist.length ? deshacer : null
   }), aMano.length ? note('No llevan la progresión de las fases, porque alguna semana se ajustó a mano: ' + enLista(aMano.map(g => {
     const otras = plan[g].filter((_, i) => i > i0 && !esSuave(fases[i]));
     return otras.length && otras[0] !== rows[g].start && otras.every(v => v === otras[0]) ? g + ' (' + rows[g].start + ' en la ' + sem(i0) + ' y ' + otras[0] + ' en las demás)' : g;
@@ -8465,7 +8465,7 @@ function GuiaLimites({ cuenta, contadores }) {
 }
 /* ── Prioridades en grupo: cada prioridad enseña su rango y con cuántas series arranca; se escoge una y se tocan todos los
    músculos que van en ella. El número de cada músculo también se puede mover suelto. ── */
-function PrioridadesEnGrupo({ groups, rows, plan, fases, weeks, i0, coachId, program, arranqueDe, onArranque, onSeries, onAssign, onUndo }) {
+function PrioridadesEnGrupo({ groups, rows, plan, fases, weeks, i0, coachId, program, arranqueDe, elegido, onArranque, onSeries, onAssign, onUndo }) {
   const h = React.createElement;
   const [brush, setBrush] = React.useState('Primaria');
   const [categ, setCateg] = React.useState('');
@@ -8503,7 +8503,7 @@ function PrioridadesEnGrupo({ groups, rows, plan, fases, weeks, i0, coachId, pro
       style: { display: 'block', width: '100%', minHeight: 64, padding: '8px 10px', lineHeight: 1.4, textAlign: 'left', border: 'none', background: on ? PRIORIDAD_COLOR[k] : 'transparent', color: on ? '#fff' : cbColors.zinc700, fontFamily: 'inherit', fontSize: 14.5, fontWeight: 700, cursor: 'pointer' }
     }, h("div", null, k), h("div", { style: { fontSize: 12.5, fontWeight: 600 } }, seriesDe(k) + ' por semana'), h("div", { style: { fontSize: 12.5, fontWeight: 600, ...(pasados.includes(k) ? { display: 'inline-block', padding: '0 6px', marginLeft: -6, borderRadius: 6, background: cbColors.amber100, color: cbColors.amber700 } : {}) } }, llevasDe(k, tope, cuenta))), h("div", { style: { padding: '8px 10px 10px' } }, h("div", { style: { fontSize: 12.5, fontWeight: 700, color: cbColors.zinc600, marginBottom: 4 } }, i0 ? 'En la ' + sem(i0) + ' lleva' : 'Arranca en'), h(ContadorSeries, {
       valor: v, min: 1, etiqueta: 'Series con las que arranca ' + k, onCambio: n => onArranque(k, n)
-    }), v === idea.start ? h("div", { style: { fontSize: 12.5, color: cbColors.zinc500, paddingTop: 6 } }, 'Sugerido para iniciar') : h("button", { style: enlace, onClick: () => onArranque(k, idea.start) }, 'Puedes iniciar en ' + idea.start), llega !== i0 ? h("div", { style: { fontSize: 12.5, color: cbColors.zinc500 } }, llega < 0 ? 'No llega a ' + minimo + ' en este programa' : 'Llega a ' + minimo + ' en la ' + sem(llega)) : null, suyos.some(g => rows[g].start !== v) ? h("button", { style: enlace, onClick: () => onArranque(k, v, true) }, 'Poner ' + v + ' a los ' + suyos.length + ' músculos') : null));
+    }), v === idea.start ? h("div", { style: { fontSize: 12.5, color: cbColors.zinc500, paddingTop: 6 } }, 'Sugerido para iniciar') : h("button", { style: enlace, onClick: () => onArranque(k, idea.start) }, 'Puedes iniciar en ' + idea.start), llega !== i0 ? h("div", { style: { fontSize: 12.5, color: cbColors.zinc500 } }, llega < 0 ? 'No llega a ' + minimo + ' en este programa' : 'Llega a ' + minimo + ' en la ' + sem(llega)) : null, suyos.some(g => rows[g].start !== v) && (v >= idea.start || v === elegido[k]) ? h("button", { style: enlace, onClick: () => onArranque(k, v, true) }, 'Poner ' + v + ' a los ' + suyos.length + ' músculos') : null));
   };
   return h("div", { style: { display: 'flex', flexDirection: 'column', gap: 12 } }, h("div", { style: line }, Object.keys(PRIORIDAD_PLANTILLAS).map(k => h("button", { key: k, style: small, onClick: () => usePreset(PRIORIDAD_PLANTILLAS[k]) }, k)), h(Select, {
     value: '', 'aria-label': 'Plantilla por categoría', options: [['', 'Plantilla por categoría…'], ...Object.keys(PRIORIDAD_CATEGORIAS).map(k => [k, k])],
@@ -11747,7 +11747,7 @@ const pctDescargaDe = (planes, fases) => {
   return [DELOAD_PCT_DEFAULT, 40, 60, 30, 70].reduce((a, p) => van(p) > van(a) ? p : a);
 };
 // El número que más se repite; si empatan, el menor.
-const moda = l => { const n = {}; l.forEach(v => { n[v] = (n[v] || 0) + 1; }); return +Object.keys(n).sort((a, b) => n[b] - n[a] || a - b)[0]; };
+const moda = (l, empate) => { const n = {}; l.forEach(v => { n[v] = (n[v] || 0) + 1; }); return +Object.keys(n).sort((a, b) => n[b] - n[a] || (+b === empate) - (+a === empate) || a - b)[0]; };
 // RIR entero de una semana: el más holgado del rango, salvo la última semana seguida de mantenimiento.
 const rirDeSemana = (fases, i, level) => {
   const rg = RIR_BY_PHASE[fases[i]] && RIR_BY_PHASE[fases[i]][level];
@@ -12031,10 +12031,12 @@ const reglasDelPlan = ({ groups, ses, base, hoy }) => {
     const m = base[g], i0 = semanaIni(e);
     return { priority, step: pasoDe(m, i0, e.fases, VOL_FASES_DEFAULT[priority].step), max: Math.max(VOL_PRIORITY[priority].max, ...m.slice(i0).map(sumaFila)), start: sumaFila(m[i0]), days: ses.map((_, di) => di).filter(di => m.some((f, i) => i >= hoy && f[di] > 0)), m, ref: m, manual: false };
   };
-  // Con cuántas series arranca una prioridad: el número que llevan sus músculos, o lo sugerido si no tiene ninguno.
+  // Con cuántas series arranca una prioridad: el número que más llevan sus músculos. Si empatan o no tiene ninguno, el que
+  // puso el coach, o lo sugerido: con Pecho en 2 y Bíceps en 1, Mantenimiento dice 2.
   const arranqueDe = (e, k) => {
+    const idea = e.arr[k] || VOL_FASES_DEFAULT[k].start;
     const s = groups.filter(g => e.rows[g].priority === k && e.rows[g].start > 0).map(g => e.rows[g].start);
-    return s.length ? moda(s) : e.arr[k] || VOL_FASES_DEFAULT[k].start;
+    return s.length ? moda(s, idea) : idea;
   };
   // Conserva los días que ya usa y agrega o quita según su prioridad, con al menos 2 series en cada uno.
   const escogerDias = (e, g, r) => {

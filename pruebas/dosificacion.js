@@ -71,7 +71,8 @@ const pruebas = {
     await objetivo(p, 'Pecho').fill('2'); await p.getByText('Pecho: 2 series de la S1 a la S6. Guardado.').waitFor();
     igual([await renglon(p, 'Pecho'), await plan(p, 'Pecho')], [[2, 0, 0, 0, 2, 0], [2, 2, 2, 2, 2, 2]], 'tabla y base');
     igual(await ejercicios(p, 'Pecho'), [1, 1, 1, 1, 1, 1], 'los ejercicios no cambian solos');
-    await ventana(p); igual([await val(series(p, 'Pecho')), await p.getByRole('button', { name: 'Quitar Pecho del día 4' }).innerText()], [2, 'Pecho 2✕'], 'la ventana dice 2'); await cerrar(p);
+    await ventana(p); igual([await val(series(p, 'Pecho')), await p.getByRole('button', { name: 'Quitar Pecho del día 4' }).innerText()], [2, 'Pecho 2✕'], 'la ventana dice 2');
+    igual([await val(arranque(p, 'Mantenimiento')), await boton(p, 'Poner 2 a los 2 músculos').count()], [2, 1], 'Mantenimiento dice 2 y ofrece subir también Bíceps'); await cerrar(p);
     await p.getByText('Los ejercicios todavía llevan otras series en Pecho.').waitFor();
     await boton(p, 'Pasar series a los ejercicios').last().click(); await p.getByText('Superior B, S1 a S6').waitFor(); await boton(p, 'Cambiar 1 ejercicio').click();
     await p.getByText('1 ejercicio cambió en S1 a S6.').waitFor();
@@ -104,6 +105,15 @@ const pruebas = {
     await aplicar(p);
     igual([await plan(p, 'Cuádriceps'), await plan(p, 'Pecho'), await plan(p, 'Bíceps'), await prioridad(p, 'Pecho')], [[8, 10, 12, 12, 12, 6], [7, 8, 9, 9, 9, 5], [2, 2, 2, 2, 2, 2], 'Secundaria'], 'lo que quedó guardado');
     igual(await Promise.all(MUSCULOS.map(async g => (await plan(p, g))[0] === await val(objetivo(p, g)))), MUSCULOS.map(() => true), 'la tabla dice lo mismo en todos');
+  },
+
+  async 'un programa que ya llevaba 1 serie se queda así, y con un toque todos pasan a 2'(abrir) {
+    const uno = d => BLOQUE.map(() => DIAS.map((_, i) => i === d ? 1 : 0)), deMant = ['Pecho', 'Bíceps', 'Tríceps'], llevan = p => Promise.all(deMant.map(async g => val(series(p, g))));
+    const p = await dosificacion(abrir, { extra: conPlan({ Pecho: uno(3), 'Bíceps': uno(1), 'Tríceps': uno(1) }) + conPrioridad(Object.fromEntries(deMant.map(g => [g, ['Mantenimiento', 1]]))) });
+    await ventana(p); igual([await llevan(p), await val(arranque(p, 'Mantenimiento'))], [[1, 1, 1], 1], 'abre como estaba');
+    await series(p, 'Pecho').fill('2'); igual([await val(arranque(p, 'Mantenimiento')), await p.getByRole('button', { name: /^Poner 1 a los/ }).count()], [1, 0], 'no ofrece bajar Pecho a 1');
+    await boton(p, 'Puedes iniciar en 2').click(); igual([await llevan(p), await val(arranque(p, 'Mantenimiento'))], [[2, 2, 2], 2], 'un toque');
+    await boton(p, 'Deshacer').last().click(); igual(await llevan(p), [2, 1, 1], 'y se deshace');
   },
 
   async 'en descarga quedan al menos 2 series por sesión, y el coach lo puede cambiar'(abrir) {
