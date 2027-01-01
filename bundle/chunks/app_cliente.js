@@ -2318,7 +2318,7 @@ const BADGE_CATALOG = {
   nutrition_streak_100: { icon: 'racha', title: '100 días de racha', desc: 'Registraste tu nutrición 100 días seguidos.' },
   training_streak_4: { icon: 'entreno', title: '4 semanas cumplidas', desc: 'Completaste tu entrenamiento 4 semanas seguidas.' },
   training_streak_12: { icon: 'entreno', title: '12 semanas cumplidas', desc: 'Completaste tu entrenamiento 12 semanas seguidas.' },
-  first_pr: { icon: 'trofeo', title: 'Primer PR', desc: 'Superaste tu propia marca en un ejercicio por primera vez.' }
+  first_pr: { icon: 'trofeo', title: 'Primer récord', desc: 'Superaste tu propia marca en un ejercicio por primera vez.' }
 };
 function BadgeUnlockedToast({
   badgeKey,
