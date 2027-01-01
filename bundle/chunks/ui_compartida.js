@@ -274,9 +274,11 @@ function Card({
   children,
   style,
   onClick,
+  id,
   pad = 20
 }) {
   return /*#__PURE__*/React.createElement("div", {
+    id: id,
     onClick: onClick,
     className: 'cb-card',
     style: {
@@ -2804,12 +2806,27 @@ function cbMultiplicarMedida(texto, veces) {
 // Usa household_measure_g (peso REAL del objeto: 1 lata de atún = 100 g) y NO portion_g (1 equivalente = 30 g de atún);
 // si no, 175 g de atún salían como "6 latas". Sin household_measure_g cae a portion_g.
 function foodMeasureText(food, qty) {
+  const base = cbMedidaBase(food);
+  return base && cbMultiplicarMedida(base.medida, (parseFloat(qty) || 0) / base.g);
+}
+// La medida casera de un alimento y lo que pesa: { medida: "1 lata", g: 100 }. null = no la tiene, o no es de fiar.
+function cbMedidaBase(food) {
   if (!food || !food.household_measure) return null;
   const importado = cbEsImportado(food), suya = importado && cbMedidaEsPorcion(food);
-  const baseG = !suya && +food.household_measure_g > 0 ? +food.household_measure_g : +food.portion_g;
-  if (!(baseG > 0) || !suya && !cbMedidaConfiable(food)) return null;
-  const medida = importado && !suya ? food.household_measure.split(/[,(]/)[0].trim() : food.household_measure;
-  return cbMultiplicarMedida(medida, (parseFloat(qty) || 0) / baseG);
+  const g = !suya && +food.household_measure_g > 0 ? +food.household_measure_g : +food.portion_g;
+  if (!(g > 0) || !suya && !cbMedidaConfiable(food)) return null;
+  return { medida: importado && !suya ? food.household_measure.split(/[,(]/)[0].trim() : food.household_measure, g };
+}
+// Cuánto comprar: { cuanto: "14 piezas", peso: "700 g" } o { cuanto: "1.4 kg", peso: null }. Las piezas van para arriba (no se
+// vende media lata), salvo que pase por nada. Lo muy chico (almendras, fresas) se compra por peso, no contado.
+const CB_SE_CUENTA = /^(pieza|lata|rebanada|tortilla|tostada|sobre|barra|barrita|bolsa|bolsita|paquete|huevo|clara|galleta|bolillo|pan|unidad|envase|bote|botella|filete|salchicha)(s|es)?\b/;
+function cbCantidadSuper(food, qty) {
+  const ml = food.base_unit === 'ml', otra = food.base_unit && !ml && food.base_unit !== 'g';
+  const peso = otra ? Math.round(qty * 10) / 10 + ' ' + food.base_unit : qty >= 995 ? Math.round(qty / 100) / 10 + (ml ? ' L' : ' kg') : cbRedondearG(qty) + (ml ? ' ml' : ' g');
+  const base = cbMedidaBase(food), leida = base && cbLeerMedida(base.medida), una = leida && base.g / leida[0];
+  if (!leida || otra || !CB_SE_CUENTA.test(cbSinAcentos(leida[1])) || una < (cbSinAcentos(food.category) === 'carbohidrato' ? 8 : 20)) return { cuanto: peso, peso: null };
+  const n = Math.max(1, Math.ceil(qty / una - 0.1));
+  return { cuanto: n + ' ' + cbNumeroMedida(leida[1].replace(/\s*\([^)]*\d[^)]*\)/g, ''), n > 1), peso };
 }
 // ¿La medida describe 1 porción ("⅓ taza" = 50 g = 1 equivalente) o un objeto de otro peso (1 lata de atún = 100 g)?
 // En un importado ya corregido, la medida que escribió el coach empieza con número; la de USDA, no.
@@ -3110,6 +3127,7 @@ Object.assign(window, {
   dishTypeGuess,
   MenuThumb,
   foodMeasureText,
+  cbCantidadSuper,
   CB_ORDEN_ES,
   cbSinAcentos,
   cbEsImportado,
@@ -3287,12 +3305,14 @@ const avisosTecnica = ({ technique, fase, nivel, exerciseId, load }) => {
    encendió para esa persona. La base (peso, repeticiones, RIR, RPE, minutos, cuestionario, check-in,
    dolencias, tonelaje) es de todos y no pasa por aquí. */
 const CB_PERFILES = {
-  hipertrofia: { nombre: 'Hipertrofia y salud', que: 'Series por músculo, carga, RIR y RPE.', extras: [] },
+  hipertrofia: { nombre: 'Hipertrofia y salud', que: 'Series por músculo, carga, RIR y RPE. Sin nada de atletas.', extras: [], ocultos: ['competencias', 'atleta', 'velocidad'] },
   hibrido: { nombre: 'Híbrido', que: 'Lo de hipertrofia, más preparación física, velocidad de barra, pruebas y competencias.', extras: ['pruebas', 'competencias', 'velocidad'] },
   rendimiento: { nombre: 'Alto rendimiento', que: 'Preparación física todos los días, con todo lo anterior y el perfil del atleta.', extras: ['pruebas', 'competencias', 'velocidad', 'atleta'] }
 };
 const cbPerfil = goal => CB_PERFILES[goal] || CB_PERFILES.hipertrofia;
 const cbPerfilIncluye = (goal, extra) => cbPerfil(goal).extras.includes(extra);
+// En hipertrofia y salud lo de atletas no sale ni con datos guardados de antes: siguen en la base y se ven al encenderlo en "Perfil".
+const cbPerfilOculta = (goal, extra) => (cbPerfil(goal).ocultos || []).includes(extra);
 // Días con modelo de rendimiento (pilar y rol): todos en alto rendimiento; en híbrido, solo los de preparación física.
 const cbDiaRendimiento = (program, day) => program.goal === 'rendimiento' || (program.goal === 'hibrido' && !!day && day.sessionType === 'preparacion_fisica');
 // ¿Tiene al menos un dato guardado? Si no se puede saber (sin señal), contesta que sí: en duda no se esconde nada.
