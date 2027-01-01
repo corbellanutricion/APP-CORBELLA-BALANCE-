@@ -14468,7 +14468,7 @@ function AvisoInteres({ interes, groups, rows, onAssign, onRetry }) {
   const cita = texto ? '“' + texto + '”' : '';
   const titulo = error ? 'No pude leer su expediente' : puestas ? 'Prioridades puestas según su expediente' : prioridades || parejo || texto ? 'Lo que dice su expediente' : 'Su expediente no dice qué quiere trabajar';
   const cuerpo = error ? 'Revisa tu conexión, o elige tú las prioridades.'
-    : prioridades ? (deTexto ? 'Escribió: ' + cita + '. Lo entendí así. ' + dice : dice + (cita ? ' Con sus palabras: ' + cita + '.' : '')) + ' Lo demás, en Terciaria.'
+    : prioridades ? (deTexto ? 'Escribió: ' + cita + '. Lo entendí así. ' : '') + prioridadesTexto(prioridades) + (cita && !deTexto ? ' Con sus palabras: ' + cita + '.' : '')
     : parejo ? dice + (cita ? ' Con sus palabras: ' + cita + '.' : '') + ' Elige tú las prioridades o usa una plantilla.'
     : texto ? 'Escribió: ' + cita + '. Elige tú las prioridades.' : 'Si lo marcas en su pestaña Expediente, aquí salen puestas.';
   const boton = error ? ['Reintentar', onRetry] : puestas ? ['Empezar de cero', () => onAssign(Object.fromEntries(groups.map(g => [g, '—'])))] : prioridades ? ['Poner estas prioridades', () => onAssign(prioridades)] : null;

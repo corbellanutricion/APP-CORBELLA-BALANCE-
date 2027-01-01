@@ -95,7 +95,7 @@ const pruebas = {
   async 'coach: el programa nuevo abre con las prioridades puestas y nada se guarda hasta aplicar'(abrir) {
     const p = await comoCoach(abrir, 'Diego Ramírez', quiere({ mas: ['espalda', 'gluteos'], tambien: ['hombros', 'brazos'] })); await nuevo(p);
     const espero = await conTerciaria({ Primaria: ['Espalda', 'Glúteo'], Secundaria: ['Deltoide lateral', 'Bíceps', 'Tríceps'] }, p);
-    await p.getByText('Prioridades puestas según su expediente').waitFor(); await p.getByText(/Lo que más quiere: Espalda y Glúteos\. También: Hombros y Brazos\./).waitFor();
+    await p.getByText('Prioridades puestas según su expediente').waitFor(); await p.getByText('Primaria: Glúteo y Espalda. Secundaria: Deltoide lateral, Bíceps y Tríceps. Lo demás, en Terciaria.').waitFor();
     igual([ordenar(await puestas(p)), await metas(p), await p.evaluate(() => __writes.filter(w => w[1] === 'clinical_records').length)], [ordenar(espero), 0, 0], 'puestas, sin guardar');
     // Él cambia una y regresa a las del expediente con un toque
     await p.getByRole('button', { name: 'Pecho, Terciaria' }).click(); await p.getByText('Lo que dice su expediente').waitFor(); igual((await puestas(p)).Pecho, 'Primaria', 'su cambio manda');
@@ -135,7 +135,7 @@ const pruebas = {
 
   async 'coach: entiende lo que ya habían escrito, y con un "no" o una molestia no interpreta'(abrir) {
     const p = await comoCoach(abrir, 'Diego Ramírez', quiere(null, { prioridad_muscular: 'Glúteo y pierna' })); await nuevo(p);
-    await p.getByText(/Escribió: “Glúteo y pierna”\. Lo entendí así\./).waitFor();
+    await p.getByText('Escribió: “Glúteo y pierna”. Lo entendí así. Primaria: Cuádriceps, Isquiotibiales y Glúteo. Lo demás, en Terciaria.').waitFor();
     igual(ordenar(await puestas(p)), ordenar(await conTerciaria({ Primaria: ['Glúteo', 'Cuádriceps', 'Isquiotibiales'] }, p)), 'del texto');
     const lee = t => p.evaluate(x => { const r = interesDeTexto(x); return r && [r.mas, r.tambien]; }, t);
     igual(await lee('GLÚTEOS, espalda'), [['gluteos', 'espalda'], []], 'en el orden en que lo escribió');

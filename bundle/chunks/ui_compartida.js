@@ -390,7 +390,7 @@ function MusculosInteres({ value, onChange, texto, onTexto, coach, children }) {
   };
   const grupo = (k, titulo, ayuda, zonas) => {
     const lleno = v[k].length >= TOPE_ZONAS[k];
-    return h("div", { role: 'group', 'aria-label': titulo }, h("div", { style: { fontSize: 15, fontWeight: 700, lineHeight: 1.35, color: cbColors.zinc900 } }, titulo), h("div", { role: 'status', style: { fontSize: 13, lineHeight: 1.45, color: cbColors.zinc500, margin: '2px 0 8px' } }, lleno ? 'Ya elegiste ' + TOPE_ZONAS[k] + '. Toca una marcada para quitarla.' : ayuda), h("div", { style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(132px, 1fr))', gap: 8 } }, zonas.map(z => {
+    return h("div", { role: 'group', 'aria-label': titulo }, h("div", { style: { fontSize: 15, fontWeight: 700, lineHeight: 1.35, color: cbColors.zinc900 } }, titulo), h("div", { role: 'status', style: { fontSize: 13, lineHeight: 1.45, color: cbColors.zinc500, margin: '2px 0 8px' } }, lleno ? 'Ya elegiste ' + TOPE_ZONAS[k] + '. Toca una marcada para quitarla.' : ayuda), h("div", { style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(120px, 1fr))', gap: 8 } }, zonas.map(z => {
       const on = v[k].includes(z), tope = !on && lleno;
       return h("button", { key: z, type: 'button', 'aria-pressed': on, 'aria-disabled': tope || undefined, onClick: () => tope || tocar(k, z), style: { ...opcion(on), ...(tope ? { opacity: .45, cursor: 'default' } : null) } }, ZONAS_CUERPO[z]);
     })));
