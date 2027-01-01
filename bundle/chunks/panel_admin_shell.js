@@ -1948,6 +1948,7 @@ function AdmCatalogNutricion({
   const foods = catalogo.foods;
   const [menus, setMenus] = React.useState(null);
   const [foodForm, setFoodForm] = React.useState(null);
+  const loQueLee = foodForm && cbComoPesar(foodForm, foodMeasureText(foodForm, 100)); // "Pésala cruda": sale debajo del alimento, en su plan
   const [menuForm, setMenuForm] = React.useState(null);
   const [bulkGen, setBulkGen] = React.useState(false);
   const [err, setErr] = React.useState('');
@@ -2348,7 +2349,9 @@ function AdmCatalogNutricion({
       ...foodForm,
       name: e.target.value
     })
-  })), /*#__PURE__*/React.createElement(Field, {
+  })), loQueLee ? /*#__PURE__*/React.createElement("div", {
+    style: { gridColumn: '1/-1', marginTop: -6, fontSize: 12.5, lineHeight: 1.45, color: cbColors.zinc600 }
+  }, "Tu paciente lee “", loQueLee, "”. Para cambiarlo, escribe crudo o cocido en el nombre.") : null, /*#__PURE__*/React.createElement(Field, {
     label: "Categor\xEDa"
   }, /*#__PURE__*/React.createElement(Select, {
     options: ['proteina', 'carbohidrato', 'lacteo', 'grasa', 'verdura', 'fruta', 'azucar', 'otro'],
@@ -2414,7 +2417,7 @@ function AdmCatalogNutricion({
       color: cbColors.zinc400
     }
   }, foodForm.porcionCalculada ? `Viene de USDA: la app usa ${foodForm.porcionCalculada} g. Escribe otro número solo si quieres cambiarlo.` : "gramos que equivalen a 1 porci\xF3n del grupo (para intercambios)")))), /*#__PURE__*/React.createElement(MicroPanel, {
-    micros: foodForm.micros,
+    micros: cbMicros([{ food: foodForm, qty: 100 }]),
     title: "Micronutrientes (por 100 g)"
   }), err ? /*#__PURE__*/React.createElement("div", {
     style: {

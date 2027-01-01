@@ -47,18 +47,32 @@ const dice = async (p, texto) => { await p.waitForFunction(t => [...document.que
 const marcar = p => p.getByRole('checkbox', { name: 'Marcar Comida como comido' });
 const registros = p => p.evaluate(() => __T.nutrition_logs.filter(l => l.patient_id === 'p6').map(l => [l.meal_name, l.menu_id, l.kcal]));
 const registrada = p => p.getByText('Comida, 14:30, registrada').waitFor();
-const ver = async (p, nombre) => { if (await cabeza(p).getAttribute('aria-expanded') === 'false') await cabeza(p).click(); await tarjeta(p).getByRole('button', { name: nombre, exact: true }).click(); };
+const platillo = (p, nombre) => tarjeta(p).getByRole('radio', { name: nombre, exact: true }); // los de su plan, para elegir
+const ver = async (p, nombre) => { if (await cabeza(p).getAttribute('aria-expanded') === 'false') await cabeza(p).click(); await platillo(p, nombre).click(); };
 const cambiar = async (p, uno, otro) => { await tarjeta(p).getByRole('button', { name: new RegExp('^Cambiar ' + uno) }).click(); await p.getByRole('button', { name: new RegExp('^' + otro) }).click(); };
 const textoDe = async l => (await l.innerText()).replace(/\s+/g, ' ').trim();
 const lista = p => p.getByText(/^Tu plan dice/).locator('..'); // la ventana para cambiar un alimento
 const calorias = (p, n) => tarjeta(p).getByText(n + ' kcal', { exact: true }).waitFor();
+// Vitaminas INVENTADAS: 10 de cada una por 100 g, así la cuenta sale a mano. El día trae 1,100 g y 5 g de sal: 110.5 de cada una.
+const conVitaminas = (...sin) => `() => __T.foods.forEach(f => { f.micros = ${JSON.stringify(sin)}.includes(f.id) ? null : Object.fromEntries(CB_MICROS.map(x => [x.k, 10])); })`;
+const vitaminas = async p => { const b = p.getByRole('button', { name: 'Vitaminas y minerales', exact: true }); if (await b.getAttribute('aria-expanded') === 'false') await b.click(); return b.locator('..'); };
+// El coach edita el plan de Jorge: la tarjeta con el aviso y la tabla
+const editarPlan = async (abrir, ...sin) => {
+  const { p } = await abrir({ coach: '#/clientes/p6/seguimiento', antes: conVitaminas(...sin) }), t = p.getByText('Micronutrientes (promedio de las opciones de cada comida)');
+  await p.getByRole('tab', { name: 'Nutrición', exact: true }).first().click();
+  await p.getByRole('button', { name: 'Editar', exact: true }).nth(1).click();
+  await t.click();
+  return t.locator('../..');
+};
+// Un grupo de esa lista: { titulo: ["Vitamina C 110 de 90 mg", ...] }
+const grupoDe = async (p, titulo) => { const t = (await vitaminas(p)).getByText(titulo, { exact: true }); return await t.count() ? t.locator('..').evaluate(n => [...n.lastElementChild.children].map(x => x.innerText.replace(/\s+/g, ' ').trim())) : []; };
 const ARROZ = 'Comida, 14:30 Pollo con arroz', TACOS = 'Comida, 14:30 Tacos de pollo';
 
 const pruebas = {
   async 'la tarjeta dice la opción que registró, aunque salga y vuelva'(abrir) {
     const { p } = await abrir();
     await dice(p, ARROZ);
-    await ver(p, 'Opción 2');
+    await ver(p, 'Tacos de pollo');
     await dice(p, TACOS);
     await marcar(p).click();
     await registrada(p);
@@ -87,7 +101,7 @@ const pruebas = {
     const { p } = await abrir();
     await marcar(p).click();
     await registrada(p);
-    await ver(p, 'Opción 2');
+    await ver(p, 'Tacos de pollo');
     igual(await marcar(p).getAttribute('aria-checked'), 'false', 'viendo otra opción, la marca');
     await tarjeta(p).getByText('Ya registraste Pollo con arroz. Si marcas este platillo, lo reemplaza.').waitFor();
     await marcar(p).click();
@@ -98,7 +112,7 @@ const pruebas = {
   async 'un registro sin comida de plan se corrige, no se duplica'(abrir) { // pasa cuando el coach vuelve a guardar el plan
     const { p, comida } = await abrir({ antes: () => __T.nutrition_logs.push({ id: 'nl_x', patient_id: 'p6', coach_id: 'c', date: CB.TODAY, meal_name: 'Comida', plan_meal_id: null, menu_id: 'm1', kcal: 554, protein: 1, carbs: 1, fat: 1 }) });
     await dice(p, 'Comida, 14:30, registrada Pollo con arroz');
-    await ver(p, 'Opción 2');
+    await ver(p, 'Tacos de pollo');
     await marcar(p).click();
     await dice(p, 'Comida, 14:30, registrada Tacos de pollo');
     igual(await p.evaluate(() => __T.nutrition_logs.filter(l => l.patient_id === 'p6').map(l => [l.id, l.plan_meal_id, l.menu_id, l.kcal])), [['nl_x', comida, 'm2', 652]], 'lo guardado');
@@ -120,7 +134,8 @@ const pruebas = {
     } });
     await registrada(p);
     await cabeza(p).click();
-    igual(await p.getByRole('button', { name: 'Opción 2' }).getAttribute('aria-pressed'), 'true', 'la segunda');
+    igual(await platillo(p, 'Pollo con arroz, 831 kcal').getAttribute('aria-checked'), 'true', 'la segunda');
+    igual(await platillo(p, 'Pollo con arroz, 554 kcal').getAttribute('aria-checked'), 'false', 'la primera');
     await calorias(p, 831);
   },
 
@@ -272,7 +287,7 @@ const pruebas = {
 Object.assign(pruebas, {
   async 'Hoy enseña el platillo que sigue, y "Ya la comí" guarda lo que tenía elegido'(abrir) {
     const { p } = await abrir({ hora: '13:00:00' });
-    await ver(p, 'Opción 2');
+    await ver(p, 'Tacos de pollo');
     await irAHoy(p);
     await hoyDice(p, 'Te toca: Comida, 14:30', 'Tacos de pollo', 'Llevas 0 de 3 comidas', 'Te falta marcar: Desayuno');
     igual(await fondo(enHoy(p, 'Ya la comí')) === ROJO, false, 'con entrenamiento pendiente, el rojo es el de entrenar');
@@ -427,6 +442,106 @@ Object.assign(pruebas, {
       [{ category: 'lacteo', base_unit: 'ml', household_measure: '1 taza', household_measure_g: 240 }, 1680, ['1.7 L', null]],
       [{ category: 'grasa' }, 8, ['8 g', null]]
     ]) igual(await cuanto(f, g), esperado, g + ' de ' + f.household_measure);
+  },
+
+  async 'los platillos para elegir salen por su nombre'(abrir) {
+    const { p } = await abrir({ antes: id => { const o = __T.plan_meal_options.find(x => x.plan_meal_id === id && x.menu_id === 'm1'); o.custom_items = __T.menu_items.filter(i => i.menu_id === 'm1').map((i, j) => ({ foodId: i.food_id, qty: i.qty, ...(j ? {} : { customName: 'Pollo de la abuela' }) })); } });
+    const elegir = tarjeta(p).getByRole('radiogroup', { name: 'Platillo para Comida' }).getByRole('radio');
+    await dice(p, 'Comida, 14:30 Pollo de la abuela');
+    igual(await Promise.all([0, 1].map(async i => [await textoDe(elegir.nth(i)), await elegir.nth(i).getAttribute('aria-checked')])), [['Pollo de la abuela', 'true'], ['Tacos de pollo', 'false']], 'los dos platillos');
+    igual(await p.getByText(/Opción \d/).count(), 0, '"Opción 1"');
+    igual(await p.getByRole('radio').count(), 2, 'una comida con un solo platillo no pone a elegir');
+    await elegir.nth(1).click();
+    await dice(p, TACOS);
+    igual(await elegir.nth(1).getAttribute('aria-checked'), 'true', 'el que tocó');
+  },
+
+  async 'crudo o cocido: manda el nombre, y si no lo dice, sus números'(abrir) {
+    const { p } = await abrir({ antes: () => { Object.assign(__T.foods.find(f => f.id === 'f0'), { name: 'Pechuga de pavo', kcal: 135 }); __T.foods.find(f => f.id === 'f2').name = 'Arroz blanco cocido'; } });
+    await salirYVolver(p);
+    igual(await textoDe(tarjeta(p).getByRole('button', { name: 'Cambiar Pechuga de pavo, 120 g. Pésala ya cocida' })), 'Pechuga de pavo Pésala ya cocida 120 g', 'el pavo');
+    igual(await textoDe(tarjeta(p).getByRole('button', { name: /^Cambiar Arroz/ })), 'Arroz blanco cocido Mídelo ya cocido 1⅓ tazas 200 g', 'el arroz');
+    const como = (name, category, kcal, medida) => p.evaluate(([f, m]) => cbComoPesar(f, m), [{ name, category, kcal }, medida || null]);
+    for (const [f, esperado] of [
+      [['Salmón Crudo', 'proteina', 208], 'Pésalo crudo'], [['Mejillones', 'Proteína', 86], 'Pésalos crudos'], [['Lentejas cocidas', 'carbohidrato', 116, '½ taza'], 'Mídelas ya cocidas'],
+      [['Pechuga de pollo asada', 'proteina', 165], 'Pésala ya asada'], [['Frijoles secos cocidos', 'carbohidrato', 127], 'Pésalos ya cocidos'], [['Pasta, seca', 'carbohidrato', 371], 'Pésala seca'],
+      // el nombre manda sobre los números, y si el coach cambió las calorías ya no se supone nada
+      [['Arrachera', 'proteina', 198], 'Pésala ya cocida'], [['Arrachera cruda', 'proteina', 164], 'Pésala cruda'], [['Arrachera', 'proteina', 164], null],
+      // por pieza no se pesa; en verdura y fruta casi no cambia; lo que no se sabe no se dice
+      [['Huevo cocido', 'proteina', 155, '2 piezas'], null], [['Espinaca cruda', 'verdura', 23], null], [['Manzana cruda', 'fruta', 52], null], [['Chuleta de pavo', 'proteina', 135], null], [['Tostada de maíz horneada', 'carbohidrato', 380], null]
+    ]) igual(await como(...f), esperado, f.join(', '));
+  },
+
+  async 'vitaminas: con todos los datos dice qué cubre y qué no'(abrir) {
+    const { p } = await abrir({ antes: conVitaminas() });
+    await salirYVolver(p);
+    await (await vitaminas(p)).getByText('Tu plan de hoy cubre 13 de 20').waitFor();
+    igual((await grupoDe(p, 'Cubiertos')).slice(0, 2), ['Vitamina C 111 de 90 mg', 'Vitamina D 111 de 15 mcg'], 'cubiertos');
+    igual(await grupoDe(p, 'Casi llegan'), ['Vitamina K 111 de 120 mcg'], 'casi');
+    igual((await grupoDe(p, 'Abajo de lo recomendado')).map(t => t.replace(/ [\d,]+ de .*/, '')), ['Vitamina A', 'Folato', 'Calcio', 'Magnesio', 'Fósforo', 'Potasio'], 'abajo');
+    igual(await grupoDe(p, 'Faltan datos'), [], 'sin datos');
+    igual(await grupoDe(p, 'Otros'), ['Sodio 111 de máximo 2,300 mg', 'Azúcar 111 g', 'Colesterol 111 mg', 'Grasa saturada 111 g'], 'otros');
+  },
+
+  async 'vitaminas: un alimento sin datos no cuenta como cero'(abrir) {
+    const { p } = await abrir({ antes: conVitaminas('f0', 'sal') }); // el pollo son 240 g: quedan 86 seguros
+    await salirYVolver(p);
+    const caja = await vitaminas(p);
+    await caja.getByText('Tu plan de hoy cubre 12 de 20').waitFor();
+    igual([await grupoDe(p, 'Casi llegan'), await grupoDe(p, 'Abajo de lo recomendado')], [[], []], 'no dice que falte nada');
+    igual((await grupoDe(p, 'Faltan datos')).slice(0, 3), ['Vitamina A al menos 86 de 900 mcg', 'Vitamina C al menos 86 de 90 mg', 'Vitamina K al menos 86 de 120 mcg'], 'lo que no se sabe');
+    await caja.getByText('No tenemos todo de: Pechuga de pollo, Sal. Tu plan puede traer más de lo que dice aquí.').waitFor(); // la sal, solo por el sodio
+    igual((await grupoDe(p, 'Otros'))[0], 'Sodio al menos 86 de máximo 2,300 mg', 'el sodio');
+  },
+
+  async 'vitaminas: un aceite sin datos solo deja en duda las que van en la grasa'(abrir) {
+    const { p } = await abrir({ antes: `() => { (${conVitaminas('f4')})(); Object.assign(__T.foods.find(f => f.id === 'f4'), { name: 'Aceite de oliva', fat: 100 }); }` }); // 60 y 120 g: quedan 92
+    await salirYVolver(p);
+    await (await vitaminas(p)).getByText('Tu plan de hoy cubre 13 de 20').waitFor();
+    igual((await grupoDe(p, 'Faltan datos')).map(t => t.split(' al menos')[0]), ['Vitamina A', 'Vitamina K'], 'en duda');
+    igual((await grupoDe(p, 'Abajo de lo recomendado'))[0], 'Folato 93 de 400 mcg', 'los minerales y las del grupo B sí se saben');
+  },
+
+  async 'vitaminas: cuenta lo que cambió hoy, y con una comida vacía no dice que falte'(abrir) {
+    const { p } = await abrir({ antes: `id => { (${conVitaminas()})(); const cena = __T.plan_meals.find(m => m.patient_id === 'p6' && m.name === 'Cena').id; __T.plan_meal_options = __T.plan_meal_options.filter(o => o.plan_meal_id !== cena); }` });
+    await salirYVolver(p);
+    const caja = await vitaminas(p);
+    await caja.getByText('Todavía no hay alimentos en: Cena. Tu plan puede traer más de lo que dice aquí.').waitFor();
+    igual((await grupoDe(p, 'Faltan datos'))[0], 'Vitamina A al menos 75 de 900 mcg', '740 g y la sal');
+    igual(await grupoDe(p, 'Abajo de lo recomendado'), [], 'no acusa');
+    await cambiar(p, 'Arroz', 'Tortilla'); // 200 g de arroz por 120 g de tortilla, que en la lista viene sin estos datos
+    await caja.getByText('Vitamina A', { exact: false }).locator('visible=true').first().waitFor();
+    await p.waitForFunction(() => /al menos 67 de 900 mcg/.test(document.body.innerText)).catch(async () => igual((await grupoDe(p, 'Faltan datos'))[0], 'Vitamina A al menos 67 de 900 mcg', 'con la tortilla'));
+  },
+
+  async 'el editor de un alimento: cómo lo pesa su paciente y sus micronutrientes'(abrir) {
+    const { p } = await abrir({ coach: '#/clientes', antes: () => { Object.assign(__T.foods.find(f => f.id === 'f0'), { name: 'Pechuga de pavo', kcal: 135, micros: { vitamin_a_mcg: 9, iron_mg: 1.04 } }); } });
+    await p.getByText('Catálogos', { exact: true }).locator('..').getByText('Nutrición', { exact: true }).click();
+    await p.getByText(/^Alimentos \(/).click();
+    await p.getByPlaceholder(/Buscar alimento/).fill('de pavo');
+    await p.getByRole('button', { name: 'Editar', exact: true }).first().click();
+    await p.getByText('Tu paciente lee “Pésala ya cocida”. Para cambiarlo, escribe crudo o cocido en el nombre.').waitFor();
+    await p.getByLabel('Nombre', { exact: true }).fill('Pechuga de pavo cruda');
+    await p.getByText('Tu paciente lee “Pésala cruda”.', { exact: false }).waitFor();
+    await p.getByText('Micronutrientes (por 100 g)').click();
+    const dato = async n => textoDe(p.getByText(n, { exact: true }).locator('..'));
+    igual([await dato('Vitamina A'), await dato('Hierro'), await dato('Calcio')], ['Vitamina A 9 mcg', 'Hierro 1.04 mg', 'Calcio sin datos'], 'los suyos');
+  },
+
+  async 'micronutrientes del coach: lo que no se sabe no lo da por faltante'(abrir) {
+    const caja = await editarPlan(abrir, 'f0');
+    await caja.getByText('Quizá falten 6 nutrientes importantes', { exact: true }).waitFor();
+    await caja.getByText('No se sabe: estos alimentos no traen todos sus datos y el plan puede tener más. Pechuga de pollo.', { exact: true }).waitFor();
+    await caja.getByText(/^Calcio \(al menos 9% de la meta\) — agrega: /).waitFor(); // el consejo de qué agregar se queda
+    igual(await caja.getByText(/^Faltan? \d/).count(), 0, 'no asegura que falten');
+    igual(await textoDe(caja.getByText('Vitamina A', { exact: true }).last().locator('..')), 'Vitamina A al menos 85.25 mcg meta 900 mcg · 9% o más', 'el renglón');
+  },
+
+  async 'micronutrientes del coach: con todos los datos sí dice qué falta'(abrir) {
+    const caja = await editarPlan(abrir);
+    await caja.getByText('Faltan 6 nutrientes importantes', { exact: true }).waitFor();
+    await caja.getByText(/^Calcio \(11% de la meta\) — agrega: /).waitFor();
+    igual([await caja.getByText(/Quizá|No se sabe|al menos/).count(), await textoDe(caja.getByText('Vitamina A', { exact: true }).last().locator('..'))], [0, 'Vitamina A 109.25 mcg meta 900 mcg · 12%'], 'sin dudas');
   }
 });
 
