@@ -8541,12 +8541,14 @@ function GenerarSesionesModal({ program, coachId, groups, week, dayPlan, priorit
   (cat || []).forEach(x => (byGroup[x.muscle_group] = byGroup[x.muscle_group] || []).push(x));
   const setsOf = (w, day, g) => { const pl = dayPlan[w.week + '-' + day.dayIndex]; return pl && pl[g] || 0; };
   const already = (day, g) => day.exercises.some(dx => dx.group === g);
+  // La semana que se está viendo decide qué ejercicios ya hay. Cuentan desde el principio, también los puestos a mano en otros días.
+  const ref = program.weeks.find(w => w.week === week) || program.weeks[0];
   const used = {};
+  puestosEn(ref.days).forEach(x => contarUso(used, x, x.group));
   const nDays = Math.max(0, ...program.weeks.map(w => w.days.length));
   // Una sola selección por día, con la semana más alta: así los ejercicios se repiten y se ve el progreso.
   const sel = !cat ? [] : Array.from({ length: nDays }, (_, di) => {
     const need = groups.map((g, i) => ({ g, i, maxima: priorityOf(g) === 'Máxima', sets: Math.max(0, ...program.weeks.map(w => { const d = w.days[di]; return d && !d.done && !already(d, g) ? setsOf(w, d, g) : 0; })) })).filter(n => n.sets > 0).sort((a, b) => (order.indexOf(priorityOf(a.g)) + 99) % 99 - (order.indexOf(priorityOf(b.g)) + 99) % 99 || a.i - b.i);
-    const ref = program.weeks.find(w => w.week === week) || program.weeks[0];
     const have = (ref.days[di] ? ref.days[di].exercises : []).map(dx => EJ_CLASE[dx.exerciseId]).filter(Boolean);
     return armarDia({ need, byGroup, receta, used, yaPatron: (ref.days[di] ? ref.days[di].exercises : []).filter(dx => dx.section !== 'calentamiento' && dx.section !== 'enfriamiento').map(dx => patronDe({ id: dx.exerciseId, name: dx.name, group: dx.group })).filter(Boolean), yaMulti: have.filter(c => c.tipo === 'M').length, yaAlta: (ref.days[di] ? ref.days[di].exercises : []).filter(dx => fatigaDe(dx, receta) === 'alta').length }).map(k => {
       const id = swaps[di + '|' + k.ex.id];
@@ -8634,6 +8636,18 @@ function GenerarSesionesModal({ program, coachId, groups, week, dayPlan, priorit
     const faltan = groups.filter(g => planes[showI][di][g] && !list.some(k => k.g === g)).map(g => g + ' (' + planes[showI][di][g] + ')');
     return { day, di, list, faltan, cargados: list.filter(k => k.sets > 5), repite: movimientosRepetidos([...main.map(dx => ({ id: dx.exerciseId, name: dx.name, group: dx.group })), ...list.map(k => k.ex)]), m: n('M'), a: n('A'), alta: [...main, ...list.map(k => fx(k, showI))].filter(x => fatigaDe(x, receta) === 'alta').length, nc: all.filter(c => !c).length };
   });
+  const enVista = days.flatMap(d => [...puestosEn([d.day]), ...d.list.map(k => ({ id: k.ex.id, name: k.ex.name, group: k.g, pillar: k.ex.pillar, di: d.day.dayIndex, dia: d.day.name, from: k.from }))]);
+  const movs = porMovimiento(enVista);
+  // Si un propuesto repite el movimiento de otro día y el músculo tiene otro sin usar, lo dice una vez: en el último que se puede cambiar
+  const repiteSemana = (d, k) => {
+    const suyos = (movs[patronDe(k.ex)] || []).filter(z => z.group === k.g && !(z.di === d.day.dayIndex && z.from === k.from));
+    if (suyos.some(z => z.from && z.di > d.day.dayIndex)) return '';
+    const ya = yaEsta({ [patronDe(k.ex)]: suyos }, k.ex, d.day.dayIndex);
+    const libres = ya && ya !== REPITE ? (byGroup[k.g] || []).filter(x => ordenDe(k.g).includes(patronDe(x)) && !movs[patronDe(x)] && !esPotencia(x) && !ULTIMA_OPCION.includes(x.id)) : [];
+    if (!libres.length) return '';
+    const porReceta = k.ex.id === k.from && d.m >= receta.multiMax && libres.every(x => (EJ_CLASE[x.id] || {}).tipo === 'M');
+    return ' ' + ya[0].toUpperCase() + ya.slice(1) + '. Sin usar en la semana: ' + conY(ordenDe(k.g).filter(m => libres.some(x => patronDe(x) === m))).toLowerCase() + (porReceta ? ', pero pasaría tu máximo de multiarticulares.' : '.');
+  };
   const direct = {};
   const weekExs = days.flatMap(d => [...d.day.exercises.filter(dx => dx.section !== 'calentamiento' && dx.section !== 'enfriamiento').map(dx => ({ id: dx.exerciseId, g: dx.group, sets: dx.sets || 0, parcial: esParcial(dx.notes) })), ...d.list.map(k => ({ id: k.ex.id, g: k.g, sets: k.sets, parcial: !!parc[d.di + '|' + k.ex.id] }))]);
   weekExs.forEach(x => { direct[x.g] = (direct[x.g] || 0) + x.sets; });
@@ -8691,7 +8705,11 @@ function GenerarSesionesModal({ program, coachId, groups, week, dayPlan, priorit
       const c = EJ_CLASE[k.ex.id];
       const rev = cuid ? revisarPor(k.ex, k.g, cuid.activas) : [];
       return h("div", { key: k.from, style: { padding: '9px 0', borderBottom: '1px solid ' + cbColors.zinc100 } }, h("div", { style: { display: 'flex', gap: 8, alignItems: 'center' } }, h(Select, {
-        value: k.ex.id, 'aria-label': 'Ejercicio de ' + k.g + ' en ' + d.day.name, options: (byGroup[k.g] || []).filter(x => x.id === k.ex.id || !sel[d.di].some(z => z.ex.id === x.id)).map(x => [x.id, x.name, x.id === k.ex.id ? 0 : esPotencia(x) ? 2 : d.list.some(z => z.from !== k.from && patronDe(z.ex) && patronDe(z.ex) === patronDe(x)) ? 1 : 0]).sort((a, b) => a[2] - b[2]).map(([id, n, t]) => [id, n + ['', ' (repite movimiento)', ' (potencia)'][t]]),
+        value: k.ex.id, 'aria-label': 'Ejercicio de ' + k.g + ' en ' + d.day.name, options: (byGroup[k.g] || []).filter(x => x.id === k.ex.id || !sel[d.di].some(z => z.ex.id === x.id)).map(x => {
+          // Primero lo que no se repite en la semana, luego lo que ya está otro día, y al final lo que repite algo de esta sesión
+          const ya = x.id === k.ex.id ? '' : esPotencia(x) ? 'potencia' : yaEsta(movs, x, d.day.dayIndex, z => z.di === d.day.dayIndex && z.from === k.from);
+          return [x.id, x.name + (ya ? ' (' + ya + ')' : ''), { '': 0, [REPITE]: 20, potencia: 30 }[ya] ?? 10, lugarDe(k.g, x) + (ULTIMA_OPCION.includes(x.id) ? 9 : 0)];
+        }).sort((a, b) => a[2] - b[2] || a[3] - b[3]),
         onChange: e => setSwaps({ ...swaps, [d.di + '|' + k.from]: e.target.value }), style: { flex: 1, minWidth: 0, minHeight: 44, fontSize: 13.5, fontWeight: 600 }
       }), h("b", { style: { fontSize: 14, whiteSpace: 'nowrap' } }, k.sets + (k.sets === 1 ? ' serie' : ' series'))), h("div", { style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, fontSize: 12.5, marginTop: 6, color: cbColors.zinc500 } }, h(Select, {
         value: k.load, 'aria-label': 'Carga de ' + k.ex.name + ' en ' + d.day.name, options: Object.keys(LOAD_PRESET).map(l => [l, LOAD_LABEL[l] + ', ' + LOAD_PRESET[l].reps]),
@@ -8699,9 +8717,9 @@ function GenerarSesionesModal({ program, coachId, groups, week, dayPlan, priorit
       }), EJ_PATRON[k.ex.id] === 'Sentadilla' ? h(Select, {
         value: parc[d.di + '|' + k.ex.id] ? 'p' : 'c', 'aria-label': 'Rango de ' + k.ex.name + ' en ' + d.day.name, options: [['c', 'Completa'], ['p', 'Parcial']],
         onChange: e => setParc({ ...parc, [d.di + '|' + k.ex.id]: e.target.value === 'p' }), style: { width: 120, minHeight: 40, fontSize: 13, padding: '4px 8px' }
-      }) : null, h("b", { style: { color: cbColors.zinc700 } }, 'RIR ' + fx(k, showI).rir), h(FatigaTag, { x: fx(k, showI), receta }), h("span", null, (k.ex.id === k.from ? k.por : 'Elegido por ti para ' + k.g.toLowerCase()) + '. ' + tag(c) + (patronDe(k.ex) ? ', ' + patronDe(k.ex).toLowerCase() : '')), rev.length ? h("span", { style: { fontWeight: 700, color: cbColors.amber700 } }, 'Revisar por ' + rev.join(', ')) : null));
+      }) : null, h("b", { style: { color: cbColors.zinc700 } }, 'RIR ' + fx(k, showI).rir), h(FatigaTag, { x: fx(k, showI), receta }), h("span", null, (k.ex.id === k.from ? k.por : 'Elegido por ti para ' + k.g.toLowerCase()) + '. ' + tag(c) + (patronDe(k.ex) ? ', ' + patronDe(k.ex).toLowerCase() : '') + '.' + repiteSemana(d, k)), rev.length ? h("span", { style: { fontWeight: 700, color: cbColors.amber700 } }, 'Revisar por ' + rev.join(', ')) : null));
     }), !d.list.length && !d.day.exercises.length ? h("div", { style: { fontSize: 13, color: cbColors.zinc500, marginTop: 6 } }, 'Sin series planeadas.') : null, w.length ? h("div", { style: { ...box, background: cbColors.amber100, color: cbColors.amber700 } }, w.join(' ')) : null, d.nc ? h("div", { style: { fontSize: 12.5, color: cbColors.zinc500, marginTop: 6 } }, d.nc + ' sin clasificar; no cuentan en la receta.') : null);
-  })), cat && Object.keys(direct).length ? h("div", { style: { marginTop: 16 } }, h("div", { style: { fontSize: 15, fontWeight: 700, marginBottom: 6 } }, 'Series por músculo en la semana ' + showW.week), h("table", { style: { width: '100%', maxWidth: 520, borderCollapse: 'collapse', fontSize: 13.5 } }, h("thead", null, h("tr", null, ['Músculo', 'Directas', 'Indirectas', 'Total', 'Tu rango'].map((t, i) => h("th", { key: t, style: { textAlign: i ? 'right' : 'left', padding: '6px 4px', color: cbColors.zinc500, fontSize: 12.5 } }, t)))), h("tbody", null, groups.filter(g => direct[g] || indirect[g]).map(g => h("tr", { key: g }, [g, direct[g] || 0, indirect[g] || 0, (direct[g] || 0) + (indirect[g] || 0), rangoTxt(g, (direct[g] || 0) + (indirect[g] || 0))].map((v, i) => h("td", { key: i, style: { textAlign: i ? 'right' : 'left', padding: '6px 4px', borderTop: '1px solid ' + cbColors.zinc100, fontWeight: i === 0 || i === 3 ? 700 : 400, color: i === 4 && /arriba/.test(v) ? cbColors.amber700 : undefined } }, v))))))) : null, h("div", { style: { ...box, background: cbColors.zinc50, color: cbColors.zinc600 } }, 'La receta y el calentamiento son tus plantillas, no proporciones probadas en estudios. ' + (receta.modo === 'carga' ? 'La fatiga se marca con el promedio de repeticiones: 5 a 10 cuenta como 7.5. ' : 'Fatiga alta: multiarticular con RIR 1 o menos. Baja: aislado con RIR 2 o más. Lo demás, media. ') + 'Se ponen los mismos ejercicios en todas las semanas, con las series de cada una. Solo se llenan músculos sin ejercicios. El total con indirectas es informativo: no cambia tu plan.'));
+  })), cat && Object.keys(direct).length ? h("div", { style: { marginTop: 16 } }, h("div", { style: { fontSize: 15, fontWeight: 700, marginBottom: 6 } }, 'Series por músculo en la semana ' + showW.week), h("table", { style: { width: '100%', maxWidth: 520, borderCollapse: 'collapse', fontSize: 13.5 } }, h("thead", null, h("tr", null, ['Músculo', 'Directas', 'Indirectas', 'Total', 'Tu rango'].map((t, i) => h("th", { key: t, style: { textAlign: i ? 'right' : 'left', padding: '6px 4px', color: cbColors.zinc500, fontSize: 12.5 } }, t)))), h("tbody", null, groups.filter(g => direct[g] || indirect[g]).map(g => h("tr", { key: g }, [g, direct[g] || 0, indirect[g] || 0, (direct[g] || 0) + (indirect[g] || 0), rangoTxt(g, (direct[g] || 0) + (indirect[g] || 0))].map((v, i) => h("td", { key: i, style: { textAlign: i ? 'right' : 'left', padding: '6px 4px', borderTop: '1px solid ' + cbColors.zinc100, fontWeight: i === 0 || i === 3 ? 700 : 400, color: i === 4 && /arriba/.test(v) ? cbColors.amber700 : undefined } }, v))))))) : null, h("div", { style: { ...box, background: cbColors.zinc50, color: cbColors.zinc600 } }, 'La receta y el calentamiento son tus plantillas, no proporciones probadas en estudios. ' + (receta.modo === 'carga' ? 'La fatiga se marca con el promedio de repeticiones: 5 a 10 cuenta como 7.5. ' : 'Fatiga alta: multiarticular con RIR 1 o menos. Baja: aislado con RIR 2 o más. Lo demás, media. ') + 'Para escoger se toma en cuenta toda la semana, también lo que ya pusiste a mano: primero los movimientos que el músculo todavía no hace. Se ponen los mismos ejercicios en todas las semanas, con las series de cada una. Solo se llenan músculos sin ejercicios. El total con indirectas es informativo: no cambia tu plan.'));
 }
 
 /* ── Calentamiento: plantillas por tipo de sesión, según lo que Azael busca en cada una. Cada renglón
@@ -8791,21 +8809,62 @@ const ejerciciosParecidos = (catalog, dx, day) => {
   const pts = x => (repiteEn(x, dx, day) ? -8 : 0) + (mov && patronDe(x) === mov ? 4 : 0) + (tipo(dx.exerciseId) && tipo(x.id) === tipo(dx.exerciseId) ? 2 : 0) + (x.load === dx.load ? 1 : 0);
   return catalog.filter(x => x.muscle_group === dx.group && esPotencia(x) === esPotencia(dx) && !day.exercises.some(e => e.exerciseId === x.id)).sort((a, b) => pts(b) - pts(a) || a.name.localeCompare(b.name));
 };
-function CambiarEjercicioModal({ day, dx, catalog, excluded, alcance, onPick, onClose, busy }) {
+// "Prensa, multiarticular": qué movimiento es y de qué tipo
+const queEs = x => { const t = (EJ_CLASE[x.id] || {}).tipo; return [patronDe(x), t ? t === 'M' ? 'multiarticular' : 'aislado' : ''].filter(Boolean).join(', '); };
+// Ejercicios recomendados, uno por movimiento, para escoger con un toque
+function Recomendados({ ops, sel, busy, onPick, children }) {
+  const h = React.createElement;
+  return h("div", { style: { display: 'flex', flexWrap: 'wrap', gap: 8 } }, ops.map(x => h("button", {
+    key: x.id, type: 'button', disabled: busy, 'aria-pressed': sel == null ? undefined : sel === x.id, onClick: () => onPick(x),
+    style: { textAlign: 'left', minHeight: 48, padding: '7px 12px', borderRadius: 10, border: '1px solid ' + (sel === x.id ? cbColors.sel : cbColors.zinc300), boxShadow: sel === x.id ? 'inset 0 0 0 1px ' + cbColors.sel : 'none', background: cbColors.cardBg, color: cbColors.zinc900, fontFamily: 'inherit', cursor: 'pointer' }
+  }, h("div", { style: { fontSize: 13.5, fontWeight: 700 } }, x.name), h("div", { style: { fontSize: 12.5, color: cbColors.zinc600 } }, queEs(x)))), children);
+}
+/* Sin buscar, enseña una opción por movimiento: primero los que no se repiten en la semana. En días de rendimiento los
+   levantamientos se repiten a propósito, así que ahí se queda la lista de parecidos (`days` llega vacío). */
+function CambiarEjercicioModal({ day, days, dx, catalog, excluded, alcance, onPick, onClose, busy }) {
   const h = React.createElement;
   const [q, setQ] = React.useState('');
+  const [todos, setTodos] = React.useState({}); // movimiento -> enseñar todos sus ejercicios
   const t = q.trim().toLowerCase();
-  const list = t ? catalog.filter(x => x.name.toLowerCase().includes(t) && !day.exercises.some(e => e.exerciseId === x.id)) : ejerciciosParecidos(catalog, dx, day);
-  return h(Modal, { title: 'Cambiar ' + dx.name, width: 560, onClose }, h("p", { style: { fontSize: 13.5, color: cbColors.zinc600, margin: '0 0 10px', lineHeight: 1.5 } }, 'Se aplica a: ' + ALCANCE_LABEL[alcance].toLowerCase() + '. Se conservan series, repeticiones, RIR, descanso y notas. El peso de referencia se vacía, porque era del otro ejercicio.'), h(TextInput, {
-    value: q, 'aria-label': 'Buscar en todo el catálogo', placeholder: 'Buscar en todo el catálogo', onChange: e => setQ(e.target.value), style: { minHeight: 44, marginBottom: 8 }
-  }), h("div", { style: { maxHeight: 380, overflowY: 'auto' } }, list.slice(0, 60).map(x => {
-    const c = EJ_CLASE[x.id];
-    const off = excluded.includes(x.id);
+  const puestos = puestosEn(days || []).filter(x => x.dx.id !== dx.id);
+  const movs = porMovimiento(puestos);
+  const mio = patronDe({ id: dx.exerciseId, name: dx.name, group: dx.group });
+  const porMov = !t && days && esPrincipal(dx) && ordenDe(dx.group).length && !esPotencia(dx);
+  const grupos = porMov ? opcionesDeMusculo({ catalog, g: dx.group, day, puestos, dx }) : [];
+  const list = porMov ? [] : t ? catalog.filter(x => x.name.toLowerCase().includes(t) && !day.exercises.some(e => e.exerciseId === x.id)) : ejerciciosParecidos(catalog, dx, day);
+  const fila = (x, extra) => {
+    const off = excluded.includes(x.id), c = EJ_CLASE[x.id];
+    const por = (EJ_PORCION[x.id] || []).map(z => z.porcion.toLowerCase()).join(' y ');
+    const ya = extra != null ? extra : repiteEn(x, dx, day) ? 'repite un movimiento de esta sesión' : yaEsta(movs, x, day.dayIndex).replace(REPITE, '');
     return h("button", {
       key: x.id, disabled: busy || off, onClick: () => onPick(x),
-      style: { display: 'block', width: '100%', textAlign: 'left', minHeight: 52, padding: '8px 12px', marginBottom: 6, borderRadius: 10, border: '1px solid ' + cbColors.zinc200, background: cbColors.cardBg, color: off ? cbColors.zinc400 : cbColors.zinc900, fontFamily: 'inherit', cursor: off ? 'default' : 'pointer' }
-    }, h("div", { style: { fontSize: 14, fontWeight: 700 } }, x.name), h("div", { style: { fontSize: 12.5, color: cbColors.zinc500 } }, off ? 'Excluido para este cliente' : [x.muscle_group + ((EJ_PORCION[x.id] || []).length ? ' (' + EJ_PORCION[x.id].map(z => z.porcion.toLowerCase()).join(' y ') + ')' : ''), c ? c.tipo === 'M' ? 'multiarticular' : 'aislado' : '', x.load ? 'carga ' + (LOAD_LABEL[x.load] || x.load).toLowerCase() : '', repiteEn(x, dx, day) ? 'repite un movimiento de esta sesión' : ''].filter(Boolean).join(', ')));
-  }), list.length ? null : h("div", { style: { fontSize: 13.5, color: cbColors.zinc500, padding: 12 } }, 'No hay otro parecido. Búscalo por nombre arriba.')));
+      style: { display: 'block', width: '100%', textAlign: 'left', minHeight: 52, padding: '8px 12px', borderRadius: 10, border: '1px solid ' + cbColors.zinc200, background: cbColors.cardBg, color: off ? cbColors.zinc400 : cbColors.zinc900, fontFamily: 'inherit', cursor: off ? 'default' : 'pointer' }
+    }, h("div", { style: { fontSize: 14, fontWeight: 700 } }, x.name), h("div", { style: { fontSize: 12.5, color: cbColors.zinc500 } }, off ? 'Excluido para este cliente' : [porMov ? patronDe(x) || 'Sin clasificar' : x.muscle_group + (por ? ' (' + por + ')' : ''), c ? c.tipo === 'M' ? 'multiarticular' : 'aislado' : '', porMov ? por : '', x.load ? 'carga ' + (LOAD_LABEL[x.load] || x.load).toLowerCase() : '', ya].filter(Boolean).join(', ')));
+  };
+  const TITULO = { libre: 'No se repiten en la semana', otroDia: 'Ya están otro día de la semana', otro: 'Otros de ' + (dx.group || '').toLowerCase(), sesion: 'Ya están en esta sesión' };
+  return h(Modal, { title: 'Cambiar ' + dx.name, width: 560, onClose }, h("p", { style: { fontSize: 13.5, color: cbColors.zinc600, margin: '0 0 10px', lineHeight: 1.5 } }, 'Se aplica a: ' + ALCANCE_LABEL[alcance].toLowerCase() + '. Se conservan series, repeticiones, RIR, descanso y notas. El peso de referencia se vacía, porque era del otro ejercicio.'), h(TextInput, {
+    value: q, 'aria-label': 'Buscar en todo el catálogo', placeholder: 'Buscar en todo el catálogo', onChange: e => setQ(e.target.value), style: { minHeight: 44, marginBottom: 8 }
+  }), h("div", { style: { maxHeight: 420, overflowY: 'auto' } }, grupos.map((o, i) => {
+    // Uno por movimiento; del que ya trae, tres, por si solo quiere otra variante
+    const van = o.exs.filter(x => !excluded.includes(x.id)).slice(0, o.m === mio && o.estado === 'libre' ? 3 : 1);
+    const ver = todos[o.m] || !van.length ? [...van, ...o.exs.filter(x => !van.includes(x))] : van;
+    const mas = o.exs.length - ver.length;
+    const dias = o.dias.length ? (o.estado === 'sesion' ? 'también en ' : 'ya está en ') + conY(o.dias) : '';
+    return h(React.Fragment, { key: o.m }, !i || grupos[i - 1].estado !== o.estado ? h("h4", { style: { fontSize: 13.5, fontWeight: 700, margin: i ? '14px 0 6px' : '4px 0 6px' } }, TITULO[o.estado]) : null, ver.map((x, j) => h("div", { key: x.id, style: { display: 'flex', gap: 6, marginBottom: 6 } }, fila(x, dias), !j && mas ? h("button", {
+      type: 'button', 'aria-label': 'Ver ' + mas + ' más de ' + (o.m || 'otros').toLowerCase(), onClick: () => setTodos({ ...todos, [o.m]: true }),
+      style: { flexShrink: 0, minWidth: 68, borderRadius: 10, border: 'none', background: cbColors.zinc100, color: cbColors.zinc700, fontFamily: 'inherit', fontSize: 13, fontWeight: 700, cursor: 'pointer' }
+    }, mas + ' más') : null)));
+  }), list.slice(0, 60).map(x => h("div", { key: x.id, style: { marginBottom: 6 } }, fila(x))), list.length || grupos.length ? null : h("div", { style: { fontSize: 13.5, color: cbColors.zinc500, padding: 12 } }, 'No hay otro parecido. Búscalo por nombre arriba.')));
+}
+/* Aviso de Programa: qué movimientos se repiten en la semana habiendo otro sin usar, y con qué cambiarlos. Cerrado es un
+   renglón; no es un error, porque repetir a propósito se vale. */
+function RepetidosSemana({ lista, alcance, busy, onPick, onMas }) {
+  const h = React.createElement;
+  const dias = r => conY(diasDe(r.donde));
+  return h("details", { style: { fontSize: 13.5, lineHeight: 1.5, background: cbColors.zinc50, border: '1px solid ' + cbColors.zinc200, borderRadius: 12, padding: '0 14px', marginBottom: 12 } }, h("summary", { style: { cursor: 'pointer', boxSizing: 'border-box', minHeight: 44, padding: '11px 0' } }, h("b", null, 'Se repite en la semana: '), lista.slice(0, 3).map(r => r.m.toLowerCase() + ' (' + dias(r) + ')').join(', ') + (lista.length > 3 ? ' y ' + (lista.length - 3) + ' más' : '') + '. ', h("span", { style: { color: cbColors.emerald700, fontWeight: 700 } }, 'Ver opciones')), lista.map(r => h("div", { key: r.x.dx.id, style: { borderTop: '1px solid ' + cbColors.zinc200, padding: '10px 0 12px' } }, h("div", { style: { marginBottom: 8 } }, 'En ', h("b", null, r.x.dia), ' puedes cambiar ', h("b", null, r.x.name), ' por algo que no está en la semana:'), h(Recomendados, { ops: r.ops, busy, onPick: x => onPick(x, { day: r.x.day, dx: r.x.dx }) }, h("button", {
+    type: 'button', disabled: busy, 'aria-label': 'Ver más opciones para cambiar ' + r.x.name, onClick: () => onMas({ day: r.x.day, dx: r.x.dx }),
+    style: { minHeight: 48, padding: '7px 12px', borderRadius: 10, border: 'none', background: cbColors.zinc100, color: cbColors.zinc700, fontFamily: 'inherit', fontSize: 13, fontWeight: 700, cursor: 'pointer' }
+  }, 'Ver más')))), h("div", { style: { color: cbColors.zinc600, fontSize: 13, paddingBottom: 12 } }, 'Se aplica a: ' + alcance + '. Si lo repites a propósito, déjalo así.'));
 }
 function CopiarSesionModal({ day, days, alcance, onCopy, onClose, busy }) {
   const h = React.createElement;
@@ -8985,8 +9044,7 @@ function ProgramEditorSupa({
     if (!list.length) return setErr(day.done ? YA_REGISTRADA : 'Ya está en 1 serie.');
     hacer((n > 0 ? '+1' : '−1') + ' serie en ' + dx.name, { patches: list.map(e => ({ id: e.id, patch: { sets: (e.sets || 1) + n } })) });
   };
-  const cambiarPor = async x => {
-    const { day, dx } = swapEx;
+  const cambiarPor = async (x, { day, dx } = swapEx) => {
     const list = mismosEjercicios(enSemanas(), day, dx);
     setSwapEx(null);
     if (!list.length) return setErr(YA_REGISTRADA);
@@ -9051,6 +9109,16 @@ function ProgramEditorSupa({
     return best;
   }, [workoutLogs]);
   const wk = program.weeks.find(w => w.week === week) || program.weeks[0];
+  // Movimientos de toda la semana: qué ya está y qué conviene. En días de rendimiento se repite a propósito y no se avisa.
+  const puestos = React.useMemo(() => puestosEn(wk.days), [wk]);
+  const movs = React.useMemo(() => porMovimiento(puestos), [puestos]);
+  // Un ejercicio por movimiento que el músculo no haga en la semana. Si ya los hace todos, los menos usados.
+  const recomendadosPara = (day, g) => {
+    const grupos = opcionesDeMusculo({ catalog, g, day, puestos });
+    const ops = recomendados(grupos, excluded);
+    return ops.length ? { ops } : { ops: recomendados(grupos.filter(o => o.estado === 'otroDia').slice(0, 3).map(o => ({ ...o, estado: 'libre' })), excluded), todos: !grupos.some(o => o.estado === 'libre') };
+  };
+  const repetidos = React.useMemo(() => catalog ? repetidosEnSemana({ puestos, catalog, excluded, avisar: day => !dayShowsPerf(program, day) }) : [], [puestos, catalog, excluded]);
   // Lo que hizo el cliente, para leerlo junto al plan sin cambiar de pestaña
   const diaDe = React.useMemo(() => Object.fromEntries(program.weeks.flatMap(w => w.days.map(d => [d.id, d.dayIndex]))), [program]);
   const listos = React.useMemo(() => {
@@ -9169,6 +9237,38 @@ function ProgramEditorSupa({
     const f = catalog.filter(x => pg.includes(x.muscle_group) || !VOL_GROUPS.includes(x.muscle_group));
     return f.length ? f : catalog;
   };
+  const elegirEjercicio = x => {
+    const l = loadOf(x);
+    setEditEx({
+      ...editEx,
+      suyo: false,
+      dx: {
+        ...editEx.dx,
+        exerciseId: x.id,
+        weightRef: '', // el peso era del otro ejercicio
+        load: l,
+        reps: LOAD_PRESET[l].reps,
+        rir: LOAD_PRESET[l].rir,
+        pillar: pillarOf(x),
+        role: COUNTABLE_PILLARS.includes(pillarOf(x)) ? x.default_role || editEx.dx.role : null,
+        // Descanso automático según región muscular del ejercicio elegido (tren inferior
+        // 120s, tren superior/core 90s) -- en calentamiento/enfriamiento se deja igual,
+        // ahí el descanso corto (30s) no depende del grupo muscular.
+        restSec: editEx.dx.section === 'calentamiento' || editEx.dx.section === 'enfriamiento' ? editEx.dx.restSec : restSecForExercise(x)
+      }
+    });
+  };
+  // ¿El ejercicio abierto se compara con la semana? No en calentamiento, enfriamiento ni días de rendimiento
+  const veSemana = !!editEx && esPrincipal(editEx.dx) && !dayShowsPerf(program, wk.days.find(d => d.id === editEx.dayId));
+  // Arriba de la lista al agregar uno: qué conviene de ese músculo según lo que ya hay en la semana
+  const bloqueRecomendados = () => {
+    const g = editEx.muscleFilter || (CB.byId(catalog, editEx.dx.exerciseId) || {}).muscle_group;
+    if (!veSemana || editEx.dx.id || !ordenDe(g).length) return null;
+    const { ops, todos } = recomendadosPara(wk.days.find(d => d.id === editEx.dayId), g);
+    if (!ops.length) return null;
+    const hay = ordenDe(g).filter(m => movs[m]).map(m => m.toLowerCase() + ' (' + conY(diasDe(movs[m])) + ')');
+    return React.createElement("div", { style: { gridColumn: '1/-1' } }, React.createElement("div", { style: { fontSize: 13.5, lineHeight: 1.5, marginBottom: 8 } }, React.createElement("b", null, 'Recomendados de ' + g.toLowerCase() + '. '), hay.length ? 'En la semana ya hay ' + conY(hay) + '.' + (todos ? ' Son todos sus movimientos, así que toca repetir uno.' : '') : 'Todavía no hay ninguno en la semana.'), React.createElement(Recomendados, { ops, sel: editEx.dx.exerciseId, onPick: elegirEjercicio }));
+  };
   const openNew = (day, section, muscleGroup, role) => {
     if (!catalog || !catalog.length) return;
     setShowAll(false);
@@ -9180,7 +9280,9 @@ function ProgramEditorSupa({
     const byGroup = muscleGroup ? catalog.filter(x => x.muscle_group === muscleGroup) : null;
     const byRole = role ? catalog.filter(x => x.default_role === role) : null;
     const opts = byGroup && byGroup.length ? byGroup : byRole && byRole.length ? byRole : section === 'calentamiento' ? catalog.filter(x => warmupGroups.includes(x.muscle_group)).length ? catalog.filter(x => warmupGroups.includes(x.muscle_group)) : catalog : section === 'enfriamiento' ? catalog.filter(x => cooldownGroups.includes(x.muscle_group)).length ? catalog.filter(x => cooldownGroups.includes(x.muscle_group)) : catalog : filteredCatalog(day).length ? filteredCatalog(day) : catalog;
-    const ex0 = opts[0];
+    // Sin rol ni calentamiento arranca en lo recomendado del músculo que tocó, o del que tiene más series por llenar
+    const falta = section !== 'principal' || role || dayShowsPerf(program, day) ? null : muscleGroup || ((coverageFor(day) || { rows: [] }).rows.filter(r => r.actual < r.planned).sort((a, b) => b.planned - b.actual - a.planned + a.actual)[0] || {}).g;
+    const ex0 = falta && recomendadosPara(day, falta).ops[0] || opts[0];
     const l = loadOf(ex0);
     const isSupportSection = section === 'calentamiento' || section === 'enfriamiento';
     setEditEx({
@@ -9699,7 +9801,7 @@ function ProgramEditorSupa({
     }
   }, "\u2715")) : null, React.createElement("div", { style: { display: 'flex', flexWrap: 'wrap', gap: '8px 12px', alignItems: 'center', marginBottom: 12, fontSize: 13.5 } }, React.createElement("label", { style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 } }, 'Cambiar, + y − se aplican a', React.createElement(Select, {
     value: alcance === 'fase' && !wk.phase ? 'semana' : alcance, 'aria-label': 'A qué semanas se aplican los cambios', options: Object.keys(ALCANCE_LABEL).filter(k => k !== 'fase' || wk.phase).map(k => [k, ALCANCE_LABEL[k] + (k === 'fase' ? ' (' + wk.phase + ')' : '')]), onChange: e => setAlcance(e.target.value), style: { width: 240, maxWidth: '100%', minHeight: 44 }
-  })), undos.length ? React.createElement(Btn, { size: 'sm', variant: 'outline', onClick: deshacer, disabled: busy, style: { minHeight: 44 } }, 'Deshacer: ' + undos[undos.length - 1].text) : null), program.goal === 'rendimiento' ? null : React.createElement(SeriesNoTradicionales, { week: wk }), swapEx && catalog ? React.createElement(CambiarEjercicioModal, { ...swapEx, catalog, excluded, alcance: alcance === 'fase' && !wk.phase ? 'semana' : alcance, busy, onPick: cambiarPor, onClose: () => setSwapEx(null) }) : null, copyDay ? React.createElement(CopiarSesionModal, { day: copyDay, days: wk.days, alcance: alcance === 'fase' && !wk.phase ? 'semana' : alcance, busy, onCopy: copiarSesion, onClose: () => setCopyDay(null) }) : null, /*#__PURE__*/React.createElement("div", {
+  })), undos.length ? React.createElement(Btn, { size: 'sm', variant: 'outline', onClick: deshacer, disabled: busy, style: { minHeight: 44 } }, 'Deshacer: ' + undos[undos.length - 1].text) : null), repetidos.length ? React.createElement(RepetidosSemana, { lista: repetidos, alcance: ALCANCE_LABEL[alcance === 'fase' && !wk.phase ? 'semana' : alcance].toLowerCase(), busy, onPick: cambiarPor, onMas: setSwapEx }) : null, program.goal === 'rendimiento' ? null : React.createElement(SeriesNoTradicionales, { week: wk }), swapEx && catalog ? React.createElement(CambiarEjercicioModal, { ...swapEx, days: dayShowsPerf(program, swapEx.day) ? null : wk.days, catalog, excluded, alcance: alcance === 'fase' && !wk.phase ? 'semana' : alcance, busy, onPick: x => cambiarPor(x), onClose: () => setSwapEx(null) }) : null, copyDay ? React.createElement(CopiarSesionModal, { day: copyDay, days: wk.days, alcance: alcance === 'fase' && !wk.phase ? 'semana' : alcance, busy, onCopy: copiarSesion, onClose: () => setCopyDay(null) }) : null, /*#__PURE__*/React.createElement("div", {
     style: {
       display: 'grid',
       gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))',
@@ -10297,7 +10399,7 @@ function ProgramEditorSupa({
       gridTemplateColumns: '1fr 1fr',
       gap: 12
     }
-  }, /*#__PURE__*/React.createElement(Field, {
+  }, bloqueRecomendados(), /*#__PURE__*/React.createElement(Field, {
     label: "Ejercicio",
     style: {
       gridColumn: '1/-1'
@@ -10362,28 +10464,7 @@ function ProgramEditorSupa({
     onClick: () => setShowAll(!showAll)
   }, showAll ? 'Solo plan del día' : 'Ver todos') : null), /*#__PURE__*/React.createElement(Select, {
     value: editEx.dx.exerciseId,
-    onChange: e => {
-      const _x = CB.byId(catalog, e.target.value);
-      const _l = loadOf(_x);
-      setEditEx({
-        ...editEx,
-        suyo: false,
-        dx: {
-          ...editEx.dx,
-          exerciseId: e.target.value,
-          weightRef: '', // el peso era del otro ejercicio
-          load: _l,
-          reps: LOAD_PRESET[_l].reps,
-          rir: LOAD_PRESET[_l].rir,
-          pillar: pillarOf(_x),
-          role: COUNTABLE_PILLARS.includes(pillarOf(_x)) ? _x.default_role || editEx.dx.role : null,
-          // Descanso automático según región muscular del ejercicio elegido (tren inferior
-          // 120s, tren superior/core 90s) -- en calentamiento/enfriamiento se deja igual,
-          // ahí el descanso corto (30s) no depende del grupo muscular.
-          restSec: editEx.dx.section === 'calentamiento' || editEx.dx.section === 'enfriamiento' ? editEx.dx.restSec : restSecForExercise(_x)
-        }
-      });
-    },
+    onChange: e => elegirEjercicio(CB.byId(catalog, e.target.value)),
     options: (() => {
       const base = (showAll ? catalog : filteredCatalog({
         dayIndex: editEx.dayIndex
@@ -10397,7 +10478,8 @@ function ProgramEditorSupa({
         return 2;
       };
       const sorted = ql ? [...matched].sort((a, b) => rank(a.name) - rank(b.name) || a.name.localeCompare(b.name)) : matched;
-      const opts = sorted.map(x => [x.id, x.name + ' · ' + x.muscle_group + ' · ' + LOAD_LABEL[loadOf(x)]]);
+      const ya = x => { const t = veSemana ? yaEsta(movs, x, editEx.dayIndex, z => z.dx.id === editEx.dx.id) : ''; return t ? ' · ' + t : ''; };
+      const opts = sorted.map(x => [x.id, x.name + ' · ' + x.muscle_group + ' · ' + LOAD_LABEL[loadOf(x)] + ya(x)]);
       // Si el ejercicio ya elegido queda fuera de la lista al cambiar un filtro (grupo, pilar o
       // texto de búsqueda) DESPUÉS de haberlo seleccionado, un <select> nativo controlado por
       // React no tiene ningún <option> con ese value -- el navegador entonces MUESTRA el primer
@@ -11673,6 +11755,81 @@ const movimientosRepetidos = exs => {
   exs.forEach(x => { const m = patronDe(x); if (m) (by[m] = by[m] || []).push(x.name); });
   return Object.keys(by).filter(m => by[m].length > 1).map(m => m.toLowerCase() + ' (' + by[m].join(' y ') + ')');
 };
+/* ── Toda la semana: qué movimientos ya están y cuál conviene ──
+   Pedido de Azael (1 ene 2027): si un día ya hay sentadilla, otro día recomendar prensa o algo así, o un aislado de
+   extensión, no otra sentadilla. Aquí van los movimientos de cada músculo, en el orden en que se recomiendan. Salen de la
+   función del músculo (su material de anatomía) y de las piezas; el orden es PROPUESTA, la corrige Azael.
+   Solo recomienda y avisa: repetir a propósito se puede. */
+const ORDEN_MOVIMIENTOS = {
+  'Cuádriceps': ['Sentadilla', 'Prensa', 'Zancada o subida al banco', 'Extensión de rodilla'],
+  'Isquiotibiales': ['Bisagra de cadera', 'Curl femoral sentado', 'Curl femoral acostado o de pie'],
+  'Glúteo': ['Empuje de cadera', 'Patada de glúteo', 'Abducción de cadera', 'Bisagra de cadera', 'Zancada o subida al banco'],
+  'Pantorrilla': ['Talones de pie', 'Talones sentado'],
+  'Aductores': ['Aducción de cadera'],
+  'Pecho': ['Press horizontal', 'Press inclinado', 'Aperturas de pecho', 'Fondos'],
+  'Espalda': ['Jalón o dominada', 'Remo', 'Pull over'],
+  'Deltoide anterior': ['Press vertical', 'Elevación frontal'],
+  'Deltoide lateral': ['Elevación lateral'],
+  'Deltoide posterior': ['Apertura posterior', 'Jalón al rostro', 'Rotación externa'],
+  'Bíceps': ['Curl de bíceps', 'Curl martillo o prono', 'Curl predicador', 'Curl con brazo atrás'],
+  'Tríceps': ['Extensión sobre la cabeza', 'Extensión en polea', 'Press cerrado', 'Extensión acostado'],
+  'Abdomen': ['Crunch', 'Elevación de piernas', 'Plancha o rueda', 'Oblicuos']
+};
+const ordenDe = g => ORDEN_MOVIMIENTOS[g] || [];
+const LUGAR_EJ = {}; // id -> lugar dentro de su movimiento
+Object.keys(PATRONES).forEach(k => rangoIds(PATRONES[k]).forEach((id, i) => { LUGAR_EJ[id] = i; }));
+// Entre dos opciones iguales gana la que va antes en esas listas, no la primera del abecedario
+const lugarDe = (g, x) => { const i = ordenDe(g).indexOf(patronDe(x)); return (i < 0 ? 35 : i) * 0.2 + (LUGAR_EJ[x.id] == null ? 20 : LUGAR_EJ[x.id]) * 0.005; };
+const esPrincipal = dx => dx.section !== 'calentamiento' && dx.section !== 'enfriamiento';
+// Los ejercicios puestos en una semana, cada uno con su día. Sin calentamiento ni enfriamiento.
+const puestosEn = days => days.flatMap(d => d.exercises.filter(esPrincipal).map(dx => ({ id: dx.exerciseId, name: dx.name, group: dx.group, pillar: dx.pillar, di: d.dayIndex, dia: d.name, day: d, dx })));
+// { movimiento: [ejercicios] }. Los saltos y lanzamientos no cuentan: no son el mismo trabajo.
+const porMovimiento = exs => {
+  const out = {};
+  exs.forEach(x => { const m = esPotencia(x) ? null : patronDe(x); if (m) (out[m] = out[m] || []).push(x); });
+  return out;
+};
+const diasDe = (exs, menos) => [...new Map(exs.filter(x => x.di !== menos).sort((a, b) => a.di - b.di).map(x => [x.di, x.dia])).values()];
+const conY = l => l.length > 1 ? l.slice(0, -1).join(', ') + (/^h?i(?!e)/i.test(l[l.length - 1]) ? ' e ' : ' y ') + l[l.length - 1] : l[0] || '';
+// Letrero de un ejercicio: '' si su movimiento no está en la semana. `menos` dice cuál no contar (el que se va a cambiar).
+const REPITE = 'repite movimiento';
+const yaEsta = (movs, x, di, menos) => {
+  const usos = (movs[patronDe(x)] || []).filter(z => !(menos && menos(z)));
+  return esPotencia(x) || !usos.length ? '' : usos.some(z => z.di === di) ? REPITE : 'ya está en ' + conY(diasDe(usos));
+};
+/* Opciones de un músculo para un día, juntas por movimiento. `dx` es el ejercicio que se va a cambiar, si lo hay.
+   estado: 'libre' no está en la semana; 'otroDia' ya está otro día; 'otro' no es de los movimientos del músculo o no se
+   reconoce; 'sesion' ya está en esta misma sesión. Dentro de cada movimiento van al final los que ya se usan en la
+   semana: si toca repetir sentadilla, que sea otra variante. */
+const opcionesDeMusculo = ({ catalog, g, day, puestos, dx }) => {
+  const otros = puestos.filter(x => !dx || !x.dx || x.dx.id !== dx.id);
+  const semana = porMovimiento(otros);
+  const yo = dx ? { id: dx.exerciseId, name: dx.name, group: dx.group } : null;
+  const mio = yo && patronDe(yo);
+  // Al cambiar uno se prefiere el mismo tipo; al agregar, un aislado si el músculo ya tiene su multiarticular en esta sesión
+  const tipo = yo ? (EJ_CLASE[yo.id] || {}).tipo : otros.some(x => x.di === day.dayIndex && x.group === g && (EJ_CLASE[x.id] || {}).tipo === 'M') ? 'A' : '';
+  const aqui = otros.filter(x => x.di === day.dayIndex).map(x => x.id), ids = otros.map(x => x.id);
+  const grupos = {};
+  catalog.filter(x => x.muscle_group === g && !esPotencia(x) && !aqui.includes(x.id) && !(yo && x.id === yo.id)).forEach(x => { const m = patronDe(x) || ''; (grupos[m] = grupos[m] || []).push(x); });
+  const RANGO = { libre: 0, otroDia: 1, otro: 2, sesion: 3 };
+  return Object.keys(grupos).map(m => {
+    const usos = semana[m] || [], dias = diasDe(usos, day.dayIndex);
+    const exs = grupos[m].map(x => [x, lugarDe(g, x) + (ids.includes(x.id) ? 3 : 0) + (ULTIMA_OPCION.includes(x.id) ? 9 : 0)]).sort((a, b) => a[1] - b[1] || a[0].name.localeCompare(b[0].name)).map(z => z[0]);
+    const estado = usos.some(x => x.di === day.dayIndex) ? 'sesion' : !ordenDe(g).includes(m) ? 'otro' : dias.length ? 'otroDia' : 'libre';
+    return { m, exs, dias, estado, tipo: (EJ_CLASE[exs[0].id] || {}).tipo || '' };
+  }).sort((a, b) => RANGO[a.estado] - RANGO[b.estado] || a.dias.length - b.dias.length || (b.m === mio) - (a.m === mio) || (tipo ? (b.tipo === tipo) - (a.tipo === tipo) : 0) || ordenDe(g).indexOf(a.m) - ordenDe(g).indexOf(b.m));
+};
+// Uno por movimiento, solo de los que no se repiten en la semana
+const recomendados = (grupos, excluded = []) => grupos.filter(o => o.estado === 'libre').map(o => o.exs.find(x => !excluded.includes(x.id) && !ULTIMA_OPCION.includes(x.id))).filter(Boolean);
+/* Movimientos que un músculo trae en dos o más días cuando tiene otro sin usar. Si no hay otro (elevación lateral), no
+   dice nada. El cambio se propone en el último de esos días que siga sin registrar. */
+const repetidosEnSemana = ({ puestos, catalog, excluded, avisar }) => [...new Set(puestos.map(x => x.group))].flatMap(g => {
+  const movs = porMovimiento(puestos.filter(x => x.group === g && avisar(x.day)));
+  return Object.keys(movs).filter(m => diasDe(movs[m]).length > 1).map(m => {
+    const cual = movs[m].filter(x => !x.day.done).sort((a, b) => b.di - a.di).map(x => ({ x, ops: recomendados(opcionesDeMusculo({ catalog, g, day: x.day, puestos, dx: x.dx }), excluded) })).find(z => z.ops.length);
+    return cual ? { m, donde: movs[m], ...cual } : null;
+  }).filter(Boolean);
+});
 /* Escoge los ejercicios de un día. need = [{ g, sets }] en orden de prioridad, con las series de la
    semana más alta. Los multiarticulares van a los músculos de mayor prioridad hasta el máximo de la
    receta; el resto se cubre con aislados. Nunca repite movimiento ni usa potencia: si ya no hay otro
@@ -11686,34 +11843,52 @@ const armarDia = ({ need, byGroup, receta, used, clase = EJ_CLASE, yaMulti = 0, 
   let multi = yaMulti, alta = yaAlta;
   const pats = new Set(yaPatron);
   const slots = need.map(n => ({ ...n, n: 0, left: cuantosEjercicios(n.sets, n.maxima) }));
+  // Cuántas veces está ese movimiento en la semana. Si lo puso otro músculo (step up de glúteo, búlgara de cuádriceps) cuenta un tercio
+  const usos = (g, x) => { const m = patronDe(x), mio = used['mov:' + g + m] || 0; return mio + ((used['mov:' + m] || 0) - mio) / 3; };
+  const libres = (s, tipo, cualquiera) => (byGroup[s.g] || []).filter(x => paraHipertrofia(x) && patronDe(x) && !pats.has(patronDe(x)) && (cualquiera || (clase[x.id] || {}).tipo === tipo && !ULTIMA_OPCION.includes(x.id) && !(fatigaDe(x, receta) === 'alta' && alta >= receta.maxAlta)));
   const take = (s, tipo, cualquiera) => {
-    const free = (byGroup[s.g] || []).filter(x => paraHipertrofia(x) && patronDe(x) && !pats.has(patronDe(x)) && (cualquiera || (clase[x.id] || {}).tipo === tipo && !ULTIMA_OPCION.includes(x.id) && !(fatigaDe(x, receta) === 'alta' && alta >= receta.maxAlta)));
     // Entre días también varía el movimiento: si el lunes hubo jalón, el jueves prefiere remo
-    const score = x => (used[x.id] || 0) * 10 + (used['mov:' + patronDe(x)] || 0) * 3 + (used['pieza:' + s.g + piezaDe(s.g, patronDe(x))] || 0) * 3 + (ULTIMA_OPCION.includes(x.id) ? 25 : 0) + (clase[x.id] ? 0 : 5) - (tipo === 'M' ? { alta: 2, media: 1, baja: 0 }[fatigaDe(x, receta)] : 0);
-    const ex = free.slice().sort((a, b) => score(a) - score(b))[0];
+    const score = x => (used[x.id] || 0) * 10 + usos(s.g, x) * 6 + lugarDe(s.g, x) + (ULTIMA_OPCION.includes(x.id) ? 25 : 0) + (clase[x.id] ? 0 : 5) - (tipo === 'M' ? { alta: 2, media: 1, baja: 0 }[fatigaDe(x, receta)] : 0);
+    const ex = libres(s, tipo, cualquiera).sort((a, b) => score(a) - score(b))[0];
     if (!ex) return false;
     const t = (clase[ex.id] || {}).tipo || null;
     picks.push({ g: s.g, ex, tipo: t, por: (s.maxima && t === 'A' ? 'Aislado extra por prioridad máxima en ' : s.n ? 'Otro movimiento para ' : 'Principal para ') + s.g.toLowerCase() });
     pats.add(patronDe(ex));
-    used[ex.id] = (used[ex.id] || 0) + 1;
-    used['mov:' + patronDe(ex)] = (used['mov:' + patronDe(ex)] || 0) + 1;
-    const pz = 'pieza:' + s.g + piezaDe(s.g, patronDe(ex));
-    used[pz] = (used[pz] || 0) + 1;
+    contarUso(used, ex, s.g);
     if (t === 'M') multi++;
     if (fatigaDe(ex, receta) === 'alta') alta++;
     s.left--;
     s.n++;
     return true;
   };
-  slots.forEach(s => { if (multi < receta.multiMax && s.left) take(s, 'M'); });
-  slots.forEach(s => { while (s.left && take(s, 'A')); });
+  /* Los multiarticulares son pocos por sesión y no deben dejar a nadie con el mismo aislado toda la semana. Máxima
+     conserva el suyo mientras no lo repita; luego va primero el músculo que sin él repetiría un movimiento de otro día, y
+     cede el que ya tuvo el suyo y tiene un aislado sin usar. Si hay empate manda la prioridad. */
+  const menos = (s, tipo) => Math.min(9, ...libres(s, tipo).map(x => usos(s.g, x)));
+  const gana = s => (s.maxima && menos(s, 'M') < 1 ? 99 : 0) + menos(s, 'A') - menos(s, 'M');
+  const cede = s => new Set(libres(s, 'A').filter(x => usos(s.g, x) < menos(s, 'M')).map(patronDe)).size >= s.left;
+  const cabe = () => multi < receta.multiMax;
+  const fila = slots.map(s => ({ s, v: gana(s), cede: cede(s) })).sort((a, b) => b.v - a.v);
+  fila.forEach(z => { if (!z.cede && cabe() && z.s.left) take(z.s, 'M'); });
+  // Para llegar al mínimo de la receta, antes un multiarticular que no repita, aunque sea el segundo del músculo
+  const fresco = () => slots.find(s => s.left && menos(s, 'M') < 1);
+  while (multi < receta.multiMin && fresco()) take(fresco(), 'M');
+  fila.forEach(z => { if (multi < receta.multiMin && z.s.left) take(z.s, 'M'); });
+  // El resto, con el movimiento menos usado en la semana: un aislado, u otro multiarticular si todavía cabe en la receta
+  slots.forEach(s => { while (s.left && (cabe() && menos(s, 'M') < menos(s, 'A') ? take(s, 'M') : take(s, 'A') || cabe() && take(s, 'M'))); });
   // Un músculo que se quedaría vacío sí puede pasarse de la receta (se avisa), pero no repetir movimiento
   slots.forEach(s => { if (!s.n) take(s, 'M') || take(s, null, true); });
-  const porPrioridad = receta.orden === 'prioridad' ? k => need.findIndex(n => n.g === k.g) * 10 : () => 0;
+  const lugar = k => need.findIndex(n => n.g === k.g);
+  const porPrioridad = receta.orden === 'prioridad' ? k => lugar(k) * 10 : () => 0;
   const rank = k => { const c = clase[k.ex.id]; return porPrioridad(k) + (!c ? 9 : (c.tipo === 'M' ? 0 : 4) + { alta: 0, media: 1, baja: 2 }[fatigaDe(k.ex, receta)]); };
-  return picks.map((k, i) => ({ ...k, i })).sort((a, b) => rank(a) - rank(b) || a.i - b.i);
+  return picks.map((k, i) => ({ ...k, i })).sort((a, b) => rank(a) - rank(b) || lugar(a) - lugar(b) || a.i - b.i);
 };
-window.CB_RECETA = { patronDe, esPotencia, movimientosRepetidos, PATRONES, seriesIndirectas, leerReceta, EJ_CLASE, fatigaDe, armarDia, RECETA_DEFAULT };
+// Suma un ejercicio a la cuenta de la semana: por ejercicio, por movimiento y por movimiento en su músculo
+const contarUso = (used, x, g) => {
+  const m = esPotencia(x) ? null : patronDe(x);
+  [x.id, ...(m ? ['mov:' + m, 'mov:' + g + m] : [])].forEach(k => { used[k] = (used[k] || 0) + 1; });
+};
+window.CB_RECETA = { puestosEn, opcionesDeMusculo, recomendados, repetidosEnSemana, patronDe, esPotencia, movimientosRepetidos, PATRONES, seriesIndirectas, leerReceta, EJ_CLASE, fatigaDe, armarDia, RECETA_DEFAULT };
 /* Tipos de día del coach y los músculos que entran en cada uno. El reparto anterior/posterior es
    PROPUESTA pendiente de validar por él. 'libre' no propone nada: el coach pone los músculos. */
 const MUSC_PUSH = ['Pecho', 'Deltoide anterior', 'Deltoide lateral', 'Tríceps'];
