@@ -72,7 +72,7 @@ Q.prototype={
   else if(this.op==='upsert'){const ks=this.oc.split(',');rows=[].concat(this.v).map(v=>{let e=tb.find(r=>ks.every(k=>r[k.trim()]===v[k.trim()]));if(e)Object.assign(e,v);else tb.push(e={id:id('u'),...v});return e})}
   else{rows=hit();T[this.t]=tb.filter(r=>!rows.includes(r))}
   if(this.o)rows=rows.slice().sort((a,b)=>{for(const[k,u]of this.o){const c=cmp(a[k],b[k]);if(c)return u?c:-c}return 0});
-  const n=rows.length;if(this.r)rows=rows.slice(this.r[0],this.r[1]+1);if(this.l)rows=rows.slice(0,this.l);
+  const n=rows.length;if(this.r)rows=rows.slice(this.r[0],this.r[1]+1);if(this.op==='select')rows=rows.slice(0,Math.min(this.l||1000,1000));
   if(this.head)return{data:null,count:n,error:null};
   let data=rows.map(r=>shape(this.t,r,this.op==='select'?this.sel:this.ret));if(this.one)data=data[0]||null;return{data,count:n,error:null}}
   catch(e){console.warn('[simulada]',this.t,String(e));return{data:null,count:null,error:{message:String(e)}}}},

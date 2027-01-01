@@ -1740,14 +1740,19 @@
       },
 
       // ====== Módulo 4b · Dosificación, Periodización, reparto por sesión ======
+      // `error` viene lleno si algo no se pudo leer: un plan a medias no se debe ver (ni guardar) como si fuera el completo.
       async getDosificacionData(programId) {
-        const { data: vt } = await window.CB_SUPA.from('volume_targets').select('muscle_group, priority, min_sets, max_sets, target_sets').eq('program_id', programId);
-        const volumeTargets = {}; (vt || []).forEach(r => volumeTargets[r.muscle_group] = r);
-        const { data: dp } = await window.CB_SUPA.from('day_plan').select('week_number, day_index, muscle_group, sets').eq('program_id', programId);
-        const dayPlan = {}; (dp || []).forEach(r => { const k = r.week_number + '-' + r.day_index; if (!dayPlan[k]) dayPlan[k] = {}; dayPlan[k][r.muscle_group] = r.sets; });
-        const { data: wk } = await window.CB_SUPA.from('program_weeks').select('week_number, target_sets').eq('program_id', programId);
-        const weekTargets = {}; (wk || []).forEach(r => { if (r.target_sets != null) weekTargets[r.week_number] = r.target_sets; });
-        return { volumeTargets, dayPlan, weekTargets };
+        const de = (tabla, cols) => window.CB_SUPA.from(tabla).select(cols).eq('program_id', programId);
+        // De 1000 en 1000: con 16 semanas de 5 días el plan ya pasa de las 1000 filas que la base entrega por consulta
+        const pagina = from => de('day_plan', 'week_number, day_index, muscle_group, sets').order('week_number').order('day_index').order('muscle_group').range(from, from + 999);
+        const [vt, wk, primera] = await Promise.all([de('volume_targets', 'muscle_group, priority, min_sets, max_sets, target_sets'), de('program_weeks', 'week_number, target_sets'), pagina(0)]);
+        let dp = primera; const filas = [...(dp.data || [])];
+        while (!dp.error && dp.data && dp.data.length === 1000) { dp = await pagina(filas.length); filas.push(...(dp.data || [])); }
+        const error = vt.error || wk.error || dp.error;
+        const volumeTargets = {}; (vt.data || []).forEach(r => volumeTargets[r.muscle_group] = r);
+        const dayPlan = {}; filas.forEach(r => { const k = r.week_number + '-' + r.day_index; if (!dayPlan[k]) dayPlan[k] = {}; dayPlan[k][r.muscle_group] = r.sets; });
+        const weekTargets = {}; (wk.data || []).forEach(r => { if (r.target_sets != null) weekTargets[r.week_number] = r.target_sets; });
+        return { volumeTargets, dayPlan, weekTargets, error: error ? error.message : null };
       },
       // Prioridades ya guardadas en otros programas del coach, para copiarlas a uno nuevo. Solo lee.
       async listPrioridadesGuardadas(coachId, programId) {
