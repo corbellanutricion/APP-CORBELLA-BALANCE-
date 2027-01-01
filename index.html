@@ -28,7 +28,7 @@
       // si ya hay una versión nueva lista Y la persona estuvo un rato con la
       // app en segundo plano (más de 10s -- la señal de que de verdad "salió
       // y entró", no solo un vistazo rápido a otra app), recargamos solos al
-      // volver, sin pedirle nada a nadie.
+      // volver, sin pedirle nada a nadie. Al coach solo se le avisa (cbAvisarVersion).
       // Los navegadores solo buscan una versión nueva al abrir/recargar la página, así que una pestaña
       // que se queda abierta todo el día (el panel del coach) nunca se enteraba. Aquí se lo pedimos
       // nosotros: al salir de la app y cada hora. Nunca debe causar un error (todo en try/catch).
@@ -56,18 +56,36 @@
           return true;
         } catch (e) { return false; }
       }
+      // Al coach NO se le recarga sola: perdería el plan o el programa que tenga a medio editar (el
+      // editor no guarda borrador). Se le avisa, guarda lo suyo y toca Actualizar cuando quiera.
+      function cbEsCoach() {
+        try { return localStorage.getItem('cb_last_role') === 'coach'; } catch (e) { return false; }
+      }
+      function cbAvisarVersion() {
+        if (!document.body) return document.addEventListener('DOMContentLoaded', cbAvisarVersion);
+        if (document.getElementById('cb-version-nueva')) return;
+        const aviso = document.createElement('div');
+        aviso.id = 'cb-version-nueva';
+        aviso.setAttribute('role', 'status');
+        aviso.innerHTML = '<style>#cb-version-nueva{position:fixed;top:12px;left:50%;transform:translateX(-50%);z-index:99999;box-sizing:border-box;width:calc(100vw - 24px);max-width:600px;display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;padding:10px 12px 10px 16px;border-radius:14px;background:#064E3B;color:#fff;font:14px/1.4 \'DM Sans\',-apple-system,BlinkMacSystemFont,sans-serif;box-shadow:0 8px 24px rgba(0,0,0,.25)}#cb-version-nueva span{flex:1 1 240px}#cb-version-nueva button{font:inherit;font-weight:700;min-height:36px;padding:0 14px;border-radius:999px;border:0;cursor:pointer;background:#fff;color:#064E3B}#cb-version-nueva button+button{background:transparent;color:#fff;padding:0 6px}</style><span>Hay una versión nueva. Guarda lo que tengas abierto antes de actualizar.</span><button type="button">Actualizar</button><button type="button">Después</button>';
+        const botones = aviso.querySelectorAll('button');
+        botones[0].onclick = () => location.reload();
+        botones[1].onclick = () => aviso.remove(); // vuelve a salir al regresar a la app
+        document.body.appendChild(aviso);
+      }
       let cbUpdateReady = false;
       let cbHiddenSince = null;
       navigator.serviceWorker.addEventListener('controllerchange', () => {
         if (!hadController) return; // primera instalación -- nada que recargar
         cbUpdateReady = true;
+        if (cbEsCoach()) cbAvisarVersion();
       });
       document.addEventListener('visibilitychange', () => {
         if (document.visibilityState === 'hidden') {
           cbHiddenSince = Date.now();
           cbCheckUpdate(); // al salir de la app, buscar versión nueva: para cuando regrese ya estará lista
         } else if (cbUpdateReady && cbHiddenSince && Date.now() - cbHiddenSince > 10000) {
-          location.reload();
+          if (cbEsCoach()) cbAvisarVersion(); else location.reload();
         } else if (cbDayChanged()) {
           location.reload();
         }

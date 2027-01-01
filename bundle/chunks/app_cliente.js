@@ -906,6 +906,7 @@ function ClientApp({
     refresh: refresh
   }) : null, tab === 'progreso' ? /*#__PURE__*/React.createElement(CProgress, {
     client: client,
+    program: program,
     refresh: refresh
   }) : null), /*#__PURE__*/React.createElement("nav", {
     "data-screen-label": "BottomNav",
@@ -1065,7 +1066,8 @@ function CheckinSheet({
     });
   }, [client.id]);
   const [verTodas, setVerTodas] = React.useState(false);
-  const preguntas = CHECKIN_QUESTIONS.filter(q => verTodas || !calculadas || !(q.key in calculadas));
+  const sobra = { nutricion: 'adhEntreno', entreno: 'adhNutri' }[client.services]; // no se pregunta por un servicio que no tiene
+  const preguntas = CHECKIN_QUESTIONS.filter(q => q.key !== sobra && (verTodas || !calculadas || !(q.key in calculadas)));
   const answered = CHECKIN_QUESTIONS.filter(q => scores[q.key]).length;
   // Lo calculado solo no basta para enviar: tiene que contestar algo.
   const propias = verTodas ? answered : preguntas.filter(q => scores[q.key]).length;
@@ -1142,7 +1144,7 @@ function CheckinSheet({
       flexDirection: 'column',
       gap: 12
     }
-  }, weekSummary ? /*#__PURE__*/React.createElement("div", {
+  }, weekSummary && (client.services !== 'nutricion' || weekSummary.sessions || weekSummary.habitPct !== null) ? /*#__PURE__*/React.createElement("div", {
     className: 'cb-card',
     style: {
       background: cbColors.cardBg,
@@ -1151,7 +1153,7 @@ function CheckinSheet({
       display: 'flex',
       gap: 16
     }
-  }, /*#__PURE__*/React.createElement("div", {
+  }, client.services === 'nutricion' && !weekSummary.sessions ? null : /*#__PURE__*/React.createElement("div", {
     style: {
       textAlign: 'center',
       flex: 1
@@ -3873,6 +3875,8 @@ function CTraining({
     asistencia_mayor: 'Asistencia mayor',
     asistencia_secundaria: 'Asistencia secundaria'
   };
+  // Fuerza, Potencia, Accesorios y el rol son del modelo de rendimiento: en hipertrofia tampoco los ve el coach.
+  const verPilar = (day, dx) => !!dx.pillar && dx.pillar !== 'hipertrofia' && (cbDiaRendimiento(program, day) || ['movilidad', 'activacion', 'core', 'balance', 'sistemas_energeticos', 'estiramientos'].includes(dx.pillar));
   const ENERGY_SYSTEM_LABEL_CB = {
     alactico: 'Aláctico',
     lactico: 'Láctico',
@@ -4126,7 +4130,7 @@ function CTraining({
         fontWeight: 600,
         fontSize: 15
       }
-    }, dx.name), dx.pillar && dx.pillar !== 'hipertrofia' ? /*#__PURE__*/React.createElement("span", {
+    }, dx.name), verPilar(day, dx) ? /*#__PURE__*/React.createElement("span", {
       style: {
         fontSize: 13,
         fontWeight: 700,
@@ -4136,7 +4140,7 @@ function CTraining({
         padding: '2px 6px',
         flexShrink: 0
       }
-    }, PILLAR_LABEL_CB[dx.pillar] || dx.pillar, dx.role ? ' · ' + ROLE_LABEL_CB[dx.role] : '') : null, dx.technique ? /*#__PURE__*/React.createElement("span", {
+    }, PILLAR_LABEL_CB[dx.pillar] || dx.pillar, dx.role && cbDiaRendimiento(program, day) ? ' · ' + ROLE_LABEL_CB[dx.role] : '') : null, dx.technique ? /*#__PURE__*/React.createElement("span", {
       style: {
         fontSize: 13,
         fontWeight: 700,
@@ -6403,9 +6407,16 @@ function ProgressPicker({ tabs, active, onChange }) {
 }
 function CProgress({
   client,
+  program,
   refresh
 }) {
   const [view, setView] = React.useState('peso');
+  // Sesiones y Pruebas salen si son de su servicio y perfil, o si ya tienen datos.
+  const suyas = { sesiones: client.services !== 'nutricion', pruebas: !!program && cbPerfilIncluye(program.goal, 'pruebas') };
+  const [conDatos, setConDatos] = React.useState({});
+  React.useEffect(() => {
+    [['sesiones', 'workout_logs'], ['pruebas', 'fitness_test_results']].forEach(([id, tabla]) => suyas[id] || cbTieneDatos(tabla, client.id).then(si => setConDatos(c => ({ ...c, [id]: si }))));
+  }, [client.id]);
   const [showTape, setShowTape] = React.useState(false);
   return /*#__PURE__*/React.createElement("div", {
     style: {
@@ -6441,7 +6452,7 @@ function CProgress({
     }, {
       id: 'calendario',
       label: 'Calendario'
-    }],
+    }].filter(t => !(t.id in suyas) || suyas[t.id] || conDatos[t.id]),
     active: view,
     onChange: setView
   }), view === 'peso' ? /*#__PURE__*/React.createElement(CWeight, {
@@ -6468,7 +6479,7 @@ function CSessionHistory({
   const [logs, setLogs] = React.useState(null);
   const [open, setOpen] = React.useState(null);
   React.useEffect(() => {
-    window.CB_SUPA.from('workout_logs').select('id, date, week_number, program_day_id, session_rpe, duration_min, notes, cardio_min, cardio_rpe, set_logs(exercise_id, set_number, weight_kg, reps, rir, exercises(name))').eq('patient_id', client.id).order('date', {
+    window.CB_SUPA.from('workout_logs').select('id, date, week_number, program_day_id, session_rpe, duration_min, notes, cardio_min, cardio_rpe, set_logs(exercise_id, set_number, weight_kg, reps, rir, velocity_ms, exercises(name))').eq('patient_id', client.id).order('date', {
       ascending: false
     }).limit(50).then(({
       data

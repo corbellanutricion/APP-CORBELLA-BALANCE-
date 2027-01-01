@@ -21,7 +21,7 @@ function servidor(raiz) {
     fs.readFile(archivo, (e, datos) => {
       if (e) { res.writeHead(404); return res.end(); }
       res.writeHead(200, { 'Content-Type': TIPOS[path.extname(archivo)] || 'application/octet-stream', 'Cache-Control': 'max-age=600' });
-      res.end(s.marca && p === '/index.html' ? datos + s.marca : datos);
+      res.end(s.marca && p === '/index.html' ? datos + s.marca : s.otraVersion && p === '/sw.js' ? datos + '\n// versión siguiente' : datos);
     });
   });
   return new Promise(r => srv.listen(0, () => { s.url = 'http://localhost:' + srv.address().port + '/'; s.cerrar = () => { srv.closeAllConnections(); srv.close(); }; r(s); }));
@@ -206,6 +206,52 @@ pruebas['si el panel de coach se queda colgado, avisa y Reintentar funciona'] = 
   await p.getByRole('button', { name: 'Clientes', exact: true }).first().waitFor();
 };
 
+// Sale una versión nueva con la app abierta, y la persona regresa después de un rato en otra ventana.
+const saleVersion = async ({ s, ctx }, quien, abrio) => {
+  const p = await ctx.newPage();
+  await p.goto(s.url + quien);
+  await abrio(p);
+  await hasta(p, () => !!navigator.serviceWorker.controller, null, 'instalarse');
+  await p.reload();
+  await abrio(p);
+  s.otraVersion = true;
+  await p.evaluate(() => {
+    window.__abierta = 1; // se pierde si la página se recarga, igual que un plan a medio editar
+    window.__cambio = new Promise(r => navigator.serviceWorker.addEventListener('controllerchange', r));
+  });
+  await buscarVersion(p);
+  await p.evaluate(() => window.__cambio.then(() => 1));
+  await p.evaluate(() => {
+    let estado = 'hidden'; const ahora = Date.now;
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => estado });
+    document.dispatchEvent(new Event('visibilitychange'));
+    Date.now = () => ahora() + 11000; estado = 'visible';
+    document.dispatchEvent(new Event('visibilitychange'));
+  }).catch(() => {}); // si se recarga aquí mismo, esta llamada se corta
+  await p.waitForTimeout(800);
+  return p;
+};
+pruebas['con versión nueva, al coach se le avisa y no pierde lo que tiene abierto'] = async t => {
+  const abrio = p => p.getByRole('button', { name: 'Clientes', exact: true }).first().waitFor();
+  const p = await saleVersion(t, '', abrio);
+  igual(await p.evaluate(() => window.__abierta).catch(() => 'se recargó sola'), 1, 'la página sigue abierta');
+  const aviso = p.getByText('Hay una versión nueva');
+  igual(await aviso.count(), 1, 'avisos');
+  if (process.env.FOTO) await p.screenshot({ path: process.env.FOTO + '-version.png' });
+  await p.getByRole('button', { name: 'Después' }).click();
+  igual(await aviso.count(), 0, 'avisos tras "Después"');
+  await p.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await p.getByRole('button', { name: 'Actualizar', exact: true }).click();
+  await p.waitForFunction(() => !window.__abierta); // se recarga
+  await abrio(p);
+  igual(await aviso.count(), 0, 'avisos ya actualizada');
+};
+pruebas['con versión nueva, al paciente se le actualiza sola'] = async t => {
+  const p = await saleVersion(t, '?as=p6', inicio);
+  await p.waitForFunction(() => !window.__abierta); // se recarga sin tocar nada
+  await inicio(p);
+};
+
 if (ANTERIOR) {
   // Celular con la versión anterior ya instalada
   const instalada = async ({ s, ctx }) => {
@@ -254,7 +300,8 @@ if (ANTERIOR) {
 (async () => {
   const navegador = await chromium.launch();
   let malas = 0;
-  await Promise.all(Object.entries(pruebas).map(async ([nombre, prueba]) => {
+  const elegidas = Object.entries(pruebas).filter(([n]) => !process.env.SOLO || n.includes(process.env.SOLO));
+  await Promise.all(elegidas.map(async ([nombre, prueba]) => {
     const s = await servidor(NUEVA), errores = [];
     const ctx = await navegador.newContext({ viewport: { width: 390, height: 844 } });
     ctx.setDefaultTimeout(ESPERA);

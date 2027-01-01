@@ -3605,6 +3605,7 @@ function scaffoldProgram(client, cfg) {
     weeks
   };
 }
+const ultimoPrograma = ps => ps.find(p => p.status === 'active') || ps[0];
 function NewProgramForm({
   client,
   coachId,
@@ -3623,9 +3624,15 @@ function NewProgramForm({
     duplicateFrom: ''
   });
   const [prevPrograms, setPrevPrograms] = React.useState([]);
+  const eligio = React.useRef(false); // ya eligió modalidad a mano: no se la cambio
   React.useEffect(() => {
-    window.CBS.listPrograms(client.id).then(setPrevPrograms);
+    window.CBS.listPrograms(client.id).then(ps => {
+      setPrevPrograms(ps);
+      const u = ultimoPrograma(ps);
+      if (u && CB_PERFILES[u.goal] && !eligio.current) setF(x => ({ ...x, goal: u.goal }));
+    });
   }, [client.id]);
+  const previo = ultimoPrograma(prevPrograms);
   const [err, setErr] = React.useState('');
   const [busy, setBusy] = React.useState(false);
   // Usar como plantilla un programa de otro cliente: se copia su semana con más series, sin pesos ni notas
@@ -3646,7 +3653,7 @@ function NewProgramForm({
     const tot = w => w.days.reduce((a, d) => a + d.exercises.reduce((b, e) => b + (e.sets || 0), 0), 0);
     const best = tree && tree.weeks.slice().sort((a, b) => tot(b) - tot(a))[0];
     if (!best || !tot(best)) return setErr('Ese programa no tiene ejercicios para copiar.');
-    setPlant({ id, name: src.name, days: best.days });
+    setPlant({ id, name: src.name, days: best.days, goal: tree.goal });
     setF(x => ({ ...x, duplicateFrom: '', goal: tree.goal || x.goal, daysPerWeek: best.days.length, split: SPLIT_TEMPLATES[tree.split] ? tree.split : x.split }));
   };
   const names = plant ? plant.days.map(d => d.name) : SPLIT_TEMPLATES[f.split] || [];
@@ -3654,9 +3661,10 @@ function NewProgramForm({
     const [tree, all, off] = await Promise.all([window.CBS.getProgramById(programId, client.id), window.CBS.listExercises(), window.CBS.getExcludedExercises(client.id)]);
     if (!tree) return { error: 'no se pudo abrir el programa nuevo' };
     const rows = [];
-    tree.weeks.forEach(w => w.days.forEach((d, di) => (plant.days[di] ? plant.days[di].exercises : []).filter(dx => !off.includes(dx.exerciseId)).forEach((dx, i) => rows.push(filaEjercicio({ ...dx, weightRef: null, notes: '' }, d.id, client.id, coachId, i)))));
+    const sinVel = cbPerfilIncluye(f.goal, 'velocidad') ? null : { velocityZone: null, zoneLevel: null };
+    tree.weeks.forEach(w => w.days.forEach((d, di) => (plant.days[di] ? plant.days[di].exercises : []).filter(dx => !off.includes(dx.exerciseId)).forEach((dx, i) => rows.push(filaEjercicio({ ...dx, weightRef: null, notes: '', ...sinVel }, d.id, client.id, coachId, i)))));
     const res = await window.CBS.bulkInsertProgramExercises(rows);
-    return { error: res.error, quitados: [...new Set(plant.days.flatMap(d => d.exercises).filter(dx => off.includes(dx.exerciseId)).map(dx => dx.name))] };
+    return { error: res.error, sinVel: sinVel ? plant.days.flatMap(d => d.exercises).filter(dx => dx.velocityZone).length : 0, quitados: [...new Set(plant.days.flatMap(d => d.exercises).filter(dx => off.includes(dx.exerciseId)).map(dx => dx.name))] };
   };
   const create = async armar => {
     if (!f.name.trim()) return setErr('Ponle nombre al programa');
@@ -3671,7 +3679,10 @@ function NewProgramForm({
     });
     if (!res.error && plant) {
       const r = await copiarPlantilla(res.programId);
-      if (r.error) window.alert('El programa se creó, pero no se copiaron los ejercicios: ' + r.error);else if (r.quitados.length) window.alert('No copié estos porque están excluidos para ' + client.name + ': ' + r.quitados.join(', ') + '.');
+      if (r.error) window.alert('El programa se creó, pero no se copiaron los ejercicios: ' + r.error);else {
+        const avisos = [r.quitados.length ? 'No copié estos porque están excluidos para ' + client.name + ': ' + r.quitados.join(', ') + '.' : '', r.sinVel ? 'No copié la velocidad de barra de ' + r.sinVel + (r.sinVel === 1 ? ' ejercicio' : ' ejercicios') + ', porque este programa no es de alto rendimiento. Si la quieres, ponla al editar el ejercicio.' : ''].filter(Boolean);
+        if (avisos.length) window.alert(avisos.join('\n\n'));
+      }
     }
     setBusy(false);
     if (res.error) {
@@ -3710,17 +3721,22 @@ function NewProgramForm({
   }, /*#__PURE__*/React.createElement("div", {
     style: {
       display: 'flex',
+      flexWrap: 'wrap',
       gap: 10
     }
   }, GOAL_OPTS.map(g => /*#__PURE__*/React.createElement("button", {
     key: g.id,
     type: "button",
-    onClick: () => setF({
-      ...f,
-      goal: g.id
-    }),
+    "aria-pressed": f.goal === g.id,
+    onClick: () => {
+      eligio.current = true;
+      setF({
+        ...f,
+        goal: g.id
+      });
+    },
     style: {
-      flex: 1,
+      flex: '1 1 130px',
       textAlign: 'left',
       cursor: 'pointer',
       fontFamily: 'inherit',
@@ -3773,9 +3789,11 @@ function NewProgramForm({
     options: [['', 'Empezar en blanco'], ...prevPrograms.map(p => [p.id, p.name + ' (' + p.weeks_total + ' sem. \xB7 ' + (p.status === 'active' ? 'activo' : 'archivado') + ')'])],
     value: f.duplicateFrom,
     onChange: e => {
+      const src = prevPrograms.find(p => p.id === e.target.value);
       setPlant(null);
       setF({
         ...f,
+        goal: src && CB_PERFILES[src.goal] ? src.goal : f.goal,
         duplicateFrom: e.target.value
       });
     }
@@ -3787,7 +3805,7 @@ function NewProgramForm({
     }
   }, "Se copiar\xE1n los ejercicios de la \xFAltima semana de ese programa hacia todas las semanas de este nuevo. Podr\xE1s editarlos despu\xE9s.") : null) : null, ajenos.length ? React.createElement(Field, { label: "O usa como plantilla el programa de otro cliente", style: { gridColumn: '1/-1' } }, React.createElement(Select, {
     value: plant ? plant.id : '', 'aria-label': 'Plantilla de otro cliente', options: [['', 'Ninguno'], ...ajenos.map(p => [p.id, p.name + ', ' + p.quien + ' (' + p.days_per_week + ' días)'])], onChange: e => elegirPlantilla(e.target.value)
-  }), plant ? React.createElement("div", { style: { fontSize: 12.5, color: cbColors.zinc500, marginTop: 6, lineHeight: 1.5 } }, 'Copia a todas las semanas los ejercicios de su semana con más series. No copia pesos ni notas, ni los ejercicios excluidos de ' + client.name + '.') : null) : null, /*#__PURE__*/React.createElement(Field, {
+  }), plant ? React.createElement("div", { style: { fontSize: 12.5, color: cbColors.zinc500, marginTop: 6, lineHeight: 1.5 } }, 'Copia a todas las semanas los ejercicios de su semana con más series. No copia pesos ni notas, ni los ejercicios excluidos de ' + client.name + '.' + (f.goal === plant.goal && f.goal !== (previo ? previo.goal : 'hipertrofia') ? ' La modalidad quedó en ' + cbPerfil(f.goal).nombre + ', como el original: cámbiala arriba si no es la de esta persona.' : '')) : null) : null, /*#__PURE__*/React.createElement(Field, {
     label: "Tipo de split (divisi\xF3n)",
     style: {
       gridColumn: '1/-1'
@@ -3952,7 +3970,8 @@ const SPORT_SUBTYPE_OPTS = [
 function DTCalendarioSupa({
   program,
   coachId,
-  onChanged
+  onChanged,
+  verCompetencias
 }) {
   const [week, setWeek] = React.useState(1);
   const [busyId, setBusyId] = React.useState(null);
@@ -3960,6 +3979,11 @@ function DTCalendarioSupa({
   const renameTimers = React.useRef({});
   const wk = program.weeks.find(w => w.week === week) || program.weeks[0];
   const typeOpts = sessionTypeOptsFor(program.goal);
+  // Si cambió de perfil, los tipos que ya tiene puestos siguen a la vista
+  program.weeks.forEach(w => w.days.forEach(d => {
+    const o = SESSION_TYPE_OPTS_ALL[d.sessionType];
+    if (o && !typeOpts.includes(o)) typeOpts.push(o);
+  }));
   const setDow = async (day, dow) => {
     setBusyId(day.id);
     await window.CBS.setDayMeta(day.id, {
@@ -4218,10 +4242,10 @@ function DTCalendarioSupa({
       marginTop: 14,
       border: '1.5px solid ' + cbColors.amber
     }
-  }, /*#__PURE__*/React.createElement(SectionTitle, null, "Sin d\xEDa de la semana asignado"), unassigned.map(renderDayCard)) : null, /*#__PURE__*/React.createElement(SportEventsCard, {
+  }, /*#__PURE__*/React.createElement(SectionTitle, null, "Sin d\xEDa de la semana asignado"), unassigned.map(renderDayCard)) : null, verCompetencias ? /*#__PURE__*/React.createElement(SportEventsCard, {
     patientId: program.patient_id,
     coachId: coachId
-  }));
+  }) : null);
 }
 
 /* ── Calendario deportivo del atleta: competencias/evaluaciones con fecha --
@@ -4584,6 +4608,74 @@ function ExcludedExercisesModal({
   }), x.name)))));
 }
 
+/* ── Perfil del cliente en el panel ──
+   Lo que el coach enciende para una persona se guarda en este navegador. En cuanto lo usa con ella ya hay
+   datos, y con datos la sección se ve en cualquier aparato. */
+const CB_EXTRAS = [
+  ['pruebas', 'Pruebas físicas', 'En Progreso. El cliente las ve desde que registras la primera.', 'En Progreso. Tú y el cliente pueden registrarlas.'],
+  ['competencias', 'Competencias y fases', 'Fechas en Calendario y fases en Dosificación. Solo tú las ves.'],
+  ['velocidad', 'Velocidad de barra', 'La pones al editar un ejercicio. El cliente anota m/s solo en esos.'],
+  ['atleta', 'Perfil del atleta', 'Fuerza, velocidad, pegada y más, en la pestaña Atleta. Solo tú lo ves.']
+];
+const EXTRAS_MEMORIA = {}; // por si el navegador no deja guardar
+const extrasDe = id => {
+  if (!EXTRAS_MEMORIA[id]) {
+    let l = [];
+    try { l = JSON.parse(localStorage.getItem('cb_extras_' + id) || '[]'); } catch (e) {}
+    EXTRAS_MEMORIA[id] = Array.isArray(l) ? l : [];
+  }
+  return EXTRAS_MEMORIA[id];
+};
+const guardarExtras = (id, lista) => {
+  EXTRAS_MEMORIA[id] = [...new Set(lista)];
+  try { localStorage.setItem('cb_extras_' + id, JSON.stringify(EXTRAS_MEMORIA[id])); } catch (e) {}
+  return EXTRAS_MEMORIA[id];
+};
+const usaVelocidad = program => program.weeks.some(w => w.days.some(d => d.exercises.some(e => e.velocityZone)));
+const usaFases = program => !!program.periodization_model || program.weeks.some(w => w.macroFase);
+const EnlaceExtra = ({ onClick, style, children }) => React.createElement("button", {
+  type: 'button', onClick, style: { display: 'block', border: 'none', background: 'none', padding: 0, minHeight: 44, textAlign: 'left', fontFamily: 'inherit', fontSize: 13.5, fontWeight: 700, color: cbColors.emerald700, cursor: 'pointer', ...style }
+}, children);
+function PerfilClienteModal({ client, program, datos, extras, onClose, onSaved }) {
+  const h = React.createElement;
+  const [goal, setGoal] = React.useState(CB_PERFILES[program.goal] ? program.goal : 'hipertrofia');
+  const [on, setOn] = React.useState(extras);
+  const [busy, setBusy] = React.useState(false);
+  const [err, setErr] = React.useState('');
+  const guardar = async () => {
+    setErr('');
+    if (goal !== program.goal) {
+      setBusy(true);
+      const res = await window.CBS.setProgramMeta(program.id, { goal });
+      setBusy(false);
+      if (res.error) return setErr('No se guardó: ' + res.error);
+    }
+    onSaved(guardarExtras(client.id, on));
+    onClose();
+  };
+  const nota = { fontSize: 13, color: cbColors.zinc600, lineHeight: 1.5 };
+  return h(Modal, {
+    title: 'Perfil de ' + (client.name || '').split(' ')[0], width: 560, onClose,
+    footer: h(React.Fragment, null, h(Btn, { variant: 'outline', onClick: onClose }, 'Cancelar'), h(Btn, { onClick: guardar, disabled: busy }, busy ? 'Guardando…' : 'Guardar'))
+  }, h("p", { style: { ...nota, margin: '0 0 12px' } }, 'Decide qué secciones se ven. No borra datos ni cambia sus ejercicios, y puedes regresarlo cuando quieras.'),
+  h("div", { role: 'radiogroup', 'aria-label': 'Perfil', style: { display: 'flex', flexDirection: 'column', gap: 8 } }, Object.keys(CB_PERFILES).map(id => GOAL_OPTS.find(g => g.id === id)).map(g => h("button", {
+    key: g.id, type: 'button', role: 'radio', 'aria-checked': goal === g.id, onClick: () => setGoal(g.id),
+    style: { textAlign: 'left', cursor: 'pointer', fontFamily: 'inherit', color: cbColors.zinc900, border: '2px solid ' + (goal === g.id ? g.color : cbColors.zinc200), background: goal === g.id ? g.bg : cbColors.cardBg, borderRadius: 14, padding: '12px 14px' }
+  }, h("div", { style: { fontWeight: 800, fontSize: 15 } }, cbPerfil(g.id).nombre), h("div", { style: { ...nota, marginTop: 2 } }, cbPerfil(g.id).que)))),
+  h("div", { style: { fontWeight: 800, fontSize: 15, margin: '20px 0 4px' } }, 'Secciones especiales'),
+  CB_EXTRAS.map(([id, nombre, que, queIncluida]) => {
+    const incluida = cbPerfilIncluye(goal, id);
+    const fijo = incluida ? 'Viene en este perfil.' : datos[id] ? 'Ya tiene datos, por eso siempre se ve.' : '';
+    const si = !!fijo || on.includes(id);
+    return h("div", { key: id, style: { display: 'flex', alignItems: 'center', gap: 12, padding: '10px 0', borderTop: '1px solid ' + cbColors.zinc100 } },
+      h("div", { style: { flex: 1, minWidth: 0 } }, h("div", { style: { fontWeight: 700, fontSize: 14 } }, nombre), h("div", { style: nota }, incluida && queIncluida || que, fijo ? h("b", { style: { display: 'block' } }, fijo) : null)),
+      h("button", { type: 'button', role: 'switch', 'aria-checked': si, 'aria-label': nombre, disabled: !!fijo, onClick: () => setOn(on.includes(id) ? on.filter(x => x !== id) : [...on, id]), style: { width: 60, height: 44, flexShrink: 0, border: 'none', background: 'none', padding: 0, cursor: fijo ? 'default' : 'pointer', opacity: fijo ? 0.5 : 1 } },
+        h("span", { style: { display: 'block', width: 50, height: 28, margin: '0 auto', borderRadius: 9999, background: si ? cbColors.emerald600 : cbColors.zinc300, position: 'relative' } }, h("span", { style: { position: 'absolute', top: 3, left: si ? 25 : 3, width: 22, height: 22, borderRadius: 9999, background: '#fff', transition: 'left .15s' } }))));
+  }),
+  h("p", { style: { ...nota, margin: '12px 0 0', background: cbColors.zinc50, borderRadius: 12, padding: '10px 12px' } }, 'Siempre a la vista para todos: peso, repeticiones, RIR, RPE, minutos, tonelaje, cuestionario, dolencias y check-in.'),
+  err ? h("div", { role: 'alert', style: { marginTop: 10, background: cbColors.red100, color: cbColors.red700, fontSize: 13.5, padding: '10px 12px', borderRadius: 10 } }, err) : null);
+}
+
 function DTEntreno({
   client,
   coachId,
@@ -4599,6 +4691,16 @@ function DTEntreno({
   const load = async () => setProgram(await window.CBS.getActiveProgram(client.id));
   React.useEffect(() => {
     load();
+  }, [client.id]);
+  // Perfil: qué secciones especiales se ven para esta persona (ver CB_PERFILES)
+  const [perfilAbierto, setPerfilAbierto] = React.useState(false);
+  const [extras, setExtras] = React.useState(() => extrasDe(client.id));
+  const [conDatos, setConDatos] = React.useState({});
+  const verDatos = () => [['pruebas', 'fitness_test_results'], ['competencias', 'sport_events'], ['atleta', 'athlete_profiles']].forEach(([id, tabla]) => cbTieneDatos(tabla, client.id).then(si => setConDatos(c => ({ ...c, [id]: si }))));
+  React.useEffect(() => {
+    setExtras(extrasDe(client.id));
+    setConDatos({});
+    verDatos();
   }, [client.id]);
   const [guia, setGuia] = React.useState(null); // id del programa que se está armando paso a paso
   const onCreated = async armar => {
@@ -4650,7 +4752,20 @@ function DTEntreno({
       onCreated: onCreated
     }) : null);
   }
-  return /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("div", {
+  const datos = { ...conDatos, velocidad: usaVelocidad(program), competencias: conDatos.competencias || usaFases(program) };
+  const ver = id => cbPerfilIncluye(program.goal, id) || !!datos[id] || extras.includes(id);
+  const vista = sub === 'atleta' && !ver('atleta') ? 'programa' : sub;
+  return /*#__PURE__*/React.createElement("div", null, perfilAbierto ? React.createElement(PerfilClienteModal, {
+    client: client,
+    program: program,
+    datos: datos,
+    extras: extras,
+    onClose: () => setPerfilAbierto(false),
+    onSaved: lista => {
+      setExtras(lista);
+      load();
+    }
+  }) : null, /*#__PURE__*/React.createElement("div", {
     style: {
       display: 'flex',
       justifyContent: 'space-between',
@@ -4717,7 +4832,7 @@ function DTEntreno({
       padding: 0,
       lineHeight: 1
     }
-  }, cbE(CbIcon, { name: 'editar', size: 16 }))))), /*#__PURE__*/React.createElement("div", {
+  }, cbE(CbIcon, { name: 'editar', size: 16 })))), React.createElement(EnlaceExtra, { onClick: () => { verDatos(); setPerfilAbierto(true); } }, React.createElement("span", { style: { color: cbColors.zinc600, fontWeight: 600 } }, 'Perfil: ' + cbPerfil(program.goal).nombre), ' \xB7 Cambiar')), /*#__PURE__*/React.createElement("div", {
     style: {
       display: 'flex',
       gap: 10,
@@ -4747,8 +4862,8 @@ function DTEntreno({
     }, {
       id: 'anteriores',
       label: 'Anteriores'
-    }],
-    active: sub,
+    }].filter(t => t.id !== 'atleta' || ver('atleta')),
+    active: vista,
     onChange: id => {
       setGuia(null);
       setSub(id);
@@ -4764,34 +4879,37 @@ function DTEntreno({
   }, "+ Nuevo"))), excluding ? /*#__PURE__*/React.createElement(ExcludedExercisesModal, {
     client: client,
     onClose: () => setExcluding(false)
-  }) : null, sub === 'programa' ? /*#__PURE__*/React.createElement(ProgramEditorSupa, {
+  }) : null, vista === 'programa' ? /*#__PURE__*/React.createElement(ProgramEditorSupa, {
     program: program,
     client: client,
     coachId: coachId,
-    onChanged: load
-  }) : null, sub === 'calendario' ? /*#__PURE__*/React.createElement(DTCalendarioSupa, {
+    onChanged: load,
+    verVelocidad: ver('velocidad')
+  }) : null, vista === 'calendario' ? /*#__PURE__*/React.createElement(DTCalendarioSupa, {
     program: program,
     coachId: coachId,
-    onChanged: load
-  }) : null, sub === 'dosificacion' ? /*#__PURE__*/React.createElement(DTDosificacionSupa, {
+    onChanged: load,
+    verCompetencias: ver('competencias')
+  }) : null, vista === 'dosificacion' ? /*#__PURE__*/React.createElement(DTDosificacionSupa, {
     key: program.id,
     program: program,
     coachId: coachId,
     onChanged: load,
+    verCompetencias: ver('competencias'),
     guia: guia === program.id,
     onSiguiente: onCreated,
     onListo: () => {
       setGuia(null);
       setSub('programa');
     }
-  }) : null, sub === 'historial' ? /*#__PURE__*/React.createElement(DTHistorialSupa, {
+  }) : null, vista === 'historial' ? /*#__PURE__*/React.createElement(DTHistorialSupa, {
     program: program
-  }) : null, sub === 'analitica' ? /*#__PURE__*/React.createElement(DTAnaliticaSupa, {
+  }) : null, vista === 'analitica' ? /*#__PURE__*/React.createElement(DTAnaliticaSupa, {
     program: program
-  }) : null, sub === 'atleta' ? /*#__PURE__*/React.createElement(DTPerfilAtletaSupa, {
+  }) : null, vista === 'atleta' ? /*#__PURE__*/React.createElement(DTPerfilAtletaSupa, {
     client: client,
     coachId: coachId
-  }) : null, sub === 'anteriores' ? /*#__PURE__*/React.createElement(DTProgramosAnteriores, {
+  }) : null, vista === 'anteriores' ? /*#__PURE__*/React.createElement(DTProgramosAnteriores, {
     client: client
   }) : null, creating ? /*#__PURE__*/React.createElement(NewProgramForm, {
     client: client,
@@ -6323,7 +6441,7 @@ function DTHistorialSupa({
           background: cbColors.zinc100,
           color: cbColors.zinc700
         }
-      }, "S", s.set_number, ": ", s.weight_kg ?? '—', "kg \xD7 ", s.reps ?? '—', s.rir != null ? ' · RIR ' + s.rir : '')))))) : null);
+      }, "S", s.set_number, ": ", s.weight_kg ?? '—', "kg \xD7 ", s.reps ?? '—', s.rir != null ? ' · RIR ' + s.rir : '', s.velocity_ms != null ? ' · ' + s.velocity_ms + ' m/s' : '')))))) : null);
     })));
   })());
 }
@@ -6335,7 +6453,8 @@ function DTDosificacionSupa({
   onChanged,
   guia,
   onListo,
-  onSiguiente
+  onSiguiente,
+  verCompetencias
 }) {
   const [data, setData] = React.useState(null); // { volumeTargets, dayPlan, weekTargets }
   const curWeek = Math.min(Math.max(1, Math.floor((new Date(CB.TODAY) - new Date(program.startDate)) / 6048e5) + 1), program.weeksTotal);
@@ -7003,7 +7122,7 @@ function DTDosificacionSupa({
         color: cbColors.zinc500,
         marginTop: 2
       }
-    }, rir ? 'RIR ' + rir : 'sin fase'));
+    }, rir ? 'RIR ' + rir : ''));
   })), /*#__PURE__*/React.createElement("div", {
     style: {
       fontSize: 11.5,
@@ -7014,14 +7133,14 @@ function DTDosificacionSupa({
     style: { fontSize: 11.5, color: cbColors.red700, background: cbColors.red100, borderRadius: 10, padding: '8px 12px', marginBottom: 10, lineHeight: 1.6 }
   }, PHASE_GUIDELINE[phaseOf(week)]) : !showsPerfTools(program) && PHASE_GUIDELINE_HIP[phaseOf(week)] ? /*#__PURE__*/React.createElement("div", {
     style: { fontSize: 13, color: cbColors.zinc600, background: cbColors.zinc50, borderRadius: 10, padding: '10px 12px', lineHeight: 1.5 }
-  }, "Semana ", week, ". ", PHASE_GUIDELINE_HIP[phaseOf(week)]) : null, /*#__PURE__*/React.createElement(MacroFaseCard, {
+  }, "Semana ", week, ". ", PHASE_GUIDELINE_HIP[phaseOf(week)]) : null, verCompetencias ? /*#__PURE__*/React.createElement(MacroFaseCard, {
     program: program,
     weeks: weeks,
     selectedWeek: week,
     macroFaseOf: macroFaseOf,
     setMacroFase: setMacroFase,
     onChanged: onChanged
-  }), view === 'dia' ? /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("div", {
+  }) : null, view === 'dia' ? /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("div", {
     style: {
       display: 'flex',
       justifyContent: 'space-between',
@@ -7088,7 +7207,9 @@ function DTDosificacionSupa({
       cursor: 'pointer',
       marginLeft: 6
     }
-  }, "\u2715")) : null, program.goal === 'rendimiento' ? /*#__PURE__*/React.createElement(React.Fragment, null, perfVolTable, perfSection) : /*#__PURE__*/React.createElement(Card, {
+  }, "\u2715")) : null, program.goal === 'rendimiento' ? /*#__PURE__*/React.createElement(React.Fragment, null, perfVolTable, perfSection) : /*#__PURE__*/React.createElement(React.Fragment, null, programTotal === 0 && groups.every(g => targetOf(g).priority === '—') ? React.createElement(Card, null, React.createElement("div", {
+    style: { display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'center', justifyContent: 'space-between' }
+  }, React.createElement("div", { style: { flex: '1 1 260px', fontSize: 14, lineHeight: 1.5, color: cbColors.zinc600 } }, React.createElement("div", { style: { fontSize: 16, fontWeight: 700, color: cbColors.zinc900 } }, 'Empieza por las prioridades'), 'Eliges varios músculos a la vez y esta tabla se llena sola. Después ajustas aquí lo que quieras.'), React.createElement(Btn, { onClick: () => setFasesOpen(true), style: { minHeight: 44 } }, 'Elegir prioridades'))) : null, React.createElement(GuiaLimites, { contadores: true, cuenta: k => groups.filter(g => targetOf(g).priority === k).length }), /*#__PURE__*/React.createElement(Card, {
     pad: 0
   }, /*#__PURE__*/React.createElement("div", {
     style: {
@@ -7273,7 +7394,7 @@ function DTDosificacionSupa({
       color: cbColors.emerald700,
       fontWeight: 800
     }
-  }, wk.days.reduce((a, day, di) => a + dayCol(di, day), 0)), /*#__PURE__*/React.createElement("td", null)))))), /*#__PURE__*/React.createElement("div", {
+  }, wk.days.reduce((a, day, di) => a + dayCol(di, day), 0)), /*#__PURE__*/React.createElement("td", null))))))), /*#__PURE__*/React.createElement("div", {
     style: {
       fontSize: 12,
       color: cbColors.zinc500,
@@ -7864,15 +7985,13 @@ function VolumenFasesModal({ program, coachId, groups, curWeek, targetOf, dayVal
   const active = groups.filter(g => rows[g].start > 0);
   const noDays = active.filter(g => !rows[g].days.length);
   const heavy = active.filter(g => rows[g].days.length && cap > 0 && Math.ceil(Math.max(...plan[g]) / rows[g].days.length) > cap);
-  // Máxima que no llega al mínimo de su rango, con dos formas de lograrlo; y demasiados músculos con énfasis
+  // Máxima que no llega al mínimo de su rango, con dos formas de lograrlo
   const cortas = periodo === 'perdida' ? [] : groups.filter(g => rows[g].priority === 'Máxima' && Math.max(...plan[g]) < VOL_PRIORITY['Máxima'].min);
   const subidas = Math.max(1, fases.slice(0, (bloquesDe(fases).indexOf(1) + 1 || fases.length + 1) - 1).filter(f => f === 'acumulacion').length);
   const llegar = [
     { t: 'Empezar en ' + VOL_FASES_DEFAULT['Máxima'].start + ' y subir de ' + Math.ceil((VOL_PRIORITY['Máxima'].min - VOL_FASES_DEFAULT['Máxima'].start) / subidas) + ' en ' + Math.ceil((VOL_PRIORITY['Máxima'].min - VOL_FASES_DEFAULT['Máxima'].start) / subidas), v: { start: VOL_FASES_DEFAULT['Máxima'].start, step: Math.ceil((VOL_PRIORITY['Máxima'].min - VOL_FASES_DEFAULT['Máxima'].start) / subidas) } },
     { t: 'Empezar en ' + Math.max(8, VOL_PRIORITY['Máxima'].min - 2 * subidas) + ' y subir de 2 en 2', v: { start: Math.max(8, VOL_PRIORITY['Máxima'].min - 2 * subidas), step: 2 } }
   ].filter((o, i, l) => o.v.step <= 4 && l.findIndex(z => z.t === o.t) === i);
-  const cuantos = pr => groups.filter(g => rows[g].priority === pr).length;
-  const muchos = cuantos('Máxima') > 2 ? cuantos('Máxima') + ' músculos en Máxima; tu material pide 1 o 2 por bloque. Puedes dejar 2 y rotar los demás en el siguiente.' : cuantos('Primaria') > 4 ? cuantos('Primaria') + ' músculos en Primaria; tu material pide hasta 4. Subir todo a la vez deja menos recuperación para cada uno.' : '';
   const unDia = active.filter(g => ['Máxima', 'Primaria', 'Secundaria'].includes(rows[g].priority) && rows[g].days.length === 1);
   const future = program.weeks.map((w, i) => i).filter(i => program.weeks[i].week >= curWeek);
   const apply = async () => {
@@ -7917,13 +8036,13 @@ function VolumenFasesModal({ program, coachId, groups, curWeek, targetOf, dayVal
     footer: h(React.Fragment, null, h(Btn, { variant: 'outline', onClick: onlyPriorities, disabled: busy || !changed.length }, 'Solo prioridades'), h(Btn, {
       onClick: apply, disabled: busy || !active.length || !!noDays.length || !future.length
     }, busy ? 'Guardando…' : 'Aplicar al plan'))
-  }, h("div", { style: { fontSize: 13.5, color: cbColors.zinc600, marginBottom: 12, lineHeight: 1.5 } }, "Toca una prioridad y luego todos los músculos que van en ella. Las series por semana se calculan solas."), previo.filas ? note('Las prioridades y las series de inicio vienen del cierre de su bloque anterior.') : null, h("label", { style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, fontSize: 14, margin: '10px 0' } }, 'Período', h(Select, {
+  }, h("div", { style: { fontSize: 13.5, color: cbColors.zinc600, marginBottom: 12, lineHeight: 1.5 } }, h("b", null, '1. '), 'Toca una prioridad. ', h("b", null, '2. '), 'Toca los músculos que van en ella. ', h("b", null, '3. '), 'Toca "Aplicar al plan". Las series son por semana y cuentan directas más indirectas.'), previo.filas ? note('Las prioridades y las series de inicio vienen del cierre de su bloque anterior.') : null, h("label", { style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, fontSize: 14, margin: '10px 0' } }, 'Período', h(Select, {
     value: periodo, 'aria-label': 'Período', options: [['ganar', 'Ganar músculo'], ['perdida', 'Pérdida de peso']], onChange: e => setPeriodo(e.target.value), style: { width: 190, minHeight: 44, fontSize: 14 }
   })), periodo === 'perdida' ? h("div", { style: { fontSize: 13, lineHeight: 1.5, borderRadius: 10, padding: '9px 12px', marginBottom: 10, background: cbColors.zinc50, color: cbColors.zinc600 } }, 'La meta es conservar músculo: las series suben poco, hasta 2 arriba del inicio. Usa cargas pesadas o las que prefiera. Tu material pide un déficit de hasta unas 500 kcal y bajar hasta 0.5% del peso por semana. En estudios, un déficit cercano a 500 kcal frenó la ganancia de masa magra y la fuerza se conservó (', enlacesPubMed([['Murphy 2022', '10.1111/sms.14075']]), '). No cambia su plan de nutrición.') : null, h(PrioridadesEnGrupo, {
     groups, rows, plan, fases, weeks: program.weeks, coachId, program, onAssign: assign, onUndo: undo ? () => { setRows(undo.rows); setTypes(undo.types); setSplit(undo.split); setUndo(null); } : null
   }), h(ReferenciasVolumen, { groups, rows, plan, fases, weeks: program.weeks }), h(RepartoPorDia, {
     groups, rows, plan, fases, names, types, split, rename, cap, weeks: program.weeks, onTypes: chooseTypes, onRename: setRename, onCap: setCap, onDays: setDays
-  }), muchos ? note(muchos, true) : null, cortas.length && !fasesIni ? h("div", { style: { fontSize: 13.5, lineHeight: 1.5, borderRadius: 10, padding: '9px 12px', marginTop: 10, background: cbColors.amber100, color: cbColors.amber700 } }, 'En Máxima no llegan a ' + VOL_PRIORITY['Máxima'].min + ' series en su semana más alta: ' + cortas.join(', ') + '. Elige cómo llegar, o déjalo así.', h("div", { style: { display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 8 } }, llegar.map(o => h(Btn, { key: o.t, size: 'sm', variant: 'outline', style: { minHeight: 44 }, onClick: () => { snapshot(); const next = { ...rows }; cortas.forEach(g => { next[g] = { ...rows[g], ...o.v }; }); setRows(split ? spread(next, types) : next); } }, o.t)))) : null, h(BloqueResumen, { fases, weeks: program.weeks, totals: fases.map((_, i) => active.reduce((a, g) => a + plan[g][i], 0)), level: program.level, programId: program.id }), h("button", {
+  }), cortas.length && !fasesIni ? h("div", { style: { fontSize: 13.5, lineHeight: 1.5, borderRadius: 10, padding: '9px 12px', marginTop: 10, background: cbColors.amber100, color: cbColors.amber700 } }, 'En Máxima no llegan a ' + VOL_PRIORITY['Máxima'].min + ' series en su semana más alta: ' + cortas.join(', ') + '. Elige cómo llegar, o déjalo así.', h("div", { style: { display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 8 } }, llegar.map(o => h(Btn, { key: o.t, size: 'sm', variant: 'outline', style: { minHeight: 44 }, onClick: () => { snapshot(); const next = { ...rows }; cortas.forEach(g => { next[g] = { ...rows[g], ...o.v }; }); setRows(split ? spread(next, types) : next); } }, o.t)))) : null, h(BloqueResumen, { fases, weeks: program.weeks, totals: fases.map((_, i) => active.reduce((a, g) => a + plan[g][i], 0)), level: program.level, programId: program.id }), h("button", {
     onClick: () => setDetail(!detail), 'aria-expanded': detail,
     style: { display: 'block', minHeight: 44, margin: '14px 0 12px', padding: '0 14px', border: '1px solid ' + cbColors.zinc200, borderRadius: 10, background: cbColors.cardBg, color: cbColors.zinc700, fontFamily: 'inherit', fontSize: 14, fontWeight: 700, cursor: 'pointer' }
   }, detail ? 'Ocultar el ajuste por músculo' : 'Ajustar series, días y fases a mano'), detail ? h(React.Fragment, null, h("label", { style: { fontSize: 13, fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: 8, marginBottom: 10 } }, "En descarga, bajar las series", h(Select, {
@@ -7962,6 +8081,28 @@ const PRIORIDAD_CATEGORIAS = {
   'Bodybuilding': { Primaria: [...DELTOIDES, 'Pecho', 'Espalda', 'Cuádriceps', 'Isquiotibiales', 'Aductores'], Secundaria: ['Pantorrilla', 'Bíceps', 'Tríceps', 'Glúteo', 'Abdomen'] }
 };
 const CATEGORIA_BAJA = ['Figura', 'Classic Physique', 'Bodybuilding'];
+/* Cuántos músculos caben en cada prioridad por bloque, del material de Azael (criterio práctico). Con algún
+   músculo en Máxima el programa es de especialización y bajan los topes. Solo avisa, nunca bloquea. */
+const LIMITES_PRIORIDAD = {
+  general: { 'Máxima': [0, 2], Primaria: [1, 4], Secundaria: [2, 6] },
+  especializacion: { 'Máxima': [1, 2], Primaria: [1, 3], Secundaria: [2, 4] }
+};
+const limitesDe = cuenta => {
+  const esp = !!cuenta('Máxima');
+  const tope = LIMITES_PRIORIDAD[esp ? 'especializacion' : 'general'];
+  return { esp, tope, pasados: Object.keys(tope).filter(k => cuenta(k) > tope[k][1]) };
+};
+const seriesDe = k => VOL_PRIORITY[k].min === VOL_PRIORITY[k].max ? VOL_PRIORITY[k].max + (VOL_PRIORITY[k].max === 1 ? ' serie' : ' series') : VOL_PRIORITY[k].min + ' a ' + VOL_PRIORITY[k].max + ' series';
+const llevasDe = (k, tope, cuenta) => tope[k] ? cuenta(k) + ' de ' + tope[k][1] + ' músculos' : cuenta(k) + (cuenta(k) === 1 ? ' músculo' : ' músculos');
+/* El límite que toca y el aviso si se pasa. La usan la ventana de prioridades y la tabla de Dosificación;
+   en la tabla van además los contadores, porque ahí no hay botones que los lleven. */
+function GuiaLimites({ cuenta, contadores }) {
+  const h = React.createElement;
+  const { esp, tope, pasados } = limitesDe(cuenta);
+  return h("div", { style: { fontSize: 13, lineHeight: 1.5, color: cbColors.zinc600, margin: '2px 0 8px' } }, contadores ? h("div", { role: 'group', 'aria-label': 'Músculos por prioridad', style: { display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 6 } }, Object.keys(PRIORIDAD_COLOR).map(k => h("span", {
+    key: k, style: { padding: '5px 10px', borderRadius: 10, border: '2px solid ' + PRIORIDAD_COLOR[k], fontWeight: 700, color: pasados.includes(k) ? cbColors.amber700 : cbColors.zinc700, background: pasados.includes(k) ? cbColors.amber100 : cbColors.cardBg }
+  }, k + ': ' + llevasDe(k, tope, cuenta) + ', ' + seriesDe(k)))) : null, h("b", null, esp ? 'Especialización: ' : 'Programa general: '), (esp ? '1 a 2 en Máxima, 1 a 3 en Primaria y 2 a 4 en Secundaria' : '1 a 4 en Primaria y 2 a 6 en Secundaria') + '; el resto en Terciaria.' + (esp ? '' : ' Si pones alguno en Máxima, bajan los límites.'), pasados.length ? h("div", { role: 'status', style: { fontSize: 13.5, borderRadius: 10, padding: '9px 12px', marginTop: 8, background: cbColors.amber100, color: cbColors.amber700 } }, 'Pasas el límite por bloque en ' + pasados.join(' y ') + '. Puedes bajar algunos y rotarlos en el siguiente bloque, o dejarlo así.') : null);
+}
 /* ── Prioridades en grupo: una prioridad activa y se tocan todos los músculos que van en ella. ── */
 function PrioridadesEnGrupo({ groups, rows, plan, fases, weeks, coachId, program, onAssign, onUndo }) {
   const h = React.createElement;
@@ -7982,6 +8123,8 @@ function PrioridadesEnGrupo({ groups, rows, plan, fases, weeks, coachId, program
   }, [program.id]);
   const keys = Object.keys(PRIORIDAD_COLOR);
   const free = groups.filter(g => rows[g].priority === '—');
+  const cuenta = k => groups.filter(g => rows[g].priority === k).length;
+  const { tope, pasados } = limitesDe(cuenta);
   const all = (list, pr) => Object.fromEntries(list.map(g => [g, pr]));
   const usePreset = map => onAssign({ ...all(groups, 'Mantenimiento'), ...Object.assign({}, ...Object.keys(map).map(pr => all(map[pr], pr))) });
   const totals = fases.map((_, i) => groups.reduce((a, g) => a + plan[g][i], 0));
@@ -7996,10 +8139,10 @@ function PrioridadesEnGrupo({ groups, rows, plan, fases, weeks, coachId, program
     options: [['', 'Copiar de otro programa…'], ...saved.map(x => [x.id, x.label])],
     onChange: e => { const src = saved.find(x => String(x.id) === e.target.value); if (src) onAssign({ ...all(groups, '—'), ...src.prioridades }); },
     style: { width: 230, maxWidth: '100%', minHeight: 44, fontSize: 13.5 }
-  }) : null, onUndo ? h("button", { style: small, onClick: onUndo }, 'Deshacer') : null), categ ? h("div", { style: { fontSize: 13, color: cbColors.zinc600, lineHeight: 1.5 } }, categ + ': punto de partida según cómo se juzga la categoría. Ajústalo a la persona.' + (CATEGORIA_BAJA.includes(categ) ? ' La puse un escalón abajo de tu material, porque con tantos músculos en Máxima el volumen no cabe en la semana.' : '')) : null, savedErr ? h("div", { style: { fontSize: 13, color: cbColors.amber700 } }, 'No se pudieron cargar tus programas anteriores para copiar sus prioridades.') : null, h("div", null, h("div", { role: 'group', 'aria-label': 'Prioridad que vas a asignar', style: { ...line, gap: 6, position: 'sticky', top: 0, zIndex: 2, background: cbColors.cardBg, padding: '6px 0' } }, keys.map(k => h("button", {
+  }) : null, onUndo ? h("button", { style: small, onClick: onUndo }, 'Deshacer') : null), categ ? h("div", { style: { fontSize: 13, color: cbColors.zinc600, lineHeight: 1.5 } }, categ + ': punto de partida según cómo se juzga la categoría. Ajústalo a la persona.' + (CATEGORIA_BAJA.includes(categ) ? ' La puse un escalón abajo de tu material, porque con tantos músculos en Máxima el volumen no cabe en la semana.' : '')) : null, savedErr ? h("div", { style: { fontSize: 13, color: cbColors.amber700 } }, 'No se pudieron cargar tus programas anteriores para copiar sus prioridades.') : null, h("div", null, h("div", { role: 'group', 'aria-label': 'Prioridad que vas a asignar', style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(96px, 1fr))', gap: 6, position: 'sticky', top: 0, zIndex: 2, background: cbColors.cardBg, padding: '6px 0' } }, keys.map(k => h("button", {
     key: k, 'aria-pressed': brush === k, onClick: () => setBrush(k),
-    style: { minHeight: 44, padding: '0 9px', borderRadius: 999, border: '2px solid ' + PRIORIDAD_COLOR[k], background: brush === k ? PRIORIDAD_COLOR[k] : cbColors.cardBg, color: brush === k ? '#fff' : cbColors.zinc700, fontFamily: 'inherit', fontSize: 13, fontWeight: 700, cursor: 'pointer' }
-  }, k, ' ', groups.filter(g => rows[g].priority === k).length))), h("div", { style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(140px, 1fr))', gap: 8 } }, groups.map(g => {
+    style: { minHeight: 64, padding: '6px 1px', lineHeight: 1.4, whiteSpace: 'nowrap', borderRadius: 12, border: '2px solid ' + PRIORIDAD_COLOR[k], background: brush === k ? PRIORIDAD_COLOR[k] : cbColors.cardBg, color: brush === k ? '#fff' : cbColors.zinc700, fontFamily: 'inherit', fontSize: 13, fontWeight: 700, cursor: 'pointer' }
+  }, h("div", { style: { letterSpacing: -.2 } }, k), h("div", { style: { fontSize: 11.5, fontWeight: 600, ...(pasados.includes(k) ? { borderRadius: 6, background: cbColors.amber100, color: cbColors.amber700 } : {}) } }, llevasDe(k, tope, cuenta)), h("div", { style: { fontSize: 11.5, fontWeight: 600 } }, seriesDe(k))))), h(GuiaLimites, { cuenta }), h("div", { style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(140px, 1fr))', gap: 8 } }, groups.map(g => {
     const pr = rows[g].priority;
     const on = pr !== '—';
     const vals = plan[g];
@@ -8530,7 +8673,8 @@ function ProgramEditorSupa({
   program,
   client,
   coachId,
-  onChanged
+  onChanged,
+  verVelocidad
 }) {
   const [week, setWeek] = React.useState(Math.min(Math.max(1, Math.floor((new Date(CB.TODAY) - new Date(program.startDate)) / 6048e5) + 1), program.weeksTotal));
   const [editEx, setEditEx] = React.useState(null); // { dayId, dx }
@@ -9187,6 +9331,9 @@ function ProgramEditorSupa({
       }
     }, "Considera subir el RIR objetivo (dejar m\xE1s repeticiones en reserva) o quitar la \xFAltima serie accesoria de hoy. T\xFA decides -- esto no cambia nada solo."))));
   })() : null;
+  // En hipertrofia y salud el editor va directo a lo que se usa: el pilar y la calculadora con % de 1RM quedan en
+  // "Más opciones". Si el ejercicio es cardio, movilidad u otro tipo, su pilar se ve siempre.
+  const verTipo = !editEx || showsPerfTools(program) || !!editEx.mas || !['hipertrofia', 'fuerza', 'accesorios'].includes(editEx.dx.pillar || 'hipertrofia');
   return /*#__PURE__*/React.createElement("div", null, readinessBanner, /*#__PURE__*/React.createElement("div", {
     style: {
       display: 'flex',
@@ -9996,7 +10143,7 @@ function ProgramEditorSupa({
     }
   }, "Mostrando solo ", plannedGroupsFor({
     dayIndex: editEx.dayIndex
-  }).join(', '), " (lo planeado en Dosificaci\xF3n para este d\xEDa).") : null), /*#__PURE__*/React.createElement(Field, {
+  }).join(', '), " (lo planeado en Dosificaci\xF3n para este d\xEDa).") : null), !verTipo ? React.createElement(EnlaceExtra, { onClick: () => setEditEx({ ...editEx, mas: true }), style: { gridColumn: '1/-1' } }, 'Más opciones: tipo de ejercicio y % de 1RM') : /*#__PURE__*/React.createElement(Field, {
     label: "Pilar",
     style: {
       gridColumn: '1/-1'
@@ -10005,6 +10152,7 @@ function ProgramEditorSupa({
     value: editEx.dx.pillar || 'hipertrofia',
     onChange: e => setEditEx({
       ...editEx,
+      mas: true,
       dx: {
         ...editEx.dx,
         pillar: e.target.value
@@ -10017,7 +10165,7 @@ function ProgramEditorSupa({
       color: cbColors.zinc400,
       marginTop: 4
     }
-  }, "Normalmente se toma del cat\xE1logo, pero lo puedes cambiar aqu\xED para ESTE d\xEDa -- por ejemplo, para marcar un ejercicio de cardio como \"Sistemas energ\xE9ticos\" y que aparezcan el sistema/cualidad y el timer de intervalos."), PILLAR_GUIDELINE[editEx.dx.pillar] ? /*#__PURE__*/React.createElement("div", {
+  }, "Normalmente se toma del cat\xE1logo, pero lo puedes cambiar aqu\xED para ESTE d\xEDa -- por ejemplo, para marcar un ejercicio de cardio como \"Sistemas energ\xE9ticos\" y que aparezcan el sistema/cualidad y el timer de intervalos."), PILLAR_GUIDELINE[editEx.dx.pillar] && (editEx.dx.pillar !== 'fuerza' || dayShowsPerf(program, wk.days.find(d => d.id === editEx.dayId))) ? /*#__PURE__*/React.createElement("div", {
     style: {
       fontSize: 11.5,
       color: cbColors.emerald700,
@@ -10176,7 +10324,7 @@ function ProgramEditorSupa({
       color: cbColors.zinc400,
       marginTop: -4
     }
-  }, "Si lo dejas vac\xEDo (Vueltas, Trabajo y Descanso), el paciente no ver\xE1 bot\xF3n de timer para este ejercicio -- solo texto. La descripci\xF3n libre (variante, se\xF1as, etc.) va en Notas, abajo.")) : null, CB.byId(catalog, editEx.dx.exerciseId) && CB.byId(catalog, editEx.dx.exerciseId).velocity_category ? /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement(Field, {
+  }, "Si lo dejas vac\xEDo (Vueltas, Trabajo y Descanso), el paciente no ver\xE1 bot\xF3n de timer para este ejercicio -- solo texto. La descripci\xF3n libre (variante, se\xF1as, etc.) va en Notas, abajo.")) : null, CB.byId(catalog, editEx.dx.exerciseId) && CB.byId(catalog, editEx.dx.exerciseId).velocity_category && (verVelocidad || editEx.dx.velocityZone) ? /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement(Field, {
     label: "Zona de velocidad (VBT)",
     style: {
       gridColumn: '1/-1'
@@ -10307,7 +10455,7 @@ function ProgramEditorSupa({
         marginBottom: -4
       }
     }, "Taper -- faltan " + daysToNextEvent + " días: reducir a " + taperSets + " series (-" + Math.round(pct * 100) + "%)");
-  })() : null, PERIODIZATION_PILLARS.includes(editEx.dx.pillar) ? (() => {
+  })() : null, verTipo && PERIODIZATION_PILLARS.includes(editEx.dx.pillar) ? (() => {
     const modelKey = editEx.periodModel || '';
     const model = PERIODIZATION_MODELS[modelKey];
     const weekIdx = wk.week - 1;
@@ -11537,8 +11685,8 @@ const loadOf = ex => ex && ex.load || 'moderada';
 /* ── Alto rendimiento: pilares (ortogonal al grupo muscular de hipertrofia) ── */
 const GOAL_OPTS = [{
   id: 'hipertrofia',
-  label: 'Hipertrofia',
-  sub: 'Volumen por grupo muscular',
+  label: CB_PERFILES.hipertrofia.nombre,
+  sub: 'Series por músculo, carga, RIR y RPE',
   icon: 'entreno',
   color: cbColors.emerald700,
   bg: cbColors.emerald50
@@ -11566,7 +11714,7 @@ const showsPerfTools = program => program.goal === 'rendimiento' || program.goal
 // solo se muestra en los días que el coach marcó como "preparación física"
 // en Calendario -- si todavía no se ha marcado nada, Programa se ve como
 // hipertrofia normal en vez de mostrar el modelo de rendimiento en los 7 días.
-const dayShowsPerf = (program, day) => program.goal === 'rendimiento' || (program.goal === 'hibrido' && !!day && day.sessionType === 'preparacion_fisica');
+const dayShowsPerf = cbDiaRendimiento; // la misma regla que usa la app del paciente
 const PILLAR_ORDER = ['calidad_tejido', 'movilidad', 'activacion', 'core', 'balance', 'pliometria', 'balisticos', 'potencia', 'fuerza', 'accesorios', 'hipertrofia', 'sistemas_energeticos', 'recuperacion', 'estiramientos'];
 /* Componentes de la sesión (C1-C7, documento del usuario "Componentes de la
    sesión de entrenamiento"): agrupa los pilares existentes en el orden real
@@ -11791,7 +11939,7 @@ const PILLAR_GUIDELINE = {
   activacion: 'Patrones: escapular (retracción/rotación I-E) → tronco (anti-extensión/anti-rotación/anti-flexión lateral) → glúteo (extensión/rotación I-E/abducción). Fijación proximal, transferencia energética, estabilidad. 1-3 series, 8-20 repeticiones, 15-30s, baja intensidad -- es el movimiento fundamental de la sesión.',
   balisticos: 'Fundamento: control, absorción y transferencia energética. Lanzamientos (pelota medicinal / slam ball): postura (arrodillado/semi-arrodillado/base/split/unilateral) × dirección (lineal/rotación perpendicular/rotación paralela) × iniciación (fija/contramovimiento/continua) × carga (fija con pelota medicinal o reactiva con slam ball). 1-4x/semana, 50-60 lanzamientos por sesión (<240/semana), 1-3 series x 8-10 repeticiones, 3-5 posturas, 1-2 iniciaciones y 1-2 direcciones por sesión. Cuidar trabajo técnico-deportivo, área de trabajo, reactividad y posición de inicio.',
   pliometria: 'Tipos de salto: Jump (despegue de ambos pies a uno o dos pies), Bound (despegue de un pie al opuesto), Hop (despegue de un pie al mismo pie). Dirección lineal/lateral/rotacional (vertical = buscar altura, horizontal = buscar distancia). Iniciación de menor a mayor intensidad: fijo → contramovimiento → doble contacto → continuo. Frecuencia 2-4x/semana, volumen 20-60 contactos/sesión, 2-3 series x 4-6 repeticiones, variando 2-4 tipos de movimiento, 1-2 direcciones y 2-3 iniciaciones por sesión.',
-  fuerza: 'Clasificación en 4 clases (C5 Fuerza, "Sistema de programación - Atletas de combate"): Fundamental = mayor fuerza/potencia/velocidad que el atleta puede expresar, compuesto, bilateral. Suplementario = compuesto, bilateral, capacidad moderada (normalmente variante del fundamental). Accesorio mayor = compuesto, bilateral o unilateral, capacidad baja. Accesorio secundario = aislado, bilateral o unilateral, capacidad baja. El presupuesto por clase según la semana ya lo marca la escalera de 7 niveles en la pestaña "Atleta" (región Completo/Inferior/Superior por día). Marca la clase de este ejercicio en el campo "Rol" de abajo.',
+  fuerza: 'Clasificación en 4 clases (C5 Fuerza, "Sistema de programación - Atletas de combate"): Fundamental = mayor fuerza/potencia/velocidad que el atleta puede expresar, compuesto, bilateral. Suplementario = compuesto, bilateral, capacidad moderada (normalmente variante del fundamental). Accesorio mayor = compuesto, bilateral o unilateral, capacidad baja. Accesorio secundario = aislado, bilateral o unilateral, capacidad baja. El presupuesto por clase según la semana ya lo marca la escalera de 7 niveles en la tarjeta de cada día (región Completo/Inferior/Superior). Marca la clase de este ejercicio en el campo "Rol" de abajo.',
   potencia: 'Movimientos derivados de levantamiento olímpico (arrancada, cargada, tirones y sus variantes). Volumen según modalidad: 1-2 series si es de un solo esfuerzo (ej. un salto cargado, un lanzamiento), 3-5 series si es de esfuerzos múltiples/repetidos (ej. series de arrancada o cargada). Prioriza calidad técnica sobre fatiga -- suele ir al inicio de la sesión, antes de fuerza máxima. Puedes usar la calculadora de periodización de abajo para sugerir %1RM/carga según la semana del bloque.'
 };
 /* Sub-directriz por bloque Capacidad/Rendimiento (misma tabla "Periodo
@@ -12865,9 +13013,10 @@ function DTProgreso({
     }
   }, /*#__PURE__*/React.createElement(SectionTitle, null, "Fotos de progreso"), /*#__PURE__*/React.createElement(DTPhotoViewer, {
     client: client
-  })), /*#__PURE__*/React.createElement(DTFitnessTests, {
+  })), program === undefined ? null : /*#__PURE__*/React.createElement(DTFitnessTests, {
     client: client,
-    coachId: coachId
+    coachId: coachId,
+    goal: program && program.goal
   }));
 }
 
@@ -12881,8 +13030,10 @@ function DTProgreso({
    más filas en fitness_test_norms, sin tocar este componente. */
 function DTFitnessTests({
   client,
-  coachId
+  coachId,
+  goal
 }) {
+  const [encendida, setEncendida] = React.useState(() => extrasDe(client.id).includes('pruebas'));
   const [tests, setTests] = React.useState(null);
   const [norms, setNorms] = React.useState(null);
   const [results, setResults] = React.useState(null);
@@ -12895,6 +13046,8 @@ function DTFitnessTests({
     reloadResults();
   }, [client.id]);
   const loading = tests === null || norms === null || results === null;
+  const ver = cbPerfilIncluye(goal, 'pruebas') || encendida || !!(results && results.length);
+  if (!ver) return results === null ? null : React.createElement(EnlaceExtra, { onClick: () => { guardarExtras(client.id, [...extrasDe(client.id), 'pruebas']); setEncendida(true); } }, 'Registrar pruebas físicas');
   if (loading) return /*#__PURE__*/React.createElement(Card, null, /*#__PURE__*/React.createElement(SectionTitle, null, "Batería de pruebas físicas"), /*#__PURE__*/React.createElement("div", {
     style: {
       padding: 24,
