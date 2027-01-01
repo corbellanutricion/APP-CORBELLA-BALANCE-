@@ -133,11 +133,13 @@
     // true, la plantilla "Magic link or OTP" de Supabase debe incluir {{ .Token }}, sin quitar el enlace.
     // Para probarlo sin encenderlo a todos: abrir la app con ?codigo=1
     window.CB_ENTRAR_CON_CODIGO = false || /[?&]codigo=1(&|$)/.test(location.search);
-    // El registro sigue funcionando, pero ya no se ofrece en la pantalla de inicio de sesión.
-    // A quien deba registrarse se le manda la app con ?registro=1 al final.
-    window.CB_REGISTRO_VISIBLE = false || /[?&]registro=1(&|$)/.test(location.search);
+    // Inicio de sesión limpio: muestra "¿Olvidaste tu contraseña?" y ya no ofrece el registro. APAGADO
+    // hasta que Azael confirme que los correos de acceso sí llegan. Para verlo sin encenderlo: ?limpio=1
+    window.CB_INICIO_LIMPIO = false || /[?&]limpio=1(&|$)/.test(location.search);
+    // Con el inicio limpio, a quien deba registrarse se le manda la app con ?registro=1 al final.
+    window.CB_REGISTRO_VISIBLE = !window.CB_INICIO_LIMPIO || /[?&]registro=1(&|$)/.test(location.search);
     // Se abrió un enlace de correo que ya venció o ya se usó (se lee antes de que supabase.js limpie la dirección).
-    window.CB_ENLACE_VENCIDO = /[#&]error(_code|_description)?=/.test(location.hash);
+    window.CB_ENLACE_VENCIDO = window.CB_INICIO_LIMPIO && /[#&]error(_code|_description)?=/.test(location.hash);
     // Si un archivo se queda COLGADO (no falla, solo nunca termina de llegar), el navegador lo
     // espera sin límite y la app se quedaba en "Cargando" para siempre. A los 20 segundos se
     // muestra un aviso con botón. No cancela nada: si el archivo llega después, la app abre sola.

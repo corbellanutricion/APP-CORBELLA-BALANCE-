@@ -102,7 +102,7 @@ const pruebas = {
   async '¿Olvidaste tu contraseña?: no revela correos, con enlace y con código'({ s, ctx }) {
     const p = await ctx.newPage(), olvide = p.getByRole('button', { name: '¿Olvidaste tu contraseña?' });
     const pedir = async (extra, correo, boton) => {
-      await p.goto(s.url + '?login=1' + extra);
+      await p.goto(s.url + '?login=1&limpio=1' + extra);
       await olvide.click();
       await p.getByPlaceholder('tu@correo.com').fill(correo);
       await p.getByRole('button', { name: boton }).click();
@@ -121,7 +121,7 @@ const pruebas = {
     await inicio(p);
   },
 
-  async 'el registro no se ofrece, pero sigue con ?registro=1 y con enlaces vencidos'({ s, ctx }) {
+  async 'con el inicio limpio el registro no se ofrece, pero sigue con ?registro=1 y con enlaces vencidos'({ s, ctx }) {
     const p = await ctx.newPage(), registro = p.getByText('Regístrate aquí');
     const enviar = async () => {
       await p.getByPlaceholder('tu@correo.com').fill('nueva@ejemplo.com');
@@ -132,15 +132,19 @@ const pruebas = {
     };
     await p.goto(s.url + '?login=1');
     await p.getByRole('button', { name: 'Iniciar sesión' }).waitFor();
+    igual(await registro.count(), 2, 'de fábrica, las dos opciones de registro');
+    igual(await p.getByText('¿Olvidaste tu contraseña?').count(), 0, 'de fábrica, sin botón de contraseña olvidada');
+    await p.goto(s.url + '?login=1&limpio=1');
+    await p.getByRole('button', { name: 'Iniciar sesión' }).waitFor();
     igual(await registro.count(), 0, 'registro a la vista');
-    await p.goto(s.url + '?login=1&registro=1');
+    await p.goto(s.url + '?login=1&limpio=1&registro=1');
     await p.getByText('coaching personalizado? Regístrate').click();
     await enviar();
-    await p.goto(s.url + '?login=1&signup=coached#error=access_denied&error_code=otp_expired');
+    await p.goto(s.url + '?login=1&limpio=1&signup=coached#error=access_denied&error_code=otp_expired');
     await p.getByText('Ese enlace ya venció').waitFor();
     await enviar();
     await p.goto('about:blank');
-    await p.goto(s.url + '?login=1#error=access_denied&error_code=otp_expired');
+    await p.goto(s.url + '?login=1&limpio=1#error=access_denied&error_code=otp_expired');
     await p.getByText('Ese enlace ya venció').waitFor();
     await p.getByRole('button', { name: 'Enviarme el correo' }).waitFor();
   },

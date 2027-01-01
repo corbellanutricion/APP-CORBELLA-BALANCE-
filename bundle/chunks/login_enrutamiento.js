@@ -303,7 +303,7 @@ function LoginScreen({
       background: cbColors.marca,
       opacity: loading ? 0.7 : 1
     }
-  }, loading ? 'Entrando…' : 'Iniciar sesión')), /*#__PURE__*/React.createElement("button", {
+  }, loading ? 'Entrando…' : 'Iniciar sesión')), window.CB_INICIO_LIMPIO || window.CB_ENTRAR_CON_CODIGO ? /*#__PURE__*/React.createElement("button", {
     onClick: () => {
       setMode('codigo');
       setErr('');
@@ -320,7 +320,7 @@ function LoginScreen({
       fontWeight: 600,
       fontFamily: 'inherit'
     }
-  }, "¿Olvidaste tu contraseña?")) : /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement(Field, {
+  }, "¿Olvidaste tu contraseña?") : null) : /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement(Field, {
     label: "Correo electr\xF3nico"
   }, /*#__PURE__*/React.createElement(TextInput, {
     value: email,
