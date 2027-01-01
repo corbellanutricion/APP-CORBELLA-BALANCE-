@@ -27,11 +27,13 @@ const preparar = p => p.evaluate(() => {
   const deJorge = comida('p6', 'Comida');
   [[deJorge, 'carbohidrato', 8], [deJorge, 'proteina', 3], [deJorge, 'lacteo', 1], [comida('p1', 'Desayuno'), 'carbohidrato', 8]].forEach(([plan_meal_id, group_name, portions]) => __T.plan_meal_equivalences.push({ plan_meal_id, group_name, portions }));
   __T.nutrition_logs = __T.nutrition_logs.filter(l => l.patient_id !== 'p6');
+  // Sin platillo: la lista de equivalentes solo sale en las comidas que no traen uno (las otras, en pruebas/nutricion.js)
+  __T.plan_meal_options = __T.plan_meal_options.filter(o => o.plan_meal_id !== deJorge);
   return deJorge;
 });
 const abrirNutricion = async p => {
   await p.getByRole('button', { name: 'Nutrición', exact: true }).click();
-  await p.getByText('Equivalentes', { exact: true }).waitFor();
+  await p.getByText('Plan nutricional').waitFor();
 };
 const grupo = (p, nombre) => p.getByRole('button', { name: new RegExp('^' + nombre + ' · ') });
 const filas = (p, nombre) => grupo(p, nombre).evaluate(e => [...e.nextElementSibling.querySelectorAll('span > span:first-child')].map(x => x.parentElement.parentElement).map(x => x.innerText.replace(/\s+/g, ' ').trim()));
@@ -141,7 +143,7 @@ const pruebas = {
   },
 
   async 'un importado en un menú enseña sus gramos, no "1¾ × onza"'(abrir) {
-    const { p } = await abrir({ antes: () => { __T.menu_items.filter(i => i.menu_id === 'm1').forEach((i, n) => { if (!n) { i.food_id = 'usda171205'; i.qty = 150; } }); } });
+    const { p } = await abrir({ antes: () => { __T.plan_meal_options.push({ plan_meal_id: __T.plan_meals.find(m => m.patient_id === 'p6' && m.name === 'Comida').id, menu_id: 'm1', scale: 1, custom_items: null }); __T.menu_items.filter(i => i.menu_id === 'm1').forEach((i, n) => { if (!n) { i.food_id = 'usda171205'; i.qty = 150; } }); } });
     await abrirNutricion(p);
     const renglon = p.getByText('Carne de res guisada', { exact: true }).locator('..');
     igual((await renglon.innerText()).replace(/\s+/g, ' '), 'Carne de res guisada 150 g', 'renglón del menú');

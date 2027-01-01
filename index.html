@@ -1018,6 +1018,14 @@
       async syncPendingMealLogs() {
         return this._syncPending('cb_pending_meal_logs', x => this._logMealOnline(x.patientId, x.coachId, x.date, x.mealName, x.menuId, x.macros, x.planMealId));
       },
+      // Corrige por su id una comida ya registrada. Hace falta cuando el coach volvió a guardar el plan después del
+      // registro: la comida trae otro id, y guardar una nueva chocaría con la anterior o contaría doble.
+      async updateMealLog(id, menuId, macros, planMealId) {
+        const row = { plan_meal_id: planMealId, menu_id: menuId || null, logged_at: new Date().toISOString() };
+        ['kcal', 'protein', 'carbs', 'fat'].forEach(k => { row[k] = Math.round(macros[k] || 0); });
+        const { error } = await window.CB_SUPA.from('nutrition_logs').update(row).eq('id', id);
+        return { error: error ? error.message : null };
+      },
       async deleteMealLog(id) {
         const { error } = await window.CB_SUPA.from('nutrition_logs').delete().eq('id', id);
         return { error: error ? error.message : null };
@@ -1889,8 +1897,8 @@
     // aviso primero manda lo pendiente y solo entonces lleva a la nueva. Esta app sigue funcionando igual.
     (function() {
       var NUEVA = 'https://corbellabalance.com/app/';
-      // Lo que solo vive en el celular y no está en la base: agua de hoy, menú elegido y lista del súper.
-      var SOLO_LOCAL = /^(water_\d{4}-\d{2}-\d{2}(_antes)?|cb_mymenu_[\w-]+|cb_shoplist_checked_[\w-]+)$/;
+      // Lo que solo vive en el celular y no está en la base: agua de hoy, menú elegido, cambios de hoy y lista del súper.
+      var SOLO_LOCAL = /^(water_\d{4}-\d{2}-\d{2}(_antes)?|cb_(mymenu|cambios|shoplist_checked)_[\w-]+)$/;
 
       // Lado nuevo: recibe eso en el enlace (después del #, no viaja a ningún servidor). Nunca pisa lo que ya haya.
       var m = /^#cbmudanza=(.+)$/.exec(location.hash);
