@@ -177,6 +177,7 @@ const pruebas = {
     const antes = await opciones(p);
     await boton(p, '+ Opción').nth(2).click();
     await p.getByText('Agregar opción a Cena').waitFor();
+    await p.getByText('Alergia: Camarón').first().waitFor(); // cuando ya llegó su expediente
     const filas = p.locator('button:has(b):has-text("kcal")').filter({ hasText: 'P ' });
     const textos = (await filas.allInnerTexts()).filter(t => /kcal/.test(t)), con = textos.map(t => /(Alergia|No le gusta)/.test(t));
     if (!con.includes(true) || con.indexOf(true) < con.lastIndexOf(false)) throw new Error('lo que no puede o no le gusta no quedó al final');
