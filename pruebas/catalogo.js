@@ -26,6 +26,17 @@ const preparar = p => p.evaluate(() => {
   };
   CBS._foodsLimite = 400;
 });
+// El paciente abre en Hoy, que también pide los alimentos de su plan y puede haberlo leído antes de `preparar`. Se sale y se vuelve a
+// entrar: así siempre lee lo preparado, y al terminar no queda ninguna consulta en camino.
+const abrirPaciente = async abrir => {
+  const p = await abrir('?as=p6');
+  await p.waitForFunction(() => /Llevas \d de \d/.test(document.body.innerText));
+  await p.getByRole('button', { name: 'Progreso', exact: true }).click();
+  await p.evaluate(() => { __pet.length = 0; });
+  await p.getByRole('button', { name: 'Hoy', exact: true }).click();
+  await p.waitForFunction(() => __pet.length && /Llevas \d de \d/.test(document.body.innerText));
+  return p;
+};
 const abrirPlan = async p => {
   await p.getByRole('tab', { name: 'Nutrición', exact: true }).first().click();
   await p.getByRole('button', { name: '+ Nuevo plan nutricional' }).waitFor();
@@ -174,8 +185,7 @@ const pruebas = {
   },
 
   async 'al paciente le llega solo lo que faltó, sin tocar nada'(abrir) {
-    const p = await abrir('?as=p6');
-    await p.waitForFunction(() => __pet.length && /Llevas \d de \d/.test(document.body.innerText)); // Hoy también pide los alimentos de su plan
+    const p = await abrirPaciente(abrir);
     await p.evaluate(() => { __pet.length = 0; __falla = () => 'error'; __T.nutrition_logs = __T.nutrition_logs.filter(l => l.patient_id !== 'p6'); });
     await p.getByRole('button', { name: 'Nutrición', exact: true }).click();
     await p.getByLabel('Marcar Cena como comido').waitFor();
@@ -189,8 +199,7 @@ const pruebas = {
   },
 
   async 'el paciente solo baja lo que su plan usa y registra las calorías completas'(abrir) {
-    const p = await abrir('?as=p6');
-    await p.waitForFunction(() => __pet.length && /Llevas \d de \d/.test(document.body.innerText)); // Hoy también pide los alimentos de su plan
+    const p = await abrirPaciente(abrir);
     await p.evaluate(() => { __pet.length = 0; __falla = () => 'error'; __T.nutrition_logs = __T.nutrition_logs.filter(l => l.patient_id !== 'p6'); });
     await p.getByRole('button', { name: 'Nutrición', exact: true }).click();
     await p.getByText('Calculando calorías…').waitFor(); // el menú ya está; falta el alimento agregado
