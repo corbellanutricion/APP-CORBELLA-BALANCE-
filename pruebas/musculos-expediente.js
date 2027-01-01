@@ -75,6 +75,7 @@ const pruebas = {
 
   async 'cliente: cuenta nueva la contesta al registrarse; solo nutrición conserva su pregunta de siempre'(abrir) {
     let p = await abrir('?as=nuevo&signup=coached', "__T.profiles.push({ id: 'nuevo', email: 'ines@ejemplo.com', role: 'patient' });"); await p.getByPlaceholder('Nombre completo').fill('Inés Prueba');
+    for (const s of await p.getByRole('radio', { name: 'Femenino', exact: true }).or(p.getByRole('button', { name: 'Femenino', exact: true })).all()) await s.click(); // si la ficha pide el sexo (PR 42)
     await p.getByRole('button', { name: /^Siguiente/ }).click(); await grupo(p, MAS).waitFor();
     await zona(p, MAS, 'Abdomen').click(); await p.getByRole('button', { name: /^Enviar a mi coach/ }).click();
     await p.waitForFunction(() => __T.clinical_records.some(r => r.patient_id === 'nuevo'));
