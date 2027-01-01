@@ -1162,19 +1162,6 @@ function PlanEditor({
     setGustosTxt(texto);
     setHecho(h => h && { ...h, anotado: true });
   };
-  const addMicros = (dst, food, factor) => {
-    if (!food || !food.micros) return;
-    Object.keys(food.micros).forEach(k => {
-      const v = food.micros[k];
-      if (typeof v !== 'number') return;
-      dst[k] = (dst[k] || 0) + v * factor;
-    });
-  };
-  const scaleMicros = (obj, s) => {
-    const out = {};
-    Object.keys(obj).forEach(k => out[k] = obj[k] * s);
-    return out;
-  };
   const menuMacros = (menu, scale, customItems) => {
     const t = {
       kcal: 0,
@@ -1192,7 +1179,6 @@ function PlanEditor({
       menu.items.forEach(it => {
         if (it.foodId) byId[it.foodId] = it.food;
       });
-      const micros = {};
       customItems.forEach(ci => {
         const f = byId[ci.foodId];
         if (!f) return;
@@ -1201,14 +1187,11 @@ function PlanEditor({
         t.protein += (f.protein || 0) * k;
         t.carbs += (f.carbs || 0) * k;
         t.fat += (f.fat || 0) * k;
-        addMicros(micros, f, k);
       });
       Object.keys(t).forEach(k => t[k] = Math.round(t[k]));
-      t.micros = micros;
       return t;
     }
     const s = scale ?? 1;
-    const micros = {};
     (menu.items || []).forEach(it => {
       if (it.kcal != null && (it.kcal || it.protein || it.carbs || it.fat)) {
         t.kcal += it.kcal;
@@ -1221,11 +1204,9 @@ function PlanEditor({
         t.protein += (it.food.protein || 0) * k;
         t.carbs += (it.food.carbs || 0) * k;
         t.fat += (it.food.fat || 0) * k;
-        addMicros(micros, it.food, k);
       }
     });
     Object.keys(t).forEach(k => t[k] = Math.round(t[k] * s));
-    t.micros = scaleMicros(micros, s);
     return t;
   };
   const tot = (() => {
@@ -1249,25 +1230,15 @@ function PlanEditor({
   // opción 1 como los macros de arriba) -- en la práctica el paciente va
   // rotando entre las opciones que le damos, así que el promedio refleja
   // mejor lo que realmente come en conjunto.
-  const totMicros = (() => {
-    const micros = {};
-    (p.meals || []).forEach(m => {
-      const opts = (m.options || []).filter(Boolean);
-      const optMicrosList = opts.map(o => {
-        const menu = menuById(optId(o));
-        if (!menu) return null;
-        return menuMacros(menu, optScale(o), typeof o === 'object' && o.customItems || null).micros;
-      }).filter(Boolean);
-      if (!optMicrosList.length) return;
-      const keys = new Set();
-      optMicrosList.forEach(om => Object.keys(om).forEach(k => keys.add(k)));
-      keys.forEach(k => {
-        const sum = optMicrosList.reduce((s, om) => s + (om[k] || 0), 0);
-        micros[k] = (micros[k] || 0) + sum / optMicrosList.length;
-      });
-    });
-    return micros;
-  })();
+  const filasDeOpcion = o => {
+    const menu = menuById(optId(o)), receta = menu && menu.items || [], propios = o.customItems || [];
+    if (!propios.length) return receta.map(it => ({ food: it.food, qty: it.qty * optScale(o) }));
+    return propios.map(ci => ({ food: (receta.find(it => it.foodId === ci.foodId) || {}).food || (allFoods || []).find(f => f.id === ci.foodId), qty: ci.qty }));
+  };
+  const totMicros = cbJuntarMicros((p.meals || []).map(m => {
+    const opciones = (m.options || []).filter(o => o && menuById(optId(o))).map(o => cbMicros(filasDeOpcion(o)));
+    return cbJuntarMicros(opciones, opciones.length);
+  }));
   const pct = p.kcal ? Math.round(tot.kcal / p.kcal * 100) : 0;
   const slotOf = name => {
     const n = (name || '').toLowerCase();
