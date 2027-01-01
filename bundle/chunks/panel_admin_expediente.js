@@ -5335,13 +5335,13 @@ function DTAnaliticaSupa({
   };
   const deshacer = async () => { setBusy(true); const r = await window.CBS.editarEjercicios(hecho.undo); setBusy(false); setHecho(r.error ? { texto: 'No se pudo deshacer: ' + r.error } : null); if (onChanged) onChanged(); };
   const [logs, setLogs] = React.useState(null);
-  const [volTargets, setVolTargets] = React.useState([]);
+  const [dosis, setDosis] = React.useState({ volumeTargets: {}, dayPlan: {} });
   const [readiness, setReadiness] = React.useState([]);
   const [previos, setPrevios] = React.useState([]);
   React.useEffect(() => {
     window.CBS.listPreviousLoad(program).then(setPrevios);
     window.CBS.listWorkoutLogs(program.id).then(setLogs);
-    window.CBS.listVolumeTargets(program.id).then(setVolTargets);
+    cbPlanCola.then(() => window.CBS.getDosificacionData(program.id)).then(setDosis);
     window.CBS.listReadinessChecks(program.patient_id).then(setReadiness);
   }, [program.id]);
   if (logs === null) return /*#__PURE__*/React.createElement(Card, null, /*#__PURE__*/React.createElement("div", {
@@ -5404,10 +5404,14 @@ function DTAnaliticaSupa({
     const mg = s.exercises && s.exercises.muscle_group;
     if (mg && s.reps != null) muscleSets[mg] = (muscleSets[mg] || 0) + 1;
   }));
+  // La meta son las series planeadas para esa semana en Dosificación; sin plan, el objetivo guardado del músculo.
   const targetByMg = {};
-  volTargets.forEach(t => {
+  Object.values(dosis.volumeTargets).forEach(t => {
     targetByMg[t.muscle_group] = t.target_sets != null ? t.target_sets : t.max_sets;
   });
+  const metaSemana = {};
+  Object.keys(dosis.dayPlan).filter(k => +k.split('-')[0] === maxWeek).forEach(k => Object.entries(dosis.dayPlan[k]).forEach(([mg, n]) => { metaSemana[mg] = (metaSemana[mg] || 0) + n; }));
+  Object.entries(metaSemana).forEach(([mg, n]) => { if (n || muscleSets[mg]) targetByMg[mg] = n;else delete targetByMg[mg]; });
   const muscleGroupsAll = Array.from(new Set([...Object.keys(muscleSets), ...Object.keys(targetByMg)])).sort();
   const radarAxes = muscleGroupsAll.map(mg => ({
     label: mg,
@@ -6841,6 +6845,66 @@ function DTHistorialSupa({
   })());
 }
 
+/* ── El plan de series en pantalla ──
+   Se ve al momento, se guarda solo lo que cambió y se puede deshacer. Los guardados van en una sola fila (cbPlanCola): no se
+   cruzan entre sí, y Programa y Analítica esperan a que terminen antes de leer. */
+let cbPlanCola = Promise.resolve();
+const sinCalentar = day => day.exercises.filter(dx => dx.section !== 'calentamiento' && dx.section !== 'enfriamiento');
+function usePlan(program, coachId, groups) {
+  const [data, setData] = React.useState(null); // { volumeTargets, dayPlan, weekTargets }
+  const [estado, setEstado] = React.useState('');
+  const [undos, setUndos] = React.useState([]);
+  const vivo = React.useRef(true), ahora = React.useRef(null), guardado = React.useRef(null), enFila = React.useRef(false), clave = React.useRef(null);
+  const ses = sesionesDe(program);
+  const mostrar = d => { ahora.current = d; if (vivo.current) setData(d); };
+  const cargar = () => cbPlanCola.then(() => window.CBS.getDosificacionData(program.id)).then(d => { guardado.current = d; mostrar(d); return d; });
+  React.useEffect(() => {
+    vivo.current = true;
+    cargar();
+    return () => { vivo.current = false; };
+  }, [program.id]);
+  const guardar = () => {
+    if (enFila.current) return;
+    enFila.current = true;
+    setEstado('guardando');
+    cbPlanCola = cbPlanCola.then(async () => {
+      enFila.current = false;
+      const d = ahora.current, b = guardado.current, ids = { program_id: program.id, patient_id: program.patient_id, coach_id: coachId };
+      const celdas = Object.keys(d.dayPlan).flatMap(k => Object.keys(d.dayPlan[k]).filter(g => d.dayPlan[k][g] !== (b.dayPlan[k] || {})[g]).map(g => ({ ...ids, week_number: +k.split('-')[0], day_index: +k.split('-')[1], muscle_group: g, sets: d.dayPlan[k][g] })));
+      const semanas = program.weeks.filter(w => (d.weekTargets[w.week] ?? null) !== (b.weekTargets[w.week] ?? null)).map(w => ({ id: w.id, target_sets: d.weekTargets[w.week] ?? null }));
+      const metas = Object.keys(d.volumeTargets).filter(g => { const x = d.volumeTargets[g], y = b.volumeTargets[g]; return !y || x.priority !== y.priority || x.target_sets !== y.target_sets; });
+      let res = celdas.length ? await window.CBS.upsertDayPlan(celdas) : { error: null };
+      if (!res.error && semanas.length) res = await window.CBS.bulkUpdateWeeks(semanas);
+      if (!res.error && metas.length) res = (await Promise.all(metas.map(g => { const t = d.volumeTargets[g], r = VOL_PRIORITY[t.priority]; return window.CBS.setVolumeTarget(program.id, program.patient_id, coachId, g, { priority: t.priority, min_sets: r.min, max_sets: r.max, target_sets: t.target_sets }); }))).find(r => r.error) || res;
+      if (!res.error) guardado.current = d;
+      if (vivo.current && !enFila.current) setEstado(res.error ? 'No se guardó: ' + res.error : 'guardado');
+    }).catch(e => { if (vivo.current) setEstado('No se guardó: ' + (e && e.message || 'revisa tu conexión')); });
+  };
+  const planDe = (g, d = ahora.current) => planDeMusculo(program, d.dayPlan, ses, g);
+  const totalDe = (d, i) => groups.reduce((a, g) => a + sumaFila(planDe(g, d)[i]), 0);
+  /* cambio = { planes: { músculo: matriz }, metas: { músculo: { priority, target_sets } }, semanas: { semana: total } }. Con la misma
+     `llave` seguida (ir escribiendo 1 y luego 12), Deshacer regresa al principio. */
+  const poner = (cambio, llave, sinUndo) => {
+    const d = ahora.current, planes = cambio.planes || {};
+    const antes = { planes: Object.fromEntries(Object.keys(planes).map(g => [g, planDe(g, d)])), metas: Object.fromEntries(Object.keys(cambio.metas || {}).map(g => [g, d.volumeTargets[g] || cambio.era && cambio.era[g]]).filter(x => x[1])), semanas: d.weekTargets };
+    let dayPlan = d.dayPlan;
+    Object.keys(planes).forEach(g => { dayPlan = ponerPlan(dayPlan, program, ses, g, antes.planes[g], planes[g]); });
+    const n = { ...d, dayPlan, volumeTargets: { ...d.volumeTargets, ...cambio.metas } };
+    // El objetivo de la semana sigue al total, salvo que el coach le haya puesto otro número
+    n.weekTargets = cambio.semanas ? { ...d.weekTargets, ...cambio.semanas } : Object.fromEntries(Object.entries(d.weekTargets).map(([w, t]) => { const i = program.weeks.findIndex(x => x.week === +w); return [w, i >= 0 && t === totalDe(d, i) ? totalDe(n, i) : t]; }));
+    if (!sinUndo && !(llave && llave === clave.current)) setUndos(l => [...l.slice(-19), antes]);
+    clave.current = llave || null;
+    mostrar(n);
+    guardar();
+  };
+  const deshacer = () => {
+    const u = undos[undos.length - 1];
+    if (!u) return;
+    poner(u, null, true);
+    setUndos(undos.slice(0, -1));
+  };
+  return { data, ses, estado, planDe, poner, deshacer, undos, cargar: () => { setUndos([]); clave.current = null; return cargar(); }, reintentar: guardar };
+}
 /* ── Dosificación + Periodización + Reparto por sesión (Supabase) ── */
 function DTDosificacionSupa({
   program,
@@ -6850,12 +6914,13 @@ function DTDosificacionSupa({
   onListo,
   verCompetencias
 }) {
-  const [data, setData] = React.useState(null); // { volumeTargets, dayPlan, weekTargets }
+  const groups = VOL_GROUPS;
+  const P = usePlan(program, coachId, groups);
+  const data = P.data;
   const curWeek = Math.min(Math.max(1, Math.floor((new Date(CB.TODAY) - new Date(program.startDate)) / 6048e5) + 1), program.weeksTotal);
   const [view, setView] = React.useState('dia');
   const [week, setWeek] = React.useState(curWeek);
   const [err, setErr] = React.useState('');
-  const [busy, setBusy] = React.useState(false);
   const [editCell, setEditCell] = React.useState(null); // {g, w} -- celda grupo×semana en edición (vista semanal)
   const [confirmClone, setConfirmClone] = React.useState(false); // modal propio en vez de window.confirm -- Chrome puede suprimir confirms nativos repetidos sin avisar
   const rirIni = React.useRef(false);
@@ -6865,9 +6930,11 @@ function DTDosificacionSupa({
   const [receta, setReceta] = React.useState(leerReceta);
   const toggleFrac = () => { const r = { ...leerReceta(), verFrac: !receta.verFrac }; setReceta(r); try { localStorage.setItem('cb_receta_sesion', JSON.stringify(r)); } catch (e) {} };
   const [passOpen, setPassOpen] = React.useState(false); // pasar las series del plan a los ejercicios
-  React.useEffect(() => {
-    window.CBS.getDosificacionData(program.id).then(setData);
-  }, [program.id]);
+  const [alcance, setAlcance] = React.useState('adelante'); // a qué semanas llega lo que se cambia en la tabla
+  const [alcanceCelda, setAlcanceCelda] = React.useState('semana'); // lo mismo, al tocar una semana en "Por semana"
+  const [movido, setMovido] = React.useState(null); // último músculo que cambió, para decir cómo quedó
+  const [pasado, setPasado] = React.useState(null); // { texto, op } de lo último que se pasó a los ejercicios
+  const foto = React.useRef(null);
   if (!data) return /*#__PURE__*/React.createElement(Card, null, /*#__PURE__*/React.createElement("div", {
     style: {
       padding: 28,
@@ -6875,26 +6942,13 @@ function DTDosificacionSupa({
       color: cbColors.zinc400
     }
   }, "Cargando\u2026"));
-  const groups = VOL_GROUPS;
   const weeks = program.weeks.map(w => w.week);
-
-  // Series ya programadas por grupo×semana (desde los ejercicios reales del programa)
-  const byGW = {};
-  program.weeks.forEach(w => w.days.forEach(day => day.exercises.forEach(dx => {
-    if (!dx.group) return;
-    byGW[dx.group] = byGW[dx.group] || {};
-    byGW[dx.group][w.week] = (byGW[dx.group][w.week] || 0) + (dx.sets || 0);
-  })));
-  const weekVol = (w, g) => {
-    const wkObj = program.weeks.find(x => x.week === w);
-    if (!wkObj) return byGW[g] && byGW[g][w] || 0;
-    let sum = 0;
-    for (let di = 0; di < wkObj.days.length; di++) {
-      const pl = data.dayPlan[w + '-' + di];
-      sum += pl && pl[g] != null ? pl[g] : wkObj.days[di].exercises.filter(dx => dx.group === g).reduce((a, dx) => a + (dx.sets || 0), 0);
-    }
-    return sum;
-  };
+  const ses = P.ses;
+  // El plan por músculo, semana y sesión. Lo que no tiene número planeado toma las series de sus ejercicios.
+  const planes = Object.fromEntries(groups.map(g => [g, P.planDe(g, data)]));
+  const puestos = Object.fromEntries(groups.map(g => [g, planDeMusculo(program, {}, ses, g)])); // series que ya llevan los ejercicios
+  const semanaDe = w => program.weeks.findIndex(x => x.week === w);
+  const weekVol = (w, g) => semanaDe(w) < 0 ? 0 : sumaFila(planes[g][semanaDe(w)]);
   const weekTotal = {};
   weeks.forEach(w => weekTotal[w] = groups.reduce((a, g) => a + weekVol(w, g), 0));
   const weekTotalData = weeks.map(w => ({
@@ -6908,81 +6962,48 @@ function DTDosificacionSupa({
   function targetOf(g) {
     const t = data.volumeTargets[g];
     if (t) return {
-      priority: t.priority,
-      target: t.target_sets != null ? t.target_sets : VOL_PRIORITY[t.priority].min
+      priority: VOL_PRIORITY[t.priority] ? t.priority : '—',
+      target: t.target_sets
     };
-    const prog = byGW[g] && byGW[g][1] || 0;
-    const pr = prog >= 18 ? 'Máxima' : prog >= 12 ? 'Primaria' : prog >= 6 ? 'Secundaria' : prog >= 2 ? 'Terciaria' : prog >= 1 ? 'Mantenimiento' : '—';
+    const prog = sumaFila(puestos[g][0] || []);
     return {
-      priority: pr,
-      target: VOL_PRIORITY[pr].min
+      priority: prog >= 18 ? 'Máxima' : prog >= 12 ? 'Primaria' : prog >= 6 ? 'Secundaria' : prog >= 2 ? 'Terciaria' : prog >= 1 ? 'Mantenimiento' : '—',
+      target: null
     };
   }
-  const setPriority = (g, p) => {
-    const target = VOL_PRIORITY[p].min;
-    setData({
-      ...data,
-      volumeTargets: {
-        ...data.volumeTargets,
-        [g]: {
-          priority: p,
-          target_sets: target
-        }
-      }
-    });
-    window.CBS.setVolumeTarget(program.id, program.patient_id, coachId, g, {
-      priority: p,
-      min_sets: VOL_PRIORITY[p].min,
-      max_sets: VOL_PRIORITY[p].max,
-      target_sets: target
-    }).then(res => {
-      if (res.error) setErr(res.error);
-    });
-  };
-  const setTarget = (g, v) => {
-    const t = targetOf(g);
-    const target = parseInt(v) || 0;
-    setData({
-      ...data,
-      volumeTargets: {
-        ...data.volumeTargets,
-        [g]: {
-          priority: t.priority,
-          target_sets: target
-        }
-      }
-    });
-    window.CBS.setVolumeTarget(program.id, program.patient_id, coachId, g, {
-      priority: t.priority,
-      min_sets: VOL_PRIORITY[t.priority].min,
-      max_sets: VOL_PRIORITY[t.priority].max,
-      target_sets: target
-    }).then(res => {
-      if (res.error) setErr(res.error);
-    });
-  };
-  const baseTarget = groups.reduce((a, g) => a + targetOf(g).target, 0);
-  const weekTargetOf = w => data.weekTargets[w] != null ? data.weekTargets[w] : baseTarget;
-  const setWeekTarget = (w, v) => {
-    const val = parseInt(v) || 0;
-    setData({
-      ...data,
-      weekTargets: {
-        ...data.weekTargets,
-        [w]: val
-      }
-    });
-    const wkObj = program.weeks.find(x => x.week === w);
-    if (wkObj) window.CBS.setWeekMeta(wkObj.id, {
-      target_sets: val
-    }).then(res => {
-      if (res.error) setErr(res.error);
-    });
-  };
   const phaseOf = w => {
     const wkObj = program.weeks.find(x => x.week === w);
     return wkObj && wkObj.phase || '';
   };
+  const hoyI = Math.max(0, semanaDe(curWeek));
+  const fases = weeks.map(phaseOf);
+  const reglas = reglasDelPlan({ groups, ses, base: planes, hoy: hoyI });
+  const borrador = reglas.inicial(fases, fases, g => targetOf(g).priority);
+  const metaDe = (priority, target_sets) => ({ priority, target_sets });
+  // Al entrar a una casilla se guarda cómo estaba: escribir "12" se calcula desde ahí, no desde el 1.
+  const entrar = g => { foto.current = { g, n: (foto.current ? foto.current.n : 0) + 1, m: planes[g], r: borrador.rows[g], vacio: reglas.vacio(planes[g]) }; };
+  /* Cambia las series de un músculo desde la semana que se ve. cambio = { total } (Objetivo) o { di, v } (un día). Las semanas
+     que siguen se mueven igual, como en "Prioridades y volumen"; una semana que ya pasó solo se cambia sola. */
+  const mover = (g, w, cambio, alc) => {
+    if (!foto.current || foto.current.g !== g) entrar(g);
+    const f = foto.current, i = semanaDe(w), seguir = alc === 'adelante' && i >= hoyI;
+    let usa;
+    if (cambio.total && !sumaFila(f.m[i]) && (f.vacio || !f.r.days.length)) {
+      usa = reglas.escogerDias(borrador, g, { ...f.r, start: cambio.total });
+      if (!usa.length) usa = diasPara(ses.map((s, k) => k).filter(k => ses[k].tipo !== 'deporte'), f.r.priority, cambio.total, ses.map((s, k) => groups.reduce((a, x) => a + (planes[x][i][k] || 0), 0)));
+    }
+    const m = cambiarSeries(f.m, i, cambio, reglas.opciones(borrador, f.r, { seguir, usa }));
+    const t = targetOf(g);
+    P.poner({ planes: { [g]: m }, metas: cambio.total != null ? { [g]: metaDe(t.priority, cambio.total) } : {}, era: { [g]: metaDe(t.priority, sumaFila(f.m[i])) } }, g + '|' + w + '|' + (cambio.di ?? 'total') + '|' + f.n);
+    setMovido({ g, desde: i, hasta: seguir ? weeks.length - 1 : i });
+  };
+  const setPriority = (g, k) => {
+    const r = reglas.conPrioridad(borrador, g, k);
+    P.poner({ planes: k === '—' ? {} : { [g]: r.m }, metas: { [g]: metaDe(k, r.start) }, era: { [g]: metaDe(targetOf(g).priority, sumaFila(planes[g][hoyI])) } });
+    setMovido({ g, desde: hoyI, hasta: weeks.length - 1 });
+  };
+  const weekTargetOf = w => data.weekTargets[w] != null ? data.weekTargets[w] : weekTotal[w];
+  const setWeekTarget = (w, v) => P.poner({ semanas: { ...data.weekTargets, [w]: v } }, 'semana|' + w);
   const cyclePhase = w => {
     const cur = phaseOf(w);
     const orden = fasesPara(verCompetencias, cur);
@@ -7041,29 +7062,9 @@ function DTDosificacionSupa({
       onChanged();
     });
   };
-  const dayPlanVal = (di, day, g) => {
-    const k = week + '-' + di;
-    const pl = data.dayPlan[k];
-    return pl && pl[g] != null ? pl[g] : matrix[g] && matrix[g][day.id] || 0;
-  };
-  const setDayPlan = (di, g, v) => {
-    const val = parseInt(v) || 0;
-    const k = week + '-' + di;
-    setData({
-      ...data,
-      dayPlan: {
-        ...data.dayPlan,
-        [k]: {
-          ...(data.dayPlan[k] || {}),
-          [g]: val
-        }
-      }
-    });
-    window.CBS.setDayPlanCell(program.id, program.patient_id, coachId, week, di, g, val).then(res => {
-      if (res.error) setErr(res.error);
-    });
-  };
-  const dayCol = (di, day) => groups.reduce((a, g) => a + dayPlanVal(di, day, g), 0);
+  const wk = program.weeks.find(x => x.week === week) || program.weeks[0];
+  const wi = semanaDe(wk.week);
+  const sesDe = day => ses.findIndex(s => s.k === day.dayIndex);
   // Alerta de volumen POR SESIÓN (distinta de Primaria/Secundaria/Terciaria, que es por semana):
   // 6-8 series/grupo/sesión es lo recomendado; 9+ empieza a generar demasiada fatiga; menos de 6 es poco.
   const isDarkTheme = cbColors.cardBg !== '#fff';
@@ -7085,60 +7086,18 @@ function DTDosificacionSupa({
       label: 'Bajo — pocas series para la sesi\xF3n'
     };
   };
-  // Variantes de dayPlanVal/setDayPlan que no dependen de la semana seleccionada --
-  // las usa el editor de reparto manual que se abre al hacer clic en una celda de la vista semanal.
-  const dayPlanValAtWeek = (w, di, day, g) => {
-    const k = w + '-' + di;
-    const pl = data.dayPlan[k];
-    if (pl && pl[g] != null) return pl[g];
-    return day.exercises.filter(dx => dx.group === g).reduce((a, dx) => a + (dx.sets || 0), 0);
-  };
-  const setDayPlanAtWeek = (w, di, g, v) => {
-    const val = parseInt(v) || 0;
-    const k = w + '-' + di;
-    setData({
-      ...data,
-      dayPlan: {
-        ...data.dayPlan,
-        [k]: {
-          ...(data.dayPlan[k] || {}),
-          [g]: val
-        }
-      }
-    });
-    window.CBS.setDayPlanCell(program.id, program.patient_id, coachId, w, di, g, val).then(res => {
-      if (res.error) setErr(res.error);
-    });
-  };
   const propagate = () => {
-    const targetWeeks = weeks.filter(w => w > week);
-    if (!targetWeeks.length) {
+    if (wi >= weeks.length - 1) {
       setErr('La Semana ' + week + ' ya es la última del programa, no hay semanas siguientes.');
       return;
     }
     setConfirmClone(true);
   };
+  // Las mismas series en cada sesión; una semana que no tenga esa sesión se queda sin ella.
   const doPropagate = () => {
     setConfirmClone(false);
-    const targetWeeks = weeks.filter(w => w > week);
-    const baseCells = [];
-    wk.days.forEach((day, di) => groups.forEach(g => {
-      baseCells.push({
-        dayIndex: di,
-        muscleGroup: g,
-        sets: dayPlanVal(di, day, g)
-      });
-    }));
-    setBusy(true);
-    setErr('');
-    window.CBS.propagateDayPlan(program.id, program.patient_id, coachId, baseCells, targetWeeks, 0, week).then(res => {
-      setBusy(false);
-      if (res.error) {
-        setErr(res.error);
-        return;
-      }
-      window.CBS.getDosificacionData(program.id).then(setData);
-    });
+    P.poner({ planes: Object.fromEntries(groups.map(g => [g, planes[g].map((f, i) => i <= wi ? f : f.map((v, k) => v == null ? null : planes[g][wi][k] || 0))])) });
+    setMovido(null);
   };
   const changeSplit = splitName => {
     const names = SPLIT_TEMPLATES[splitName] || SPLIT_TEMPLATES['Personalizado'];
@@ -7156,17 +7115,14 @@ function DTDosificacionSupa({
       onChanged();
     });
   };
-  const wk = program.weeks.find(x => x.week === week) || program.weeks[0];
   const indWeek = receta.verFrac ? seriesIndirectas(wk.days.flatMap(d => d.exercises.filter(dx => dx.section !== 'calentamiento' && dx.section !== 'enfriamiento').map(dx => ({ id: dx.exerciseId, sets: dx.sets, parcial: esParcial(dx.notes) }))), receta.indirecta) : {};
-  const matrix = {};
-  const dayTotalLegacy = {};
-  wk.days.forEach(day => {
-    day.exercises.forEach(dx => {
-      if (!dx.group || !groups.includes(dx.group)) return;
-      matrix[dx.group] = matrix[dx.group] || {};
-      matrix[dx.group][day.id] = (matrix[dx.group][day.id] || 0) + (dx.sets || 0);
-    });
-  });
+  // Lo que falta para que los ejercicios lleven el plan
+  const comp = seriesPorPasar(program, groups, curWeek, data.dayPlan);
+  const deshacerPasado = async () => {
+    const r = await window.CBS.editarEjercicios(pasado.op);
+    setPasado(r.error ? { texto: 'No se pudo deshacer: ' + r.error } : null);
+    onChanged();
+  };
   const cell = (v, max) => /*#__PURE__*/React.createElement("span", {
     style: {
       display: 'inline-block',
@@ -7326,7 +7282,10 @@ function DTDosificacionSupa({
       flexDirection: 'column',
       gap: 14
     }
-  }, program.goal === 'rendimiento' ? null : /*#__PURE__*/React.createElement("div", {
+  }, program.goal === 'rendimiento' ? null : React.createElement(PasosPrograma, {
+    prioridades: groups.filter(g => targetOf(g).priority !== '—').length, semana: curWeek, series: weekTotal[curWeek] || 0, comp, puestos: groups.some(g => puestos[g].slice(hoyI).some(sumaFila)),
+    onPrioridades: () => setFasesOpen(true), onGenerar: () => setGenOpen(true), onPasar: () => setPassOpen(true), onPrograma: onListo
+  }), program.goal === 'rendimiento' ? null : /*#__PURE__*/React.createElement("div", {
     style: {
       display: 'grid',
       gridTemplateColumns: 'repeat(auto-fit, minmax(165px, 1fr))',
@@ -7441,11 +7400,7 @@ function DTDosificacionSupa({
   }, lv)), /*#__PURE__*/React.createElement(Btn, {
     size: "sm",
     onClick: periodize
-  }, "Periodizar"), program.goal === 'rendimiento' ? null : /*#__PURE__*/React.createElement(Btn, {
-    size: "sm",
-    variant: "outline",
-    onClick: () => setFasesOpen(true)
-  }, "Prioridades y volumen"))), err ? /*#__PURE__*/React.createElement("div", {
+  }, "Periodizar"))), err ? /*#__PURE__*/React.createElement("div", {
     style: {
       marginBottom: 10,
       background: cbColors.red100,
@@ -7567,23 +7522,17 @@ function DTDosificacionSupa({
     }
   }, x.week))), /*#__PURE__*/React.createElement(Btn, {
     size: "sm",
-    onClick: propagate,
-    disabled: busy
-  }, busy ? 'Clonando…' : 'Clonar a las semanas siguientes'), /*#__PURE__*/React.createElement(Btn, {
+    variant: "outline",
+    onClick: propagate
+  }, 'Clonar a las semanas siguientes'), program.goal === 'rendimiento' ? /*#__PURE__*/React.createElement(Btn, {
     size: "sm",
     variant: "outline",
-    onClick: () => setGenOpen(true),
-    disabled: busy
-  }, 'Generar programa'), program.goal === 'rendimiento' ? null : /*#__PURE__*/React.createElement(Btn, {
-    size: "sm",
-    variant: "outline",
-    onClick: () => setPassOpen(true),
-    disabled: busy
-  }, 'Pasar series a los ejercicios'), program.goal === 'rendimiento' ? null : /*#__PURE__*/React.createElement("label", {
+    onClick: () => setGenOpen(true)
+  }, 'Generar programa') : /*#__PURE__*/React.createElement("label", {
     style: { display: 'inline-flex', alignItems: 'center', gap: 8, minHeight: 44, fontSize: 13.5, fontWeight: 600, cursor: 'pointer' }
   }, /*#__PURE__*/React.createElement("input", { type: 'checkbox', checked: receta.verFrac, onChange: toggleFrac, style: { width: 20, height: 20 } }), 'Ver series fraccionadas')), receta.verFrac && program.goal !== 'rendimiento' ? /*#__PURE__*/React.createElement("div", {
     style: { fontSize: 13, lineHeight: 1.5, color: cbColors.zinc600, background: cbColors.zinc50, borderRadius: 10, padding: '9px 12px' }
-  }, 'En "Prog." ves directas más indirectas. Las indirectas salen de los ejercicios ya puestos en la semana ' + week + ' y cuentan ' + ({ 1: 'completas', 0.5: 'a la mitad', 0: 'nada' }[receta.indirecta] || 'x' + receta.indirecta) + '. "En rango" y la eficiencia usan ese total.') : null, err ? /*#__PURE__*/React.createElement("div", {
+  }, 'En "En ejercicios" ves directas más indirectas. Las indirectas salen de los ejercicios ya puestos en la semana ' + week + ' y cuentan ' + ({ 1: 'completas', 0.5: 'a la mitad', 0: 'nada' }[receta.indirecta] || 'x' + receta.indirecta) + '. "En rango" y la eficiencia usan ese total.') : null, err ? /*#__PURE__*/React.createElement("div", {
     style: {
       background: cbColors.red100,
       color: cbColors.red700,
@@ -7601,9 +7550,18 @@ function DTDosificacionSupa({
       cursor: 'pointer',
       marginLeft: 6
     }
-  }, "\u2715")) : null, program.goal === 'rendimiento' ? /*#__PURE__*/React.createElement(React.Fragment, null, perfVolTable, perfSection) : /*#__PURE__*/React.createElement(React.Fragment, null, programTotal === 0 && groups.every(g => targetOf(g).priority === '—') ? React.createElement(Card, null, React.createElement("div", {
-    style: { display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'center', justifyContent: 'space-between' }
-  }, React.createElement("div", { style: { flex: '1 1 260px', fontSize: 14, lineHeight: 1.5, color: cbColors.zinc600 } }, React.createElement("div", { style: { fontSize: 16, fontWeight: 700, color: cbColors.zinc900 } }, 'Empieza por las prioridades'), 'Eliges varios músculos a la vez y esta tabla se llena sola. Después ajustas aquí lo que quieras.'), React.createElement(Btn, { onClick: () => setFasesOpen(true), style: { minHeight: 44 } }, 'Elegir prioridades'))) : null, React.createElement(GuiaLimites, { contadores: true, cuenta: k => groups.filter(g => targetOf(g).priority === k).length }), /*#__PURE__*/React.createElement(Card, {
+  }, "\u2715")) : null, program.goal === 'rendimiento' ? /*#__PURE__*/React.createElement(React.Fragment, null, perfVolTable, perfSection) : /*#__PURE__*/React.createElement(React.Fragment, null, React.createElement(GuiaLimites, { contadores: true, cuenta: k => groups.filter(g => targetOf(g).priority === k).length }), (() => {
+    const h = React.createElement;
+    const paso = wi < hoyI;
+    const serie = n => n + (n === 1 ? ' serie' : ' series');
+    const nums = movido ? planes[movido.g].slice(movido.desde, movido.hasta + 1).map(sumaFila) : [];
+    const tramo = movido ? movido.desde === movido.hasta ? 'en la S' + weeks[movido.desde] : 'de la S' + weeks[movido.desde] + ' a la S' + weeks[movido.hasta] : '';
+    const quedo = !movido ? '' : nums.every(n => n === nums[0]) ? movido.g + ': ' + serie(nums[0]) + ' ' + tramo + '.' : movido.g + ', series ' + tramo + ': ' + nums.join(', ') + '.';
+    const fallo = /^No se/.test(P.estado);
+    return h("div", { style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px 14px', fontSize: 13.5 } }, h("label", { style: { display: 'inline-flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, fontWeight: 600 } }, 'Lo que cambies en la tabla se aplica a', h(Select, {
+      value: paso ? 'semana' : alcance, 'aria-label': 'A qué semanas se aplica lo que cambies en la tabla', onChange: e => setAlcance(e.target.value), options: (paso ? ['semana'] : ['adelante', 'semana']).map(k => [k, ALCANCE_LABEL[k]]), style: { width: 235, minHeight: 44, padding: '6px 10px', fontSize: 13.5 }
+    })), h(Btn, { size: 'sm', variant: 'outline', disabled: !P.undos.length, onClick: () => { P.deshacer(); setMovido(null); }, style: { minHeight: 44 } }, 'Deshacer'), h("span", { role: 'status', style: { flex: '1 1 220px', lineHeight: 1.45, color: fallo ? cbColors.red700 : cbColors.zinc600 } }, fallo ? P.estado + ' ' : [quedo, P.estado === 'guardando' ? 'Guardando…' : P.estado ? 'Guardado.' : ''].filter(Boolean).join(' '), fallo ? h(Btn, { size: 'sm', variant: 'outline', onClick: P.reintentar }, 'Reintentar') : null));
+  })(), comp.difieren.length || pasado ? React.createElement("div", { style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px 12px', fontSize: 13.5, lineHeight: 1.45, borderRadius: 10, padding: '8px 12px', background: comp.difieren.length ? cbColors.amber100 : cbColors.ok50, color: comp.difieren.length ? cbColors.amber700 : cbColors.ok700 } }, React.createElement("span", { style: { flex: '1 1 240px' } }, comp.difieren.length ? 'Los ejercicios todavía llevan otras series en ' + enLista([...new Set(comp.difieren.map(x => x.g))]) + '. Tu cliente ve las de los ejercicios.' : pasado.texto), comp.difieren.length ? React.createElement(Btn, { size: 'sm', onClick: () => setPassOpen(true), style: { minHeight: 44 } }, 'Pasar series a los ejercicios') : pasado.op ? React.createElement(Btn, { size: 'sm', variant: 'outline', onClick: deshacerPasado, style: { minHeight: 44 } }, 'Deshacer en los ejercicios') : null) : null, /*#__PURE__*/React.createElement(Card, {
     pad: 0
   }, /*#__PURE__*/React.createElement("div", {
     style: {
@@ -7629,6 +7587,7 @@ function DTDosificacionSupa({
       textTransform: 'uppercase',
       position: 'sticky',
       left: 0,
+      zIndex: 1,
       background: cbColors.zinc50
     }
   }, "Grupo muscular"), /*#__PURE__*/React.createElement("th", {
@@ -7639,19 +7598,21 @@ function DTDosificacionSupa({
       color: cbColors.zinc500,
       textTransform: 'uppercase'
     }
-  }, "Prioridad"), th('Objetivo'), wk.days.map(day => th(day.name)), th('Prog.', {
+  }, "Prioridad"), th('Objetivo'), wk.days.map(day => th(day.name)), th('En ejercicios', {
     color: cbColors.zinc700
   }), th('Estado'))), /*#__PURE__*/React.createElement("tbody", null, groups.map(g => {
     const t = targetOf(g);
-    const prog = wk.days.reduce((a, day, di) => a + dayPlanVal(di, day, g), 0);
+    const fila = planes[g][wi];
+    const prog = sumaFila(fila);
+    const hay = sumaFila(puestos[g][wi]);
     const indG = receta.verFrac ? indWeek[g] || 0 : 0;
-    const rng = VOL_PRIORITY[t.priority] || {
-      min: 0,
-      max: 0
-    };
+    const rng = VOL_PRIORITY[t.priority];
     const cuenta = prog + indG;
     const ok = rng.max === 0 ? null : cuenta < rng.min ? 'under' : cuenta > rng.max ? 'over' : 'ok';
     const gap = ok === 'under' ? rng.min - cuenta : ok === 'over' ? cuenta - rng.max : 0;
+    // Abajo del rango a propósito: está en descarga, o llega en una semana que sigue
+    const llega = ok !== 'under' || !prog ? -1 : weeks.findIndex((w, i) => i > wi && !esSuave(fases[i]) && sumaFila(planes[g][i]) + indG >= rng.min);
+    const distinto = wk.days.some(day => { const k = sesDe(day); return !day.done && puestos[g][wi][k] > 0 && puestos[g][wi][k] !== fila[k]; });
     return /*#__PURE__*/React.createElement("tr", {
       key: g
     }, /*#__PURE__*/React.createElement("td", {
@@ -7661,6 +7622,7 @@ function DTDosificacionSupa({
         borderBottom: '1px solid ' + cbColors.zinc100,
         position: 'sticky',
         left: 0,
+        zIndex: 1,
         background: cbColors.cardBg
       }
     }, g), /*#__PURE__*/React.createElement("td", {
@@ -7670,6 +7632,7 @@ function DTDosificacionSupa({
       }
     }, /*#__PURE__*/React.createElement(Select, {
       value: t.priority,
+      'aria-label': 'Prioridad de ' + g,
       onChange: e => setPriority(g, e.target.value),
       options: Object.keys(VOL_PRIORITY),
       style: {
@@ -7683,23 +7646,20 @@ function DTDosificacionSupa({
         borderBottom: '1px solid ' + cbColors.zinc100,
         textAlign: 'center'
       }
-    }, /*#__PURE__*/React.createElement(NumInput, {
-      value: t.target,
-      onChange: e => setTarget(g, e.target.value),
-      style: {
-        width: 54,
-        padding: '5px 6px',
-        textAlign: 'center',
-        fontWeight: 700
-      }
-    }), VOL_PRIORITY[t.priority] && VOL_PRIORITY[t.priority].max > 0 ? /*#__PURE__*/React.createElement("div", {
+    }, /*#__PURE__*/React.createElement(CeldaSeries, {
+      valor: prog,
+      etiqueta: 'Objetivo de ' + g,
+      ancho: 54,
+      onEntrar: () => entrar(g),
+      onCambio: v => mover(g, wk.week, { total: v }, alcance)
+    }), rng.max > 0 ? /*#__PURE__*/React.createElement("div", {
       style: {
         fontSize: 10.5,
         color: cbColors.zinc400,
         marginTop: 3,
         fontWeight: 600
       }
-    }, "ref. ", VOL_PRIORITY[t.priority].min, "\u2013", VOL_PRIORITY[t.priority].max) : null, (() => {
+    }, "ref. ", rng.min, "\u2013", rng.max) : null, (() => {
       const et = efficiencyTier(prog + indG);
       return et ? /*#__PURE__*/React.createElement("div", {
         title: et.label,
@@ -7710,7 +7670,7 @@ function DTDosificacionSupa({
           cursor: 'default'
         }
       }, "efic. ", /*#__PURE__*/React.createElement("b", null, et.short)) : null;
-    })()), wk.days.map((day, di) => /*#__PURE__*/React.createElement("td", {
+    })()), wk.days.map(day => /*#__PURE__*/React.createElement("td", {
       key: day.id,
       style: {
         textAlign: 'center',
@@ -7718,30 +7678,33 @@ function DTDosificacionSupa({
         borderBottom: '1px solid ' + cbColors.zinc100
       }
     }, (() => {
-      const v = dayPlanVal(di, day, g);
+      const k = sesDe(day);
+      const v = fila[k] || 0;
       const al = sessionAlert(v);
-      return /*#__PURE__*/React.createElement(NumInput, {
-        value: v,
-        onChange: e => setDayPlan(di, g, e.target.value),
-        title: al ? al.label : undefined,
-        style: {
-          width: 40,
-          padding: '4px 2px',
-          textAlign: 'center',
-          fontSize: 12,
+      return /*#__PURE__*/React.createElement(CeldaSeries, {
+        valor: v,
+        etiqueta: g + ' en ' + day.name,
+        titulo: al ? al.label : undefined,
+        ancho: 42,
+        onEntrar: () => entrar(g),
+        onCambio: n => mover(g, wk.week, { di: k, v: n }, alcance),
+        estilo: {
+          padding: '5px 2px',
+          fontSize: 13,
           fontWeight: al ? 700 : 400,
-          background: al ? al.bg : undefined,
-          color: al ? al.fg : undefined
+          ...(al ? { background: al.bg, color: al.fg } : {})
         }
       });
     })())), /*#__PURE__*/React.createElement("td", {
+      title: hay ? distinto ? 'Los ejercicios no llevan las series de tu tabla' : undefined : prog ? 'Sin ejercicios todavía' : undefined,
       style: {
         textAlign: 'center',
         padding: '7px 8px',
         borderBottom: '1px solid ' + cbColors.zinc100,
-        fontWeight: 800
+        fontWeight: 800,
+        color: distinto ? cbColors.amber700 : hay ? undefined : cbColors.zinc400
       }
-    }, prog, indG ? /*#__PURE__*/React.createElement("div", { style: { fontSize: 12, fontWeight: 600, color: cbColors.zinc500, whiteSpace: 'nowrap' } }, '+ ' + indG + ' = ' + (prog + indG)) : null), /*#__PURE__*/React.createElement("td", {
+    }, hay || (indG ? 0 : '—'), distinto ? /*#__PURE__*/React.createElement("div", { style: { fontSize: 11, fontWeight: 700 } }, 'distinto') : null, indG ? /*#__PURE__*/React.createElement("div", { style: { fontSize: 12, fontWeight: 600, color: cbColors.zinc500, whiteSpace: 'nowrap' } }, '+ ' + indG + ' = ' + (hay + indG)) : null), /*#__PURE__*/React.createElement("td", {
       style: {
         textAlign: 'center',
         padding: '7px 12px',
@@ -7749,7 +7712,11 @@ function DTDosificacionSupa({
       }
     }, ok === 'ok' ? /*#__PURE__*/React.createElement(Badge, {
       tone: "success"
-    }, "En rango") : ok === 'under' ? /*#__PURE__*/React.createElement(Badge, {
+    }, "En rango") : ok === 'under' ? esSuave(fases[wi]) && prog ? /*#__PURE__*/React.createElement(Badge, {
+      tone: "neutral"
+    }, "Descarga") : llega > 0 ? /*#__PURE__*/React.createElement(Badge, {
+      tone: "neutral"
+    }, "Llega en S", weeks[llega]) : /*#__PURE__*/React.createElement(Badge, {
       tone: "warning"
     }, "\u25BC faltan ", gap) : ok === 'over' ? /*#__PURE__*/React.createElement(Badge, {
       tone: "accent"
@@ -7771,9 +7738,10 @@ function DTDosificacionSupa({
   }, "TOTAL SEMANA ", week), /*#__PURE__*/React.createElement("td", null), /*#__PURE__*/React.createElement("td", {
     style: {
       textAlign: 'center',
-      padding: '10px 8px'
+      padding: '10px 8px',
+      color: cbColors.emerald700
     }
-  }, baseTarget), wk.days.map((day, di) => /*#__PURE__*/React.createElement("td", {
+  }, weekTotal[wk.week]), wk.days.map(day => /*#__PURE__*/React.createElement("td", {
     key: day.id,
     style: {
       textAlign: 'center',
@@ -7781,20 +7749,19 @@ function DTDosificacionSupa({
       color: cbColors.emerald700,
       fontWeight: 800
     }
-  }, dayCol(di, day))), /*#__PURE__*/React.createElement("td", {
+  }, groups.reduce((a, g) => a + (planes[g][wi][sesDe(day)] || 0), 0))), /*#__PURE__*/React.createElement("td", {
     style: {
       textAlign: 'center',
-      padding: '10px 8px',
-      color: cbColors.emerald700,
-      fontWeight: 800
+      padding: '10px 8px'
     }
-  }, wk.days.reduce((a, day, di) => a + dayCol(di, day), 0)), /*#__PURE__*/React.createElement("td", null))))))), /*#__PURE__*/React.createElement("div", {
+  }, groups.reduce((a, g) => a + sumaFila(puestos[g][wi]), 0) || '—'), /*#__PURE__*/React.createElement("td", null))))))), /*#__PURE__*/React.createElement("div", {
     style: {
-      fontSize: 12,
+      fontSize: 12.5,
+      lineHeight: 1.55,
       color: cbColors.zinc500,
       padding: '0 4px'
     }
-  }, "Renglones = grupos musculares; columnas = las sesiones de tu split (c\xE1mbialo en ", /*#__PURE__*/React.createElement("b", null, "Split diario"), " arriba). El total por d\xEDa (fila inferior) refleja tu plan. Escribe las series por sesi\xF3n en cada celda; la columna PROG. y el estado se calculan del plan. Luego eliges los ejercicios en la pesta\xF1a ", /*#__PURE__*/React.createElement("b", null, "Programa"), "."), /*#__PURE__*/React.createElement("div", {
+  }, /*#__PURE__*/React.createElement("b", null, "Objetivo"), " es la suma de los d\xEDas de esa semana: si lo cambias, se reparte en sus d\xEDas; si cambias un d\xEDa, se suma solo. Es el mismo n\xFAmero que ves en ", /*#__PURE__*/React.createElement("b", null, "Prioridades y volumen"), ". ", /*#__PURE__*/React.createElement("b", null, "En ejercicios"), " es lo que ya llevan los ejercicios, que es lo que ve tu cliente. Las columnas son las sesiones de tu split (c\xE1mbialo en ", /*#__PURE__*/React.createElement("b", null, "Split diario"), " arriba)."), /*#__PURE__*/React.createElement("div", {
     style: {
       display: 'flex',
       gap: 14,
@@ -7975,15 +7942,15 @@ function DTDosificacionSupa({
         textAlign: 'center',
         padding: '4px 3px'
       }
-    }, /*#__PURE__*/React.createElement(NumInput, {
-      value: tgt,
-      onChange: e => setWeekTarget(w, e.target.value),
-      style: {
-        width: 42,
+    }, /*#__PURE__*/React.createElement(CeldaSeries, {
+      valor: tgt,
+      etiqueta: 'Objetivo total de la semana ' + w,
+      ancho: 42,
+      max: 400,
+      onCambio: v => setWeekTarget(w, v),
+      estilo: {
         padding: '4px 2px',
-        textAlign: 'center',
-        fontSize: 11.5,
-        fontWeight: 700
+        fontSize: 12
       }
     }), /*#__PURE__*/React.createElement("div", {
       style: {
@@ -8000,61 +7967,27 @@ function DTDosificacionSupa({
     }
   }, "Cada celda = series de ese grupo esa semana \u2014 haz ", /*#__PURE__*/React.createElement("b", null, "clic en una celda"), " para repartirlas entre los d\xEDas de esa semana. Edita el ", /*#__PURE__*/React.createElement("b", null, "Objetivo/sem"), " a mano para comparar contra lo programado. Pasa el cursor sobre una celda para ver su eficiencia volum\xE9trica (Pelland et al. 2026).")) : null, perfVolTable, perfSection));
   const editCellModal = editCell ? (() => {
+    const h = React.createElement;
     const wkObj = program.weeks.find(x => x.week === editCell.w);
     if (!wkObj) return null;
-    const g = editCell.g;
-    const total = wkObj.days.reduce((a, day, di) => a + dayPlanValAtWeek(editCell.w, di, day, g), 0);
-    return /*#__PURE__*/React.createElement(Modal, {
+    const g = editCell.g, i = semanaDe(editCell.w), paso = i < hoyI;
+    const fila = { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 };
+    return h(Modal, {
       title: g + ' \u2014 Semana ' + editCell.w,
       onClose: () => setEditCell(null),
       width: 420,
-      footer: /*#__PURE__*/React.createElement(Btn, {
+      footer: h(Btn, {
         onClick: () => setEditCell(null)
       }, 'Cerrar')
-    }, /*#__PURE__*/React.createElement("div", {
-      style: {
-        display: 'flex',
-        flexDirection: 'column',
-        gap: 10
-      }
-    }, /*#__PURE__*/React.createElement("p", {
-      style: {
-        fontSize: 12.5,
-        color: cbColors.zinc500,
-        margin: 0
-      }
-    }, "Reparte manualmente las series de ", /*#__PURE__*/React.createElement("b", null, g), " entre los d\xEDas de la Semana ", editCell.w, "."), wkObj.days.map((day, di) => /*#__PURE__*/React.createElement("div", {
-      key: day.id,
-      style: {
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'space-between',
-        gap: 10
-      }
-    }, /*#__PURE__*/React.createElement("span", {
-      style: {
-        fontSize: 13,
-        fontWeight: 600
-      }
-    }, day.name), /*#__PURE__*/React.createElement(NumInput, {
-      value: dayPlanValAtWeek(editCell.w, di, day, g),
-      onChange: e => setDayPlanAtWeek(editCell.w, di, g, e.target.value),
-      style: {
-        width: 60,
-        padding: '5px 6px',
-        textAlign: 'center',
-        fontWeight: 700
-      }
-    }))), /*#__PURE__*/React.createElement("div", {
-      style: {
-        borderTop: '1px solid ' + cbColors.zinc100,
-        paddingTop: 8,
-        marginTop: 4,
-        display: 'flex',
-        justifyContent: 'space-between',
-        fontWeight: 800
-      }
-    }, /*#__PURE__*/React.createElement("span", null, "Total"), /*#__PURE__*/React.createElement("span", null, total))));
+    }, h("div", { style: { display: 'flex', flexDirection: 'column', gap: 10 } }, wkObj.days.map(day => h("div", { key: day.id, style: fila }, h("span", { style: { fontSize: 13.5, fontWeight: 600 } }, day.name), h(CeldaSeries, {
+      valor: planes[g][i][sesDe(day)] || 0, etiqueta: g + ' en ' + day.name + ', semana ' + editCell.w, ancho: 60,
+      onEntrar: () => entrar(g), onCambio: n => mover(g, editCell.w, { di: sesDe(day), v: n }, alcanceCelda)
+    }))), h("div", { style: { ...fila, borderTop: '1px solid ' + cbColors.zinc100, paddingTop: 10, fontWeight: 800 } }, h("span", null, 'Total de la semana'), h(CeldaSeries, {
+      valor: sumaFila(planes[g][i]), etiqueta: 'Total de ' + g + ', semana ' + editCell.w, ancho: 60,
+      onEntrar: () => entrar(g), onCambio: n => mover(g, editCell.w, { total: n }, alcanceCelda)
+    })), h("label", { style: { ...fila, flexWrap: 'wrap', fontSize: 13.5, marginTop: 6 } }, 'Se aplica a', h(Select, {
+      value: paso ? 'semana' : alcanceCelda, 'aria-label': 'A qué semanas se aplica', onChange: e => setAlcanceCelda(e.target.value), options: (paso ? ['semana'] : ['semana', 'adelante']).map(k => [k, ALCANCE_LABEL[k]]), style: { width: 235, maxWidth: '100%', minHeight: 44 }
+    })), h("div", { style: { fontSize: 13, lineHeight: 1.5, color: cbColors.zinc500 } }, 'Semanas 1 a ' + weeks.length + ': ' + planes[g].map(sumaFila).join(', ') + '.')));
   })() : null;
   const cloneConfirmModal = confirmClone ? /*#__PURE__*/React.createElement(Modal, {
     title: 'Clonar a las semanas siguientes',
@@ -8074,16 +8007,16 @@ function DTDosificacionSupa({
     }
   }, "Vas a clonar el reparto de series de la Semana ", week, " (tal cual, incluyendo los grupos en 0) hacia todas las semanas siguientes. Esto reemplaza lo que ya tengan esas semanas. El incremento de volumen semana a semana lo haces despu\xE9s a mano, desde la vista “Por semana”.")) : null;
   return /*#__PURE__*/React.createElement(React.Fragment, null, program.goal === 'rendimiento' ? null : React.createElement(AvisoFase, { program, curWeek, onProponer: f => { setFasesIni(f); setFasesOpen(true); } }), mainContent, program.goal === 'rendimiento' ? null : React.createElement(PorcionesSemana, { week: program.weeks.find(w => w.week === week) || program.weeks[0] }), editCellModal, cloneConfirmModal, fasesOpen ? /*#__PURE__*/React.createElement(VolumenFasesModal, {
-    program, coachId, groups, curWeek, targetOf, dayVal: dayPlanValAtWeek, fasesIni, conDeporte: verCompetencias,
+    program, coachId, groups, curWeek, week, targetOf, fasesIni, conDeporte: verCompetencias, antes: () => cbPlanCola,
+    planDe: g => planes[g], tienePlan: g => Object.values(data.dayPlan).some(x => x[g] != null),
     onClose: () => { setFasesOpen(false); setFasesIni(null); },
-    onApplied: () => {
+    onApplied: conSeries => {
       setFasesOpen(false);
       setFasesIni(null);
-      window.CBS.getDosificacionData(program.id).then(d => {
-        setData(d);
-        // Cambió la fase a mitad del programa: lo que sigue es llevarlo a los ejercicios ya puestos
-        if (fasesIni) { rirIni.current = true; setPassOpen(true); }
-        if (guia && Object.values(d.dayPlan).some(x => Object.values(x).some(n => n > 0))) setGenOpen(true);
+      setMovido(null);
+      P.cargar().then(d => {
+        // Lo que sigue: poner los ejercicios si el programa es nuevo, o llevarles las series si ya están puestos
+        if (fasesIni) { rirIni.current = true; setPassOpen(true); } else if (guia && Object.values(d.dayPlan).some(x => Object.values(x).some(n => n > 0))) setGenOpen(true);else if (conSeries && seriesPorPasar(program, groups, curWeek, d.dayPlan).difieren.length) setPassOpen(true);
       });
       onChanged();
     }
@@ -8096,15 +8029,26 @@ function DTDosificacionSupa({
     onApplied: () => {
       setGenOpen(false);
       setReceta(leerReceta());
+      P.cargar(); // el generador baja directas donde ya cuentan las indirectas
       onChanged();
       if (guia) onListo();
     }
   }) : null, passOpen ? /*#__PURE__*/React.createElement(PasarSeriesModal, {
     program, groups, curWeek, dayPlan: data.dayPlan, rirIni: rirIni.current,
-    onClose: () => setPassOpen(false),
-    onApplied: () => {
+    onClose: () => { setPassOpen(false); rirIni.current = false; },
+    onApplied: x => {
       setPassOpen(false);
+      rirIni.current = false;
+      setPasado(x);
       onChanged();
+    },
+    // Los ejercicios mandan: la tabla toma sus series
+    onAlReves: xs => {
+      const nuevos = {};
+      xs.forEach(x => { nuevos[x.g] = (nuevos[x.g] || planes[x.g]).map((f, i) => i === x.wi ? f.map((v, k) => k === sesDe(x.day) ? x.suma : v) : f); });
+      P.poner({ planes: nuevos });
+      setMovido(null);
+      setPassOpen(false);
     }
   }) : null);
 }
@@ -8189,95 +8133,207 @@ function SeriesNoTradicionales({ week }) {
   return h("details", { style: { marginBottom: 12, fontSize: 13.5 } }, h("summary", { style: { cursor: 'pointer', minHeight: 44, padding: '12px 0', fontWeight: 600, color: pasa ? cbColors.amber700 : undefined } }, 'Series no tradicionales: ' + n + ' de ' + total + ' (' + pct + '%)' + (pasa ? ', arriba de ' + TOPE_NO_TRADICIONALES + '%' : '') + '. Ver cuándo usar cada una'), h("div", { style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(250px, 1fr))', gap: 8 } }, Object.values(TECNICAS).map(t => h("div", { key: t.label, style: { border: '1px solid ' + cbColors.zinc200, borderRadius: 12, padding: 12, background: cbColors.cardBg, fontSize: 13, lineHeight: 1.5 } }, h("div", { style: { fontWeight: 700, fontSize: 14 } }, t.label), h("div", null, t.para), h("div", { style: { color: cbColors.zinc600 } }, 'Fase: ' + t.fases.map(f => FASE_CORTA[f].toLowerCase()).join(' o ') + '. ' + (t.tipo === 'A' ? 'Aislados' : 'Multiarticulares') + ', carga ' + t.cargas.join(' o ') + '.'), h("div", { style: { color: cbColors.zinc600 } }, t.cuidado), h("div", { style: { color: cbColors.zinc500 } }, 'Estudios: ' + t.estudios[0] + ' ', enlacesPubMed(t.estudios[1]), '.')))), h("div", { style: { fontSize: 12.5, color: cbColors.zinc500, lineHeight: 1.5, marginTop: 8 } }, 'Fase, tipo de ejercicio y tope de ' + TOPE_NO_TRADICIONALES + '% son criterio práctico de tu material. No hallé estudios que comparen usarlas en acumulación contra mantenimiento. En conjunto no hacen crecer más que las series normales (', enlacesPubMed([['Tsartsapakis 2026', '10.3390/jfmk11010080']]), '); sirven sobre todo para ahorrar tiempo.'));
 }
 
-/* ── Propuesta de volumen por fases: calcula y enseña; solo escribe al tocar "Aplicar" y nunca toca
-   ejercicios, registros ni semanas que ya pasaron. ── */
-function VolumenFasesModal({ program, coachId, groups, curWeek, targetOf, dayVal, onClose, onApplied, fasesIni, conDeporte }) {
+/* ── Una casilla de series. Se escribe o se usan las flechas del teclado; vacía no cambia nada. Recibe en onCambio el número
+   ya completo, y `onEntrar` avisa que se empieza a escribir (para calcular siempre desde lo que había antes). ── */
+function CeldaSeries({ valor, etiqueta, ancho = 44, max = 60, titulo, onCambio, onEntrar, estilo }) {
+  const [txt, setTxt] = React.useState(null);
+  return React.createElement("input", {
+    type: 'number', inputMode: 'numeric', min: 0, max, className: 'cb-sin-flechas', 'aria-label': etiqueta, title: titulo, value: txt != null ? txt : valor,
+    onFocus: e => { setTxt(String(valor)); if (onEntrar) onEntrar(); e.target.select(); },
+    onChange: e => { setTxt(e.target.value); const n = parseInt(e.target.value); if (n >= 0 && n <= max && n !== valor) onCambio(n); },
+    onBlur: () => setTxt(null), onWheel: e => e.currentTarget.blur(), onKeyDown: e => { if (e.key === 'Enter') e.currentTarget.blur(); },
+    style: { ...getInputStyle(), width: ancho, padding: '7px 2px', textAlign: 'center', fontWeight: 700, ...estilo }
+  });
+}
+/* ── Series con − y +, o escritas. Vacío no cambia nada. ── */
+function ContadorSeries({ valor, min = 0, etiqueta, onCambio, sobreColor }) {
   const h = React.createElement;
-  const names = program.weeks[0].days.map(d => d.name);
-  const sport = program.weeks[0].days.map(d => d.sessionType === 'deporte');
-  const [fases, setFases] = React.useState(() => {
-    if (fasesIni) return fasesIni;
-    const sug = fasesSugeridas(program.weeks.length, showsPerfTools(program));
-    return program.weeks.every(w => w.phase) ? program.weeks.map(w => w.phase) : sug;
-  });
-  const [deload, setDeload] = React.useState(DELOAD_PCT_DEFAULT);
-  const [busy, setBusy] = React.useState(false);
-  const [err, setErr] = React.useState('');
-  const rowFor = (g, priority) => ({ priority, ...VOL_FASES_DEFAULT[priority], max: VOL_PRIORITY[priority].max });
-  const [rows, setRows] = React.useState(() => {
-    const out = {};
+  const [txt, setTxt] = React.useState(null);
+  const btn = (s, n, que) => h("button", {
+    type: 'button', 'aria-label': que + ': ' + etiqueta, disabled: n < min, onClick: () => onCambio(n),
+    style: { width: 40, height: 40, flexShrink: 0, border: 'none', borderRadius: 10, background: sobreColor ? 'rgba(255,255,255,.2)' : cbColors.zinc100, color: sobreColor ? '#fff' : cbColors.zinc900, opacity: n < min ? .4 : 1, fontFamily: 'inherit', fontSize: 20, fontWeight: 700, lineHeight: 1, cursor: n < min ? 'default' : 'pointer' }
+  }, s);
+  return h("div", { role: 'group', 'aria-label': etiqueta, style: { display: 'flex', alignItems: 'center', gap: 4 } }, btn('−', valor - 1, 'Una menos'), h("input", {
+    type: 'number', inputMode: 'numeric', className: 'cb-sin-flechas', min, 'aria-label': etiqueta, value: txt != null ? txt : valor,
+    onFocus: e => { setTxt(String(valor)); e.target.select(); },
+    onChange: e => { setTxt(e.target.value); const n = parseInt(e.target.value); if (n >= min && n <= 60) onCambio(n); },
+    onBlur: () => setTxt(null), onWheel: e => e.currentTarget.blur(), onKeyDown: e => { if (e.key === 'Enter') e.currentTarget.blur(); },
+    style: { flex: 1, width: 40, minWidth: 0, height: 40, boxSizing: 'border-box', textAlign: 'center', border: '1px solid ' + (sobreColor ? 'rgba(255,255,255,.45)' : cbColors.zinc200), borderRadius: 10, background: sobreColor ? 'transparent' : cbColors.inputBg, color: sobreColor ? '#fff' : cbColors.zinc900, fontFamily: 'inherit', fontSize: 16, fontWeight: 700 }
+  }), btn('+', valor + 1, 'Una más'));
+}
+/* Compara el plan con los ejercicios puestos, de la semana actual en adelante y en sesiones sin registrar. `suma` = lo que
+   llevan hoy los ejercicios; `next` = cómo quedaría cada uno para sumar lo planeado. */
+const seriesPorPasar = (program, groups, curWeek, dayPlan) => {
+  const r = { iguales: [], difieren: [], faltan: [], sobran: [] };
+  program.weeks.forEach((w, wi) => w.week < curWeek || w.days.forEach(day => {
+    if (day.done || dayShowsPerf(program, day)) return;
+    const pl = dayPlan[w.week + '-' + day.dayIndex] || {};
     groups.forEach(g => {
-      const used = names.map((_, di) => di).filter(di => program.weeks.some(w => w.days[di] && dayVal(w.week, di, w.days[di], g) > 0));
-      out[g] = { ...rowFor(g, targetOf(g).priority), days: used.length ? used : diasSugeridos(g, names).filter(di => !sport[di]) };
+      if (pl[g] == null) return;
+      const exs = sinCalentar(day).filter(dx => dx.group === g);
+      const x = { g, week: w.week, wi, day, exs, plan: pl[g], suma: exs.reduce((a, dx) => a + (dx.sets || 0), 0) };
+      if (!exs.length) { if (x.plan) r.faltan.push(x); return; }
+      if (!x.plan) return r.sobran.push(x);
+      x.next = ajustarSeries(exs.map(dx => dx.sets || 1), x.plan);
+      (x.suma === x.plan ? r.iguales : r.difieren).push(x);
     });
-    return out;
+  }));
+  return r;
+};
+// [1, 2, 3, 5] -> "S1 a S3 y S5"
+const semanasTexto = ws => {
+  const t = [];
+  [...new Set(ws)].sort((a, b) => a - b).forEach(w => { const u = t[t.length - 1]; if (u && u[1] === w - 1) u[1] = w;else t.push([w, w]); });
+  return t.map(([a, b]) => a === b ? 'S' + a : 'S' + a + (b === a + 1 ? ' y S' : ' a S') + b).join(', ').replace(/, ([^,]*)$/, ' y $1');
+};
+/* ── El orden para armar un programa: qué ya está, qué sigue y el botón de cada paso. ── */
+function PasosPrograma({ prioridades, semana, series, puestos, comp, onPrioridades, onGenerar, onPasar, onPrograma }) {
+  const h = React.createElement;
+  const faltan = [...new Set(comp.faltan.map(x => x.g))];
+  const cambian = new Set(comp.difieren.flatMap(x => x.exs.filter((dx, k) => x.next[k] !== dx.sets).map(dx => x.day.dayIndex + '|' + dx.exerciseId))).size;
+  const pasos = [{
+    t: 'Prioridades y volumen', ok: prioridades > 0 && series > 0,
+    d: prioridades && series ? prioridades + (prioridades === 1 ? ' músculo' : ' músculos') + ' con prioridad y ' + series + ' series en la semana ' + semana + '. Aquí cambias con cuántas arranca cada uno.' : 'Eliges qué músculos van primero y con cuántas series arranca cada uno. La tabla se llena sola.',
+    b: [['Prioridades y volumen', onPrioridades]]
+  }, {
+    t: 'Ejercicios', ok: puestos && !faltan.length && !comp.difieren.length,
+    d: !puestos ? 'La app los propone según tu plan y tú los revisas antes de ponerlos.' : [cambian ? (cambian === 1 ? '1 ejercicio lleva' : cambian + ' ejercicios llevan') + ' otras series que tu plan.' : '', faltan.length ? 'Sin ejercicios: ' + enLista(faltan) + '.' : ''].filter(Boolean).join(' ') || 'Los ejercicios llevan las series de tu plan.',
+    b: cambian || comp.difieren.length ? [['Pasar series a los ejercicios', onPasar], ['Generar programa', onGenerar]] : [['Generar programa', onGenerar], ...(puestos ? [['Pasar series a los ejercicios', onPasar]] : [])]
+  }, { t: 'Ajustes finos', d: 'Cambias un ejercicio, sus series o su peso, y lo que ajustes ahí también cambia aquí.', b: [['Ir a Programa', onPrograma]] }];
+  const sigue = pasos.findIndex(p => !p.ok);
+  return h(Card, { pad: 16 }, h("div", { style: { fontSize: 16, fontWeight: 700, marginBottom: 10 } }, 'Así se arma el programa'), h("ol", { style: { listStyle: 'none', margin: 0, padding: 0, display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: 12 } }, pasos.map((p, i) => h("li", {
+    key: p.t, 'aria-current': i === sigue ? 'step' : undefined,
+    style: { display: 'flex', flexDirection: 'column', gap: 6, border: (i === sigue ? '2px solid ' + cbColors.sel : '1px solid ' + cbColors.zinc200), borderRadius: 12, padding: i === sigue ? 11 : 12 }
+  }, h("div", { style: { display: 'flex', alignItems: 'center', gap: 8, fontSize: 14.5, fontWeight: 700 } }, h("span", { 'aria-hidden': true, style: { width: 24, height: 24, flexShrink: 0, borderRadius: '50%', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', fontSize: 13, background: p.ok ? cbColors.ok50 : i === sigue ? cbColors.sel : cbColors.zinc100, color: p.ok ? cbColors.ok700 : i === sigue ? '#fff' : cbColors.zinc600 } }, p.ok ? '✓' : i + 1), p.t, p.ok ? h("span", { style: { fontSize: 12.5, fontWeight: 600, color: cbColors.ok700 } }, 'Listo') : i === sigue ? h("span", { style: { fontSize: 12.5, fontWeight: 600, color: cbColors.zinc600 } }, 'Sigue este') : null), h("div", { style: { flex: 1, fontSize: 13, lineHeight: 1.5, color: cbColors.zinc600 } }, p.d), h("div", { style: { display: 'flex', flexWrap: 'wrap', gap: 8 } }, p.b.map(([txt, f], k) => h(Btn, { key: txt, size: 'sm', variant: i === sigue && !k ? undefined : 'outline', onClick: f, style: { minHeight: 40, whiteSpace: 'normal' } }, txt)))))), h("div", { style: { fontSize: 13, lineHeight: 1.5, color: cbColors.zinc600, marginTop: 10 } }, 'La tabla de abajo es este mismo plan, semana por semana. No hace falta llenarla: úsala para revisar, o para cambiar un solo día o una sola semana.'));
+}
+/* ── Prioridades y volumen. Abre con las MISMAS series que tiene la tabla de Dosificación y solo cambia lo que el coach
+   mueve; lo demás se queda como está. Escribe al tocar "Aplicar al plan" y nunca toca ejercicios, registros ni semanas
+   que ya pasaron. ── */
+function VolumenFasesModal({ program, coachId, groups, curWeek, week, targetOf, planDe, tienePlan, antes, onClose, onApplied, fasesIni, conDeporte }) {
+  const h = React.createElement;
+  const [ses] = React.useState(() => sesionesDe(program));
+  const [base] = React.useState(() => Object.fromEntries(groups.map(g => [g, planDe(g)]))); // lo que dice la tabla
+  const names = ses.map(s => s.name);
+  const hoy = Math.max(0, program.weeks.findIndex(w => w.week >= curWeek));
+  const future = program.weeks.map((w, i) => i).filter(i => i >= hoy);
+  const fasesHoy = program.weeks.map(w => w.phase || '');
+  const { vacio, semanaIni, opciones, arranqueDe, conFormula, conInicio, conPrioridad, conDias, inicial } = reglasDelPlan({ groups, ses, base, hoy });
+  const enOrden = l => l.slice().sort((a, b) => ORDEN_PRIORIDAD.indexOf(a.k) - ORDEN_PRIORIDAD.indexOf(b.k));
+  const [b, setB] = React.useState(() => {
+    const e = inicial(fasesIni || (fasesHoy.every(Boolean) ? fasesHoy : fasesSugeridas(program.weeks.length, showsPerfTools(program))), fasesHoy, g => targetOf(g).priority);
+    // Con prioridad y sin nada planeado todavía: se propone. Si el coach lo dejó en 0 en la tabla, se respeta.
+    enOrden(groups.map(g => ({ g, k: e.rows[g].priority }))).forEach(({ g, k }) => { if (k !== '—' && vacio(base[g]) && !tienePlan(g)) e.rows[g] = conPrioridad(e, g, k); });
+    // Cambio de fase a mitad del programa: parte de las series que lleva hoy. Mantenimiento las conserva, descarga las baja y
+    // el siguiente bloque sí empieza de nuevo.
+    if (fasesIni) groups.forEach(g => {
+      const r = e.rows[g], lleva = sumaFila(r.m[hoy]);
+      if (!lleva) return;
+      const prog = progresionDesde(fasesIni, 0, sumaFila(r.m[0]) || lleva, r);
+      const bloque = bloquesDe(fasesIni);
+      const m = r.m.slice();
+      future.filter(i => i > hoy && !esSuave(fasesIni[i])).forEach(i => { m[i] = moverSeries(r.m[i], bloque[i] === bloque[hoy] ? lleva : prog[i], r.days); });
+      future.filter(i => i > hoy && esSuave(fasesIni[i])).forEach(i => { m[i] = filaDescarga(m[normalAntes(fasesIni, i)] || m[hoy], r.m[i], e); });
+      e.rows[g] = { ...r, m, ref: m };
+    });
+    return e;
   });
-  const set = (g, patch) => setRows({ ...rows, [g]: { ...rows[g], ...patch } });
-  // Asigna varias prioridades de una vez. Un músculo que ya la tenía conserva sus ajustes a mano.
-  const [undo, setUndo] = React.useState(null);
-  const [types, setTypes] = React.useState(() => names.map((n, i) => sport[i] ? 'deporte' : tipoDeDia(n)));
-  const [split, setSplit] = React.useState(false); // el coach ya eligió división: la app reparte los días
-  const [rename, setRename] = React.useState(false);
-  const [cap, setCapState] = React.useState(() => { try { return parseInt(localStorage.getItem('cb_tope_series_dia')) || 8; } catch (e) { return 8; } });
-  const setCap = v => { setCapState(v); try { if (v) localStorage.setItem('cb_tope_series_dia', v); } catch (e) {} };
-  const snapshot = () => setUndo({ rows, types, split });
-  // Reparte por tipo de día; un músculo que el coach movió a mano se queda donde lo puso.
-  const spread = (next, ty) => {
-    const peak = {};
-    groups.forEach(g => { peak[g] = Math.max(...seriesPorFase(fases, next[g], deload)); });
-    const d = diasPorDivision(ty, groups, g => next[g].priority, peak);
-    groups.forEach(g => { if (!next[g].manual) next[g] = { ...next[g], days: d[g] }; });
-    return next;
-  };
+  const [hist, setHist] = React.useState([]);
+  const llave = React.useRef(null); // varios toques seguidos al mismo control se deshacen juntos
+  const cambiar = (patch, k) => { if (!k || k !== llave.current) setHist(l => [...l.slice(-29), b]); llave.current = k || null; setB({ ...b, ...patch }); };
+  const deshacer = () => { llave.current = null; setB(hist[hist.length - 1]); setHist(hist.slice(0, -1)); };
+  const ponerFila = (g, r, k) => cambiar({ rows: { ...b.rows, [g]: r } }, k);
+  const conVarios = (lista, f) => cambiar({ rows: { ...b.rows, ...Object.fromEntries(lista.map(g => [g, f(b.rows[g])])) } });
+  const { rows, fases, types, split, rename } = b;
+  const i0 = semanaIni(b);
+  const plan = Object.fromEntries(groups.map(g => [g, rows[g].m.map(sumaFila)]));
+  const active = groups.filter(g => rows[g].start > 0 || plan[g].slice(hoy).some(Boolean));
   const assign = map => {
-    const next = { ...rows };
-    groups.forEach(g => { if (map[g] && map[g] !== rows[g].priority) next[g] = { ...rows[g], ...rowFor(g, map[g]) }; });
-    snapshot();
-    setRows(split ? spread(next, types) : next);
+    const e = { ...b, rows: { ...rows } };
+    enOrden(groups.filter(g => map[g] && map[g] !== rows[g].priority).map(g => ({ g, k: map[g] }))).forEach(({ g, k }) => { e.rows[g] = conPrioridad(e, g, k); });
+    cambiar({ rows: e.rows });
+  };
+  // Con cuántas series arranca una prioridad: mueve a sus músculos que llevan ese mismo número; los que ajustó aparte se quedan.
+  const ponerArranque = (k, v, todos) => {
+    const era = arranqueDe(b, k);
+    const suyos = groups.filter(g => rows[g].priority === k);
+    const e = { ...b, rows: { ...rows } };
+    suyos.filter(g => todos || rows[g].start === era || suyos.every(x => !rows[x].start)).forEach(g => { e.rows[g] = conInicio(e, g, v); });
+    cambiar({ rows: e.rows, arr: { ...b.arr, [k]: v } }, todos ? null : 'arranque ' + k);
   };
   const chooseTypes = ty => {
-    const next = {};
-    groups.forEach(g => { next[g] = { ...rows[g], manual: false }; });
-    snapshot();
-    setTypes(ty);
-    setSplit(true);
-    setRows(spread(next, ty));
+    const pico = Object.fromEntries(groups.map(g => [g, rows[g].priority === '—' ? 0 : Math.max(rows[g].start, ...plan[g].slice(hoy))]));
+    const dias = diasPorDivision(ty, groups, g => rows[g].priority, pico);
+    const e = { ...b, types: ty, split: true };
+    cambiar({ types: ty, split: true, rows: Object.fromEntries(groups.map(g => [g, pico[g] ? conDias(e, rows[g], dias[g], false) : rows[g]])) });
   };
-  const setDays = (g, days) => set(g, { days: days.sort((a, b) => a - b), manual: true });
+  // Un músculo que sigue sus fases se vuelve a calcular; en uno ajustado a mano solo cambia esa semana.
+  const cambiarFase = (i, f) => {
+    const e = { ...b, fases: fases.map((x, k) => k === i ? f : x) };
+    const j = normalAntes(e.fases, i);
+    cambiar({ fases: e.fases, rows: Object.fromEntries(groups.map(g => {
+      const r = rows[g];
+      if (r.start && r.days.length && sigueFases(r.m, i0, opciones(b, r))) return [g, conFormula(e, r)];
+      if (j < 0 || esSuave(fases[i]) === esSuave(f) || !plan[g][i]) return [g, r];
+      const m = r.m.map((x, k) => k !== i ? x : esSuave(f) ? filaDescarga(r.m[j], x, b) : moverSeries(x, plan[g][j]));
+      return [g, { ...r, m, ref: m, start: sumaFila(m[semanaIni(e)]) }];
+    })) });
+  };
+  const ponerDescarga = patch => {
+    const o = { pct: b.pct, min: b.min, ...patch };
+    if (patch.min) try { localStorage.setItem('cb_min_descarga', patch.min); } catch (e) {}
+    const otra = m => m.map((f, i) => i >= hoy && esSuave(fases[i]) && sumaFila(f) && normalAntes(fases, i) >= 0 ? filaDescarga(m[normalAntes(fases, i)], f, o) : f);
+    cambiar({ ...patch, rows: Object.fromEntries(groups.map(g => [g, { ...rows[g], m: otra(rows[g].m), ref: otra(rows[g].ref) }])) });
+  };
+  const [verI, setVerI] = React.useState(() => Math.max(hoy, program.weeks.findIndex(w => w.week === week)));
   const [detail, setDetail] = React.useState(window.innerWidth >= 900);
+  const [cap, setCapState] = React.useState(() => { try { return parseInt(localStorage.getItem('cb_tope_series_dia')) || 8; } catch (e) { return 8; } });
+  const setCap = v => { setCapState(v); try { if (v) localStorage.setItem('cb_tope_series_dia', v); } catch (e) {} };
+  const [busy, setBusy] = React.useState(false);
+  const [err, setErr] = React.useState('');
+  // Qué cambia contra la tabla
+  const cambiaEn = (g, i) => i >= hoy && rows[g].m[i].some((v, k) => v !== base[g][i][k]);
+  const movidos = groups.filter(g => future.some(i => cambiaEn(g, i)));
   const changed = groups.filter(g => rows[g].priority !== targetOf(g).priority);
+  const semanas = future.filter(i => fases[i] !== fasesHoy[i] || movidos.some(g => cambiaEn(g, i)));
+  const hayCambios = !!(movidos.length || changed.length || semanas.length || split && rename);
   const savePriorities = async () => {
     const res = await Promise.all(changed.map(g => {
       const pr = rows[g].priority;
-      return window.CBS.setVolumeTarget(program.id, program.patient_id, coachId, g, { priority: pr, min_sets: VOL_PRIORITY[pr].min, max_sets: VOL_PRIORITY[pr].max, target_sets: VOL_PRIORITY[pr].min });
+      return window.CBS.setVolumeTarget(program.id, program.patient_id, coachId, g, { priority: pr, min_sets: VOL_PRIORITY[pr].min, max_sets: VOL_PRIORITY[pr].max, target_sets: rows[g].start });
     }));
     return res.find(r => r.error) || { error: null };
   };
   const onlyPriorities = async () => {
     setBusy(true);
     setErr('');
+    await antes();
     const res = await savePriorities();
     setBusy(false);
     if (res.error) setErr('No se guardó completo: ' + res.error + '. Puedes volver a intentarlo.');else onApplied();
   };
-  const plan = {};
-  groups.forEach(g => {
-    plan[g] = seriesPorFase(fases, rows[g], deload);
-    if (!fasesIni) return;
-    // Cambio de fase a mitad del programa: se parte de las series que lleva hoy, no de los valores iniciales.
-    // Mantenimiento las conserva y descarga las baja; el siguiente bloque sí empieza de nuevo.
-    const suma = i => program.weeks[i].days.reduce((n, d, di) => n + dayVal(program.weeks[i].week, di, d, g), 0);
-    const hoy = Math.max(0, program.weeks.findIndex(w => w.week === curWeek));
-    let otro = false;
-    plan[g] = plan[g].map((v, i) => {
-      if (i <= hoy) return suma(i);
-      otro = otro || fases[i] === 'introduccion';
-      return otro ? v : fases[i] === 'descarga' ? Math.min(suma(hoy), Math.max(1, Math.round(suma(hoy) * (1 - deload / 100)))) : suma(hoy);
-    });
-  });
-  const active = groups.filter(g => rows[g].start > 0);
+  const apply = async () => {
+    setBusy(true);
+    setErr('');
+    await antes(); // primero termina de guardarse lo que escribió en la tabla
+    const cells = movidos.flatMap(g => future.filter(i => cambiaEn(g, i)).flatMap(i => ses.map((s, k) => ({ program_id: program.id, patient_id: program.patient_id, coach_id: coachId, week_number: program.weeks[i].week, day_index: s.k, muscle_group: g, sets: rows[g].m[i][k] })).filter(c => c.sets != null)));
+    let res = cells.length ? await window.CBS.upsertDayPlan(cells) : { error: null };
+    if (!res.error && semanas.length) res = await window.CBS.bulkUpdateWeeks(semanas.map(i => ({ id: program.weeks[i].id, phase: fases[i] || null, target_sets: groups.reduce((a, g) => a + plan[g][i], 0) })));
+    if (!res.error) res = await savePriorities();
+    if (!res.error && split && rename) {
+      const nn = nombresPorTipo(types);
+      const days = future.flatMap(i => program.weeks[i].days.map(day => ({ day, name: nn[ses.findIndex(s => s.k === day.dayIndex)] })).filter(x => !x.day.done && x.day.sessionType !== 'deporte' && x.name !== x.day.name));
+      const r = await Promise.all(days.map(x => window.CBS.setDayMeta(x.day.id, { name: x.name })));
+      res = r.find(x => x && x.error) || res;
+    }
+    setBusy(false);
+    if (res.error) setErr('No se guardó completo: ' + res.error + '. Puedes volver a tocar Aplicar.');else onApplied(true);
+  };
   const noDays = active.filter(g => !rows[g].days.length);
-  const heavy = active.filter(g => rows[g].days.length && cap > 0 && Math.ceil(Math.max(...plan[g]) / rows[g].days.length) > cap);
+  const celdas = g => rows[g].days.length ? future.flatMap(i => rows[g].m[i]) : [];
+  const heavy = active.filter(g => cap > 0 && Math.max(0, ...celdas(g)) > cap);
+  const unaSerie = active.filter(g => celdas(g).includes(1));
+  const aMano = fasesIni ? [] : active.filter(g => rows[g].priority !== '—' && rows[g].start && rows[g].days.length && !sigueFases(rows[g].m, i0, opciones(b, rows[g])));
+  const unDia = active.filter(g => ['Máxima', 'Primaria', 'Secundaria'].includes(rows[g].priority) && rows[g].days.length === 1);
   // Máxima que no llega al mínimo de su rango, con dos formas de lograrlo
   const cortas = groups.filter(g => rows[g].priority === 'Máxima' && Math.max(...plan[g]) < VOL_PRIORITY['Máxima'].min);
   const subidas = Math.max(1, fases.slice(0, (bloquesDe(fases).indexOf(1) + 1 || fases.length + 1) - 1).filter(f => f === 'acumulacion').length);
@@ -8285,71 +8341,51 @@ function VolumenFasesModal({ program, coachId, groups, curWeek, targetOf, dayVal
     { t: 'Empezar en ' + VOL_FASES_DEFAULT['Máxima'].start + ' y subir de ' + Math.ceil((VOL_PRIORITY['Máxima'].min - VOL_FASES_DEFAULT['Máxima'].start) / subidas) + ' en ' + Math.ceil((VOL_PRIORITY['Máxima'].min - VOL_FASES_DEFAULT['Máxima'].start) / subidas), v: { start: VOL_FASES_DEFAULT['Máxima'].start, step: Math.ceil((VOL_PRIORITY['Máxima'].min - VOL_FASES_DEFAULT['Máxima'].start) / subidas) } },
     { t: 'Empezar en ' + Math.max(8, VOL_PRIORITY['Máxima'].min - 2 * subidas) + ' y subir de 2 en 2', v: { start: Math.max(8, VOL_PRIORITY['Máxima'].min - 2 * subidas), step: 2 } }
   ].filter((o, i, l) => o.v.step <= 4 && l.findIndex(z => z.t === o.t) === i);
-  const unDia = active.filter(g => ['Máxima', 'Primaria', 'Secundaria'].includes(rows[g].priority) && rows[g].days.length === 1);
-  const future = program.weeks.map((w, i) => i).filter(i => program.weeks[i].week >= curWeek);
-  const apply = async () => {
-    setBusy(true);
-    setErr('');
-    const cells = [];
-    future.forEach(i => active.forEach(g => {
-      const w = program.weeks[i];
-      const parts = repartirSeries(plan[g][i], rows[g].days.length);
-      w.days.forEach((_, di) => {
-        const k = rows[g].days.indexOf(di);
-        cells.push({ program_id: program.id, patient_id: program.patient_id, coach_id: coachId, week_number: w.week, day_index: di, muscle_group: g, sets: k < 0 ? 0 : parts[k] });
-      });
-    }));
-    let res = await window.CBS.upsertDayPlan(cells);
-    if (!res.error) res = await window.CBS.bulkUpdateWeeks(future.map(i => {
-      const w = program.weeks[i];
-      const rest = groups.filter(g => !active.includes(g)).reduce((a, g) => a + w.days.reduce((b, day, di) => b + dayVal(w.week, di, day, g), 0), 0);
-      return { id: w.id, phase: fases[i], target_sets: rest + active.reduce((a, g) => a + plan[g][i], 0) };
-    }));
-    if (!res.error) res = await savePriorities();
-    if (!res.error && split && rename) {
-      const nn = nombresPorTipo(types);
-      const days = future.flatMap(i => program.weeks[i].days.map((day, di) => ({ day, name: nn[di] })).filter(x => !x.day.done && x.day.sessionType !== 'deporte' && x.name !== x.day.name));
-      const r = await Promise.all(days.map(x => window.CBS.setDayMeta(x.day.id, { name: x.name })));
-      res = r.find(x => x && x.error) || res;
-    }
-    setBusy(false);
-    if (res.error) setErr('No se guardó completo: ' + res.error + '. Puedes volver a tocar Aplicar.');else onApplied();
-  };
   const td = { padding: '6px 5px', borderBottom: '1px solid ' + cbColors.zinc100, textAlign: 'center', fontSize: 13 };
-  const num = (g, k, label) => h(NumInput, {
-    value: rows[g][k], min: '0', 'aria-label': label + ' ' + g,
-    onChange: e => set(g, { [k]: Math.max(0, parseInt(e.target.value) || 0) }),
-    style: { width: 50, padding: '6px 4px', textAlign: 'center' }
+  const num = (g, k, label) => h(CeldaSeries, {
+    valor: rows[g][k], etiqueta: label + ' ' + g, ancho: 50,
+    onCambio: v => ponerFila(g, k === 'start' ? conInicio(b, g, v) : conFormula(b, { ...rows[g], [k]: v }), k + ' ' + g)
   });
-  const note = (text, bad) => h("div", { style: { fontSize: 13, lineHeight: 1.5, borderRadius: 10, padding: '9px 12px', marginTop: 10, background: bad ? cbColors.amber100 : cbColors.zinc50, color: bad ? cbColors.amber700 : cbColors.zinc600 } }, text);
+  const note = (text, bad, boton) => h("div", { style: { fontSize: 13, lineHeight: 1.5, borderRadius: 10, padding: '9px 12px', marginTop: 10, background: bad ? cbColors.amber100 : cbColors.zinc50, color: bad ? cbColors.amber700 : cbColors.zinc600 } }, text, boton ? h("div", { style: { marginTop: 8 } }, h(Btn, { size: 'sm', variant: 'outline', style: { minHeight: 44, whiteSpace: 'normal' }, onClick: boton[1] }, boton[0])) : null);
+  const sem = i => 'S' + program.weeks[i].week;
+  // "Pecho 1 a 2" si cambia la semana que se ve; si no, en qué semanas cambia
+  const resumen = movidos.map(g => { const a = sumaFila(base[g][verI]), d = plan[g][verI], en = future.filter(i => cambiaEn(g, i)); return g + (a !== d ? ' de ' + a + ' a ' + d : ' en ' + sem(en[0]) + (en.length > 1 ? ' a ' + sem(en[en.length - 1]) : '')); });
   return h(Modal, {
     title: 'Prioridades y volumen',
     width: 1080,
     onClose,
-    footer: h(React.Fragment, null, h(Btn, { variant: 'outline', onClick: onlyPriorities, disabled: busy || !changed.length }, 'Solo prioridades'), h(Btn, {
-      onClick: apply, disabled: busy || !active.length || !!noDays.length || !future.length
+    footer: h(React.Fragment, null, h("div", { role: 'status', style: { flex: '1 1 220px', alignSelf: 'center', fontSize: 13, lineHeight: 1.4, color: cbColors.zinc600 } }, movidos.length ? 'Cambia ' + enLista(movidos) + '. Lo demás se queda como está en tu tabla.' : hayCambios ? 'Las series se quedan como están en tu tabla.' : 'Son las mismas series de tu tabla. Mueve algo para aplicarlo.'), h(Btn, { variant: 'outline', onClick: onlyPriorities, disabled: busy || !changed.length }, 'Solo prioridades'), h(Btn, {
+      onClick: apply, disabled: busy || !hayCambios || !!noDays.length
     }, busy ? 'Guardando…' : 'Aplicar al plan'))
-  }, h("div", { style: { fontSize: 13.5, color: cbColors.zinc600, marginBottom: 12, lineHeight: 1.5 } }, h("b", null, '1. '), 'Toca una prioridad. ', h("b", null, '2. '), 'Toca los músculos que van en ella. ', h("b", null, '3. '), 'Toca "Aplicar al plan". Las series son por semana y cuentan directas más indirectas.'), h(PrioridadesEnGrupo, {
-    groups, rows, plan, fases, weeks: program.weeks, coachId, program, onAssign: assign, onUndo: undo ? () => { setRows(undo.rows); setTypes(undo.types); setSplit(undo.split); setUndo(null); } : null
-  }), h(RepartoPorDia, {
-    groups, rows, plan, fases, names, types, split, rename, cap, weeks: program.weeks, onTypes: chooseTypes, onRename: setRename, onCap: setCap, onDays: setDays
-  }), cortas.length && !fasesIni ? h("div", { style: { fontSize: 13.5, lineHeight: 1.5, borderRadius: 10, padding: '9px 12px', marginTop: 10, background: cbColors.amber100, color: cbColors.amber700 } }, 'En Máxima no llegan a ' + VOL_PRIORITY['Máxima'].min + ' series en su semana más alta: ' + cortas.join(', ') + '. Elige cómo llegar, o déjalo así.', h("div", { style: { display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 8 } }, llegar.map(o => h(Btn, { key: o.t, size: 'sm', variant: 'outline', style: { minHeight: 44 }, onClick: () => { snapshot(); const next = { ...rows }; cortas.forEach(g => { next[g] = { ...rows[g], ...o.v }; }); setRows(split ? spread(next, types) : next); } }, o.t)))) : null, h(BloqueResumen, { fases, weeks: program.weeks, totals: fases.map((_, i) => active.reduce((a, g) => a + plan[g][i], 0)), level: program.level, programId: program.id }), h("button", {
+  }, h("div", { style: { fontSize: 13.5, color: cbColors.zinc600, marginBottom: 12, lineHeight: 1.5 } }, h("b", null, '1. '), 'Elige una prioridad y con cuántas series arranca. ', h("b", null, '2. '), 'Toca los músculos que van en ella. ', h("b", null, '3. '), 'Toca "Aplicar al plan". Las series son por semana y cuentan directas más indirectas.'), h(PrioridadesEnGrupo, {
+    groups, rows, plan, fases, weeks: program.weeks, i0, coachId, program, arranqueDe: k => arranqueDe(b, k), onArranque: ponerArranque, onSeries: (g, v) => ponerFila(g, conInicio(b, g, v), 'start ' + g), onAssign: assign, onUndo: hist.length ? deshacer : null
+  }), aMano.length ? note('No llevan la progresión de las fases, porque alguna semana se ajustó a mano: ' + enLista(aMano.map(g => {
+    const otras = plan[g].filter((_, i) => i > i0 && !esSuave(fases[i]));
+    return otras.length && otras[0] !== rows[g].start && otras.every(v => v === otras[0]) ? g + ' (' + rows[g].start + ' en la ' + sem(i0) + ' y ' + otras[0] + ' en las demás)' : g;
+  })) + '. Así se quedan, o calculo las que siguen desde su número de la ' + sem(i0) + '.', false, ['Calcular las semanas que siguen', () => conVarios(aMano, r => conFormula(b, r))]) : null, unaSerie.length ? note('Quedan con 1 sola serie en alguna sesión: ' + enLista(unaSerie) + '.', true, ['Dejar 2 como mínimo', () => conVarios(unaSerie, r => {
+    const m = r.m.map((f, i) => i < hoy ? f : f.map(v => v === 1 ? 2 : v));
+    return { ...r, m, ref: m, start: sumaFila(m[i0]) };
+  })]) : null, h(RepartoPorDia, {
+    groups, rows, names, types, split, rename, cap, weeks: program.weeks, verI, semanas: future, onVer: setVerI, onTypes: chooseTypes, onRename: v => cambiar({ rename: v }), onCap: setCap, onDays: (g, days) => ponerFila(g, conDias(b, rows[g], days, true))
+  }), cortas.length && !fasesIni ? h("div", { style: { fontSize: 13.5, lineHeight: 1.5, borderRadius: 10, padding: '9px 12px', marginTop: 10, background: cbColors.amber100, color: cbColors.amber700 } }, 'En Máxima no llegan a ' + VOL_PRIORITY['Máxima'].min + ' series en su semana más alta: ' + cortas.join(', ') + '. Elige cómo llegar, o déjalo así.', h("div", { style: { display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 8 } }, llegar.map(o => h(Btn, { key: o.t, size: 'sm', variant: 'outline', style: { minHeight: 44 }, onClick: () => conVarios(cortas, r => conFormula(b, { ...r, ...o.v })) }, o.t)))) : null, h(BloqueResumen, { fases, weeks: program.weeks, totals: fases.map((_, i) => groups.reduce((a, g) => a + plan[g][i], 0)), level: program.level, programId: program.id }), h("button", {
     onClick: () => setDetail(!detail), 'aria-expanded': detail,
     style: { display: 'block', minHeight: 44, margin: '14px 0 12px', padding: '0 14px', border: '1px solid ' + cbColors.zinc200, borderRadius: 10, background: cbColors.cardBg, color: cbColors.zinc700, fontFamily: 'inherit', fontSize: 14, fontWeight: 700, cursor: 'pointer' }
-  }, detail ? 'Ocultar el ajuste por músculo' : 'Ajustar series, días y fases a mano'), detail ? h(React.Fragment, null, h("label", { style: { fontSize: 13, fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: 8, marginBottom: 10 } }, "En descarga, bajar las series", h(Select, {
-    value: deload, onChange: e => setDeload(parseInt(e.target.value)), options: [30, 40, 50, 60, 70].map(v => [v, v + '%']), style: { width: 90, padding: '6px 8px' }
-  })), h("div", { style: { overflowX: 'auto' } }, h("table", { style: { borderCollapse: 'collapse', width: '100%', minWidth: 760 + 62 * fases.length } }, h("thead", null, h("tr", null, ['Músculo', 'Prioridad', 'Inicio', 'Sube/sem', 'Tope', 'Días'].map(t => h("th", { key: t, style: { ...td, fontSize: 12, color: cbColors.zinc500, textAlign: t === 'Músculo' ? 'left' : 'center' } }, t)), fases.map((f, i) => h("th", { key: i, style: { ...td, fontSize: 12, opacity: future.includes(i) ? 1 : 0.45 } }, h("div", null, "S", program.weeks[i].week), h("select", {
+  }, detail ? 'Ocultar el ajuste por músculo' : 'Ajustar series, días y fases a mano'), detail ? h(React.Fragment, null, h("div", { style: { fontSize: 13, fontWeight: 700, display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, marginBottom: 10 } }, "En descarga, bajar las series", h(Select, {
+    value: b.pct, 'aria-label': 'Cuánto bajan las series en descarga', onChange: e => ponerDescarga({ pct: parseInt(e.target.value) }), options: [30, 40, 50, 60, 70].map(v => [v, v + '%']), style: { width: 90, padding: '6px 8px' }
+  }), "y dejar al menos", h(Select, {
+    value: b.min, 'aria-label': 'Mínimo de series por sesión en descarga', onChange: e => ponerDescarga({ min: parseInt(e.target.value) }), options: [1, 2], style: { width: 64, padding: '6px 8px' }
+  }), "por sesión"), h("div", { style: { overflowX: 'auto' } }, h("table", { style: { borderCollapse: 'collapse', width: '100%', minWidth: 760 + 62 * fases.length } }, h("thead", null, h("tr", null, ['Músculo', 'Prioridad', i0 ? 'En ' + sem(i0) : 'Inicio', 'Sube/sem', 'Tope', 'Días'].map(t => h("th", { key: t, style: { ...td, fontSize: 12, color: cbColors.zinc500, textAlign: t === 'Músculo' ? 'left' : 'center' } }, t)), fases.map((f, i) => h("th", { key: i, style: { ...td, fontSize: 12, opacity: future.includes(i) ? 1 : 0.45 } }, h("div", null, "S", program.weeks[i].week), h("select", {
     value: f, 'aria-label': 'Fase de la semana ' + program.weeks[i].week, disabled: !future.includes(i),
-    onChange: e => setFases(fases.map((x, k) => k === i ? e.target.value : x)),
+    onChange: e => cambiarFase(i, e.target.value),
     style: { width: 64, fontSize: 11, fontWeight: 700, color: PHASE_COLOR[f], border: '1px solid ' + PHASE_COLOR[f], borderRadius: 8, background: cbColors.cardBg, padding: '4px 1px', fontFamily: 'inherit' }
-  }, fasesPara(conDeporte, f).map(x => h("option", { key: x, value: x }, { introduccion: 'Intro', acumulacion: 'Acum', base: 'Base', mantenimiento: 'Mant', competitivo: 'Comp', descarga: 'Desc' }[x]))))))), h("tbody", null, groups.map(g => h("tr", { key: g, style: { opacity: rows[g].start > 0 ? 1 : 0.6 } }, h("td", { style: { ...td, textAlign: 'left', fontWeight: 700, whiteSpace: 'nowrap', position: 'sticky', left: 0, zIndex: 1, background: cbColors.cardBg } }, g), h("td", { style: td }, h(Select, {
-    value: rows[g].priority, 'aria-label': 'Prioridad ' + g, options: Object.keys(VOL_PRIORITY).map(k => [k, k === '—' ? 'Sin definir' : k]),
-    onChange: e => set(g, rowFor(g, e.target.value)), style: { width: 128, padding: '6px 8px', fontSize: 13 }
+  }, fasesPara(conDeporte, f).map(x => h("option", { key: x, value: x }, { introduccion: 'Intro', acumulacion: 'Acum', base: 'Base', mantenimiento: 'Mant', competitivo: 'Comp', descarga: 'Desc' }[x]))))))), h("tbody", null, groups.map(g => h("tr", { key: g, style: { opacity: active.includes(g) ? 1 : 0.6 } }, h("td", { style: { ...td, textAlign: 'left', fontWeight: 700, whiteSpace: 'nowrap', position: 'sticky', left: 0, zIndex: 1, background: cbColors.cardBg } }, g), h("td", { style: td }, h(Select, {
+    value: rows[g].priority, 'aria-label': 'Prioridad ' + g, options: ORDEN_PRIORIDAD.map(k => [k, k === '—' ? 'Sin definir' : k]),
+    onChange: e => assign({ [g]: e.target.value }), style: { width: 128, padding: '6px 8px', fontSize: 13 }
   })), h("td", { style: td }, num(g, 'start', 'Series al inicio')), h("td", { style: td }, num(g, 'step', 'Series que sube')), h("td", { style: td }, num(g, 'max', 'Tope')), h("td", { style: { ...td, whiteSpace: 'nowrap' } }, names.map((n, di) => h("button", {
     key: di, title: n, 'aria-label': g + ', ' + n, 'aria-pressed': rows[g].days.includes(di),
-    onClick: () => setDays(g, rows[g].days.includes(di) ? rows[g].days.filter(x => x !== di) : [...rows[g].days, di]),
+    onClick: () => ponerFila(g, conDias(b, rows[g], rows[g].days.includes(di) ? rows[g].days.filter(x => x !== di) : [...rows[g].days, di], true)),
     style: { width: 28, height: 28, marginRight: 3, borderRadius: 8, cursor: 'pointer', fontFamily: 'inherit', fontSize: 12, fontWeight: 700, border: '1px solid ' + (rows[g].days.includes(di) ? cbColors.emerald600 : cbColors.zinc200), background: rows[g].days.includes(di) ? cbColors.emerald600 : cbColors.cardBg, color: rows[g].days.includes(di) ? '#fff' : cbColors.zinc500 }
-  }, di + 1))), plan[g].map((v, i) => h("td", { key: i, style: { ...td, fontWeight: 700, opacity: future.includes(i) ? 1 : 0.45 } }, v || '·'))))), h("tfoot", null, h("tr", null, h("td", { colSpan: 6, style: { ...td, textAlign: 'left', fontWeight: 700 } }, "Total, y RIR de la fase"), fases.map((f, i) => h("td", { key: i, style: { ...td, fontWeight: 700 } }, active.reduce((a, g) => a + plan[g][i], 0), h("div", { style: { fontSize: 11, color: cbColors.zinc500 } }, "RIR ", leerReceta().rirCarga ? CARGAS.map(c => rirPorCarga(fases, i, program.level || 'I', c)).join('/') : rirDeSemana(fases, i, program.level || 'I')))))))), h("div", { style: { fontSize: 12.5, color: cbColors.zinc500, marginTop: 8 } }, "Días: ", names.map((n, i) => i + 1 + ' ' + n).join(', '))) : null, noDays.length ? note('Falta elegir en qué días va: ' + noDays.join(', ') + '.', true) : null, heavy.length ? note('Pasan de ' + cap + ' series en un mismo día en su semana más alta: ' + heavy.join(', ') + '. Puedes agregarles otro día o bajar sus series.', true) : null, unDia.length ? note('Quedan en un solo día: ' + unDia.join(', ') + '. Si buscas que crezcan, dos días ayudan a acomodar el volumen; con las mismas series, los estudios no lo exigen.') : null, groups.some(g => !rows[g].start && targetOf(g).priority !== '—') ? note('Los músculos que dejes sin prioridad conservan las series que ya tenían planeadas. Si quieres quitarlas, ponlas en 0 en la tabla.') : null, note((future.length < fases.length ? 'Las semanas que ya pasaron no cambian. ' : '') + 'Al aplicar se reemplazan las series planeadas, la fase y el objetivo semanal de Dosificación. Los ejercicios y lo que registró tu cliente no se tocan.'), err ? note(err, true) : null);
+  }, di + 1))), plan[g].map((v, i) => h("td", { key: i, style: { ...td, fontWeight: 700, opacity: future.includes(i) ? 1 : 0.45 } }, v || '·'))))), h("tfoot", null, h("tr", null, h("td", { colSpan: 6, style: { ...td, textAlign: 'left', fontWeight: 700 } }, "Total, y RIR de la fase"), fases.map((f, i) => h("td", { key: i, style: { ...td, fontWeight: 700 } }, groups.reduce((a, g) => a + plan[g][i], 0), h("div", { style: { fontSize: 11, color: cbColors.zinc500 } }, "RIR ", leerReceta().rirCarga ? CARGAS.map(c => rirPorCarga(fases, i, program.level || 'I', c)).join('/') : rirDeSemana(fases, i, program.level || 'I')))))))), h("div", { style: { fontSize: 12.5, color: cbColors.zinc500, marginTop: 8 } }, "Días: ", names.map((n, i) => i + 1 + ' ' + n).join(', '))) : null, noDays.length ? note('Falta elegir en qué días va: ' + noDays.join(', ') + '.', true) : null, heavy.length ? note('Pasan de ' + cap + ' series en un mismo día en alguna semana: ' + heavy.join(', ') + '. Puedes agregarles otro día o bajar sus series.', true) : null, unDia.length ? note('Quedan en un solo día: ' + unDia.join(', ') + '. Si buscas que crezcan, dos días ayudan a acomodar el volumen; con las mismas series, los estudios no lo exigen.') : null, active.some(g => rows[g].priority === '—') ? note('Sin prioridad, pero con series en tu tabla: ' + enLista(active.filter(g => rows[g].priority === '—')) + '. Se quedan como están. Si quieres quitarlas, ponlas en 0.') : null, note((resumen.length ? 'Al aplicar cambia en tu tabla: ' + resumen.join(', ') + '. ' : '') + (hoy ? 'Las semanas que ya pasaron no cambian. ' : '') + 'Los ejercicios no se tocan aquí: después te digo cuáles llevan otras series y tú decides si pasarlas.'), err ? note(err, true) : null);
 }
 
 const PRIORIDAD_COLOR = { 'Máxima': '#B91C1C', 'Primaria': '#047857', 'Secundaria': '#0369A1', 'Terciaria': '#92400E', 'Mantenimiento': '#52525B' };
@@ -8394,8 +8430,9 @@ function GuiaLimites({ cuenta, contadores }) {
     key: k, style: { padding: '5px 10px', borderRadius: 10, border: '2px solid ' + PRIORIDAD_COLOR[k], fontWeight: 700, color: pasados.includes(k) ? cbColors.amber700 : cbColors.zinc700, background: pasados.includes(k) ? cbColors.amber100 : cbColors.cardBg }
   }, k + ': ' + llevasDe(k, tope, cuenta) + ', ' + seriesDe(k)))) : null, h("b", null, esp ? 'Especialización: ' : 'Programa general: '), (esp ? '1 a 2 en Máxima, 1 a 3 en Primaria y 2 a 4 en Secundaria' : '1 a 4 en Primaria y 2 a 6 en Secundaria') + '; el resto en Terciaria.' + (esp ? '' : ' Si pones alguno en Máxima, bajan los límites.'), pasados.length ? h("div", { role: 'status', style: { fontSize: 13.5, borderRadius: 10, padding: '9px 12px', marginTop: 8, background: cbColors.amber100, color: cbColors.amber700 } }, 'Pasas el límite por bloque en ' + pasados.join(' y ') + '. Puedes bajar algunos y rotarlos en el siguiente bloque, o dejarlo así.') : null);
 }
-/* ── Prioridades en grupo: una prioridad activa y se tocan todos los músculos que van en ella. ── */
-function PrioridadesEnGrupo({ groups, rows, plan, fases, weeks, coachId, program, onAssign, onUndo }) {
+/* ── Prioridades en grupo: cada prioridad enseña su rango y con cuántas series arranca; se escoge una y se tocan todos los
+   músculos que van en ella. El número de cada músculo también se puede mover suelto. ── */
+function PrioridadesEnGrupo({ groups, rows, plan, fases, weeks, i0, coachId, program, arranqueDe, onArranque, onSeries, onAssign, onUndo }) {
   const h = React.createElement;
   const [brush, setBrush] = React.useState('Primaria');
   const [categ, setCateg] = React.useState('');
@@ -8420,8 +8457,21 @@ function PrioridadesEnGrupo({ groups, rows, plan, fases, weeks, coachId, program
   const usePreset = map => onAssign({ ...all(groups, 'Mantenimiento'), ...Object.assign({}, ...Object.keys(map).map(pr => all(map[pr], pr))) });
   const totals = fases.map((_, i) => groups.reduce((a, g) => a + plan[g][i], 0));
   const top = Math.max(1, ...totals);
+  const sem = i => 'S' + weeks[i].week;
   const small = { minHeight: 44, padding: '0 14px', borderRadius: 10, border: '1px solid ' + cbColors.zinc200, background: cbColors.cardBg, color: cbColors.zinc700, fontFamily: 'inherit', fontSize: 13.5, fontWeight: 600, cursor: 'pointer' };
   const line = { display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' };
+  const enlace = { display: 'block', width: '100%', minHeight: 32, padding: '4px 0 0', border: 'none', background: 'none', textAlign: 'left', fontFamily: 'inherit', fontSize: 12.5, fontWeight: 700, color: cbColors.emerald700, textDecoration: 'underline', cursor: 'pointer' };
+  const tarjeta = k => {
+    const on = brush === k, v = arranqueDe(k), idea = VOL_FASES_DEFAULT[k], minimo = VOL_PRIORITY[k].min;
+    const suyos = groups.filter(g => rows[g].priority === k);
+    const llega = v < minimo ? progresionDesde(fases, i0, v, { step: idea.step, max: VOL_PRIORITY[k].max }).findIndex((x, i) => i >= i0 && !esSuave(fases[i]) && x >= minimo) : i0;
+    return h("div", { key: k, style: { border: '2px solid ' + PRIORIDAD_COLOR[k], borderRadius: 12, overflow: 'hidden', background: cbColors.cardBg } }, h("button", {
+      'aria-pressed': on, onClick: () => setBrush(k),
+      style: { display: 'block', width: '100%', minHeight: 64, padding: '8px 10px', lineHeight: 1.4, textAlign: 'left', border: 'none', background: on ? PRIORIDAD_COLOR[k] : 'transparent', color: on ? '#fff' : cbColors.zinc700, fontFamily: 'inherit', fontSize: 14.5, fontWeight: 700, cursor: 'pointer' }
+    }, h("div", null, k), h("div", { style: { fontSize: 12.5, fontWeight: 600 } }, seriesDe(k) + ' por semana'), h("div", { style: { fontSize: 12.5, fontWeight: 600, ...(pasados.includes(k) ? { display: 'inline-block', padding: '0 6px', marginLeft: -6, borderRadius: 6, background: cbColors.amber100, color: cbColors.amber700 } : {}) } }, llevasDe(k, tope, cuenta))), h("div", { style: { padding: '8px 10px 10px' } }, h("div", { style: { fontSize: 12.5, fontWeight: 700, color: cbColors.zinc600, marginBottom: 4 } }, i0 ? 'En la ' + sem(i0) + ' lleva' : 'Arranca en'), h(ContadorSeries, {
+      valor: v, min: 1, etiqueta: 'Series con las que arranca ' + k, onCambio: n => onArranque(k, n)
+    }), v === idea.start ? h("div", { style: { fontSize: 12.5, color: cbColors.zinc500, paddingTop: 6 } }, 'Sugerido para iniciar') : h("button", { style: enlace, onClick: () => onArranque(k, idea.start) }, 'Puedes iniciar en ' + idea.start), llega !== i0 ? h("div", { style: { fontSize: 12.5, color: cbColors.zinc500 } }, llega < 0 ? 'No llega a ' + minimo + ' en este programa' : 'Llega a ' + minimo + ' en la ' + sem(llega)) : null, suyos.some(g => rows[g].start !== v) ? h("button", { style: enlace, onClick: () => onArranque(k, v, true) }, 'Poner ' + v + ' a los ' + suyos.length + ' músculos') : null));
+  };
   return h("div", { style: { display: 'flex', flexDirection: 'column', gap: 12 } }, h("div", { style: line }, Object.keys(PRIORIDAD_PLANTILLAS).map(k => h("button", { key: k, style: small, onClick: () => usePreset(PRIORIDAD_PLANTILLAS[k]) }, k)), h(Select, {
     value: '', 'aria-label': 'Plantilla por categoría', options: [['', 'Plantilla por categoría…'], ...Object.keys(PRIORIDAD_CATEGORIAS).map(k => [k, k])],
     onChange: e => { if (e.target.value) { setCateg(e.target.value); usePreset(PRIORIDAD_CATEGORIAS[e.target.value]); } }, style: { width: 230, maxWidth: '100%', minHeight: 44, fontSize: 13.5 }
@@ -8430,25 +8480,20 @@ function PrioridadesEnGrupo({ groups, rows, plan, fases, weeks, coachId, program
     options: [['', 'Copiar de otro programa…'], ...saved.map(x => [x.id, x.label])],
     onChange: e => { const src = saved.find(x => String(x.id) === e.target.value); if (src) onAssign({ ...all(groups, '—'), ...src.prioridades }); },
     style: { width: 230, maxWidth: '100%', minHeight: 44, fontSize: 13.5 }
-  }) : null, onUndo ? h("button", { style: small, onClick: onUndo }, 'Deshacer') : null), categ ? h("div", { style: { fontSize: 13, color: cbColors.zinc600, lineHeight: 1.5 } }, categ + ': punto de partida según cómo se juzga la categoría. Ajústalo a la persona.' + (CATEGORIA_BAJA.includes(categ) ? ' La puse un escalón abajo de tu material, porque con tantos músculos en Máxima el volumen no cabe en la semana.' : '')) : null, savedErr ? h("div", { style: { fontSize: 13, color: cbColors.amber700 } }, 'No se pudieron cargar tus programas anteriores para copiar sus prioridades.') : null, h("div", null, h("div", { role: 'group', 'aria-label': 'Prioridad que vas a asignar', style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(96px, 1fr))', gap: 6, position: 'sticky', top: 0, zIndex: 2, background: cbColors.cardBg, padding: '6px 0' } }, keys.map(k => h("button", {
-    key: k, 'aria-pressed': brush === k, onClick: () => setBrush(k),
-    style: { minHeight: 64, padding: '6px 1px', lineHeight: 1.4, whiteSpace: 'nowrap', borderRadius: 12, border: '2px solid ' + PRIORIDAD_COLOR[k], background: brush === k ? PRIORIDAD_COLOR[k] : cbColors.cardBg, color: brush === k ? '#fff' : cbColors.zinc700, fontFamily: 'inherit', fontSize: 13, fontWeight: 700, cursor: 'pointer' }
-  }, h("div", { style: { letterSpacing: -.2 } }, k), h("div", { style: { fontSize: 11.5, fontWeight: 600, ...(pasados.includes(k) ? { borderRadius: 6, background: cbColors.amber100, color: cbColors.amber700 } : {}) } }, llevasDe(k, tope, cuenta)), h("div", { style: { fontSize: 11.5, fontWeight: 600 } }, seriesDe(k))))), h(GuiaLimites, { cuenta }), h("div", { style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(140px, 1fr))', gap: 8 } }, groups.map(g => {
+  }) : null, h("button", { style: { ...small, opacity: onUndo ? 1 : .45, cursor: onUndo ? 'pointer' : 'default' }, disabled: !onUndo, onClick: onUndo }, 'Deshacer')), categ ? h("div", { style: { fontSize: 13, color: cbColors.zinc600, lineHeight: 1.5 } }, categ + ': punto de partida según cómo se juzga la categoría. Ajústalo a la persona.' + (CATEGORIA_BAJA.includes(categ) ? ' La puse un escalón abajo de tu material, porque con tantos músculos en Máxima el volumen no cabe en la semana.' : '')) : null, savedErr ? h("div", { style: { fontSize: 13, color: cbColors.amber700 } }, 'No se pudieron cargar tus programas anteriores para copiar sus prioridades.') : null, h("div", null, h("div", { role: 'group', 'aria-label': 'Prioridad que vas a asignar', style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 8, marginBottom: 8 } }, keys.map(tarjeta)), h(GuiaLimites, { cuenta }), h("div", { style: { position: 'sticky', top: -6, zIndex: 2, background: cbColors.modalBg, padding: '8px 0', fontSize: 14, fontWeight: 700 } }, 'Toca los músculos que van en ', h("span", { style: { display: 'inline-block', padding: '2px 10px', borderRadius: 8, background: PRIORIDAD_COLOR[brush], color: '#fff' } }, brush), h("span", { style: { fontSize: 13, fontWeight: 400, color: cbColors.zinc500 } }, '  El número es de la semana ' + weeks[i0].week + '.')), h("div", { style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(150px, 1fr))', gap: 8 } }, groups.map(g => {
     const pr = rows[g].priority;
     const on = pr !== '—';
-    const vals = plan[g];
-    return h("button", {
-      key: g, 'aria-label': g + ', ' + (on ? pr : 'sin prioridad'), onClick: () => onAssign({ [g]: pr === brush ? '—' : brush }),
-      style: { minHeight: 64, padding: '9px 12px', textAlign: 'left', borderRadius: 12, border: on ? '2px solid ' + PRIORIDAD_COLOR[pr] : '2px dashed ' + cbColors.zinc200, background: on ? PRIORIDAD_COLOR[pr] : cbColors.cardBg, color: on ? '#fff' : cbColors.zinc700, fontFamily: 'inherit', cursor: 'pointer' }
-    }, h("div", { style: { fontSize: 14.5, fontWeight: 700 } }, g), h("div", { style: { fontSize: 12.5, marginTop: 2 } }, on ? pr + ', ' + (vals[0] === Math.max(...vals) ? vals[0] : vals[0] + ' a ' + Math.max(...vals)) : 'Sin prioridad'));
-  }))), free.length && free.length < groups.length ? h("button", { style: { ...small, alignSelf: 'flex-start' }, onClick: () => onAssign(all(free, brush)) }, (free.length === 1 ? 'Poner el que falta en ' : 'Poner los ' + free.length + ' que faltan en ') + brush) : null, h("div", null, h("div", { style: { fontSize: 13.5, fontWeight: 700, marginBottom: 6 } }, 'Series totales por semana'), h("div", { style: { display: 'flex', gap: 4, alignItems: 'flex-end' } }, totals.map((t, i) => h("div", { key: i, style: { flex: 1, minWidth: 0, textAlign: 'center' } }, h("div", { style: { fontSize: 13, fontWeight: 700 } }, t), h("div", { style: { height: Math.round(4 + 44 * t / top), borderRadius: 4, background: PHASE_COLOR[fases[i]] } }), h("div", { style: { fontSize: 11.5, color: cbColors.zinc500, marginTop: 3 } }, 'S' + weeks[i].week))))));
+    const pico = Math.max(...plan[g].slice(i0));
+    return h("div", { key: g, style: { display: 'flex', flexDirection: 'column', borderRadius: 12, border: on ? '2px solid ' + PRIORIDAD_COLOR[pr] : '2px dashed ' + cbColors.zinc200, background: on ? PRIORIDAD_COLOR[pr] : cbColors.cardBg, color: on ? '#fff' : cbColors.zinc700 } }, h("button", {
+      'aria-label': g + ', ' + (on ? pr : 'sin prioridad'), onClick: () => onAssign({ [g]: pr === brush ? '—' : brush }),
+      style: { flex: 1, minHeight: 56, padding: '9px 10px 6px', textAlign: 'left', border: 'none', background: 'none', color: 'inherit', fontFamily: 'inherit', cursor: 'pointer' }
+    }, h("div", { style: { fontSize: 14.5, fontWeight: 700 } }, g), h("div", { style: { fontSize: 12.5, marginTop: 2 } }, on ? pr + (pico > rows[g].start ? ', sube a ' + pico : '') : 'Sin prioridad')), on || pico ? h("div", { style: { padding: '0 8px 8px' } }, h(ContadorSeries, { valor: rows[g].start, etiqueta: 'Series por semana de ' + g, sobreColor: on, onCambio: v => onSeries(g, v) })) : null);
+  }))), free.length && free.length < groups.length ? h("button", { style: { ...small, alignSelf: 'flex-start' }, onClick: () => onAssign(all(free, brush)) }, (free.length === 1 ? 'Poner el que falta en ' : 'Poner los ' + free.length + ' que faltan en ') + brush) : null, h("div", null, h("div", { style: { fontSize: 13.5, fontWeight: 700, marginBottom: 6 } }, 'Series totales por semana'), h("div", { style: { display: 'flex', gap: 4, alignItems: 'flex-end' } }, totals.map((t, i) => h("div", { key: i, style: { flex: 1, minWidth: 0, textAlign: 'center' } }, h("div", { style: { fontSize: 13, fontWeight: 700 } }, t), h("div", { style: { height: Math.round(4 + 44 * t / top), borderRadius: 4, background: PHASE_COLOR[fases[i]] } }), h("div", { style: { fontSize: 11.5, color: cbColors.zinc500, marginTop: 3 } }, sem(i)))))));
 }
 
-/* ── En qué días va cada músculo: división de la semana, o un tipo distinto para cada día. ── */
-function RepartoPorDia({ groups, rows, plan, fases, names, types, split, rename, cap, weeks, onTypes, onRename, onCap, onDays }) {
+/* ── En qué días va cada músculo: división de la semana, o un tipo distinto para cada día. Enseña la misma semana que la tabla. ── */
+function RepartoPorDia({ groups, rows, names, types, split, rename, cap, weeks, verI, semanas, onVer, onTypes, onRename, onCap, onDays }) {
   const h = React.createElement;
-  const totals = fases.map((_, i) => groups.reduce((a, g) => a + plan[g][i], 0));
-  const wi = totals.indexOf(Math.max(...totals));
   const div = split ? Object.keys(DIVISIONES).find(k => {
     let n = 0;
     return types.every(t => t === 'deporte' || t === DIVISIONES[k][n++ % DIVISIONES[k].length]);
@@ -8457,23 +8502,25 @@ function RepartoPorDia({ groups, rows, plan, fases, names, types, split, rename,
     let n = 0;
     onTypes(types.map(t => t === 'deporte' ? t : DIVISIONES[k][n++ % DIVISIONES[k].length]));
   };
-  const inDay = di => groups.filter(g => rows[g].start > 0 && rows[g].days.includes(di)).map(g => [g, repartirSeries(plan[g][wi], rows[g].days.length)[rows[g].days.indexOf(di)]]);
+  const inDay = di => groups.filter(g => rows[g].days.length && rows[g].m[verI][di] > 0).map(g => [g, rows[g].m[verI][di]]);
   const field = { minHeight: 44, fontSize: 14 };
   return h("div", { style: { marginTop: 18 } }, h("div", { style: { fontSize: 15, fontWeight: 700, marginBottom: 8 } }, 'Cómo se reparte en la semana'), h("div", { style: { display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'center' } }, h(Select, {
     value: div, 'aria-label': 'División de la semana',
     options: [...(split ? [] : [['', 'Como está hoy']]), ...Object.keys(DIVISIONES).map(k => [k, k === 'Cuerpo completo' ? 'Full body' : k === 'Push / Pull / Legs' ? 'Push / Pull / Pierna' : k]), ...(div === 'mix' ? [['mix', 'Combinada']] : [])],
     onChange: e => { if (DIVISIONES[e.target.value]) choose(e.target.value); }, style: { ...field, width: 230, maxWidth: '100%' }
-  }), h("label", { style: { fontSize: 13.5, display: 'inline-flex', alignItems: 'center', gap: 8 } }, 'Avisar si un músculo pasa de', h(NumInput, { value: cap || '', min: '1', 'aria-label': 'Tope de series por músculo en un día', onChange: e => onCap(Math.max(0, parseInt(e.target.value) || 0)), style: { width: 56, minHeight: 44, textAlign: 'center' } }), 'series al día')), h("div", { style: { fontSize: 13, color: cbColors.zinc500, margin: '10px 0' } }, 'Series de la semana más alta (S' + weeks[wi].week + '). Toca un músculo para quitarlo de ese día.'), h("div", { style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))', gap: 10 } }, names.map((n, di) => {
+  }), h("label", { style: { fontSize: 13.5, display: 'inline-flex', alignItems: 'center', gap: 8 } }, 'Ver la', h(Select, {
+    value: verI, 'aria-label': 'Semana que ves en el reparto', options: semanas.map(i => [i, 'Semana ' + weeks[i].week]), onChange: e => onVer(+e.target.value), style: { ...field, width: 132 }
+  })), h("label", { style: { fontSize: 13.5, display: 'inline-flex', alignItems: 'center', gap: 8 } }, 'Avisar si un músculo pasa de', h(NumInput, { value: cap || '', min: '1', 'aria-label': 'Tope de series por músculo en un día', onChange: e => onCap(Math.max(0, parseInt(e.target.value) || 0)), style: { width: 56, minHeight: 44, textAlign: 'center' } }), 'series al día')), h("div", { style: { fontSize: 13, color: cbColors.zinc500, margin: '10px 0' } }, 'Series de la semana ' + weeks[verI].week + ', las mismas de tu tabla. Toca un músculo para quitarlo de ese día; sus series pasan a sus otros días.'), h("div", { style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))', gap: 10 } }, names.map((n, di) => {
     const list = inDay(di);
     const total = list.reduce((a, x) => a + x[1], 0);
     if (types[di] === 'deporte') return h("div", { key: di, style: { border: '1px solid ' + cbColors.zinc200, borderRadius: 12, padding: 12 } }, h("div", { style: { fontWeight: 700, fontSize: 14 } }, 'Día ' + (di + 1) + ': ' + n), h("div", { style: { fontSize: 13, color: cbColors.zinc500, marginTop: 4 } }, 'Día de deporte. No se le ponen series.'));
-    return h("div", { key: di, style: { border: '1px solid ' + cbColors.zinc200, borderRadius: 12, padding: 12 } }, h("div", { style: { display: 'flex', justifyContent: 'space-between', gap: 8, fontSize: 14, fontWeight: 700, marginBottom: 8 } }, h("span", null, /^d[ií]a \d/i.test(n) ? n : 'Día ' + (di + 1) + ': ' + n), h("span", { style: { whiteSpace: 'nowrap' } }, total + ' series')), h(Select, {
+    return h("div", { key: di, style: { border: '1px solid ' + cbColors.zinc200, borderRadius: 12, padding: 12 } }, h("div", { style: { display: 'flex', justifyContent: 'space-between', gap: 8, fontSize: 14, fontWeight: 700, marginBottom: 8 } }, h("span", null, /^d[ií]a \d/i.test(n) ? n : 'Día ' + (di + 1) + ': ' + n), h("span", { style: { whiteSpace: 'nowrap' } }, total + (total === 1 ? ' serie' : ' series'))), h(Select, {
       value: types[di], 'aria-label': 'Tipo del día ' + (di + 1), options: Object.keys(TIPO_DIA_LABEL).map(k => [k, TIPO_DIA_LABEL[k]]),
       onChange: e => onTypes(types.map((t, i) => i === di ? e.target.value : t)), style: { ...field, width: '100%' }
     }), h("div", { style: { display: 'flex', flexWrap: 'wrap', gap: 6, margin: '8px 0' } }, list.map(([g, s]) => h("button", {
       key: g, 'aria-label': 'Quitar ' + g + ' del día ' + (di + 1), onClick: () => onDays(g, rows[g].days.filter(x => x !== di)),
       style: { minHeight: 40, padding: '0 10px', borderRadius: 9, border: cap && s > cap ? '2px solid ' + cbColors.amber700 : '1px solid transparent', background: cap && s > cap ? cbColors.amber100 : cbColors.zinc100, color: cap && s > cap ? cbColors.amber700 : cbColors.zinc700, fontFamily: 'inherit', fontSize: 13, fontWeight: 600, cursor: 'pointer' }
-    }, g + ' ' + s))), h(Select, {
+    }, g + ' ' + s, h("span", { 'aria-hidden': true, style: { marginLeft: 6, color: cbColors.zinc500 } }, '✕')))), h(Select, {
       value: '', 'aria-label': 'Agregar músculo al día ' + (di + 1),
       options: [['', 'Agregar músculo…'], ...groups.filter(g => rows[g].start > 0 && !rows[g].days.includes(di)).map(g => [g, g])],
       onChange: e => { const g = e.target.value; if (g) onDays(g, [...rows[g].days, di]); }, style: { ...field, width: '100%' }
@@ -8574,7 +8621,7 @@ function GenerarSesionesModal({ program, coachId, groups, week, dayPlan, priorit
   };
   const comoExs = (w, listas) => w.days.flatMap((d, di) => [...mains(d).map(dx => ({ id: dx.exerciseId, sets: dx.sets || 0, parcial: esParcial(dx.notes) })), ...listas[di].map(k => ({ id: k.ex.id, sets: k.sets, parcial: !!parc[di + '|' + k.ex.id] }))]);
   // La meta de cada músculo cuenta directas más indirectas: se bajan directas hasta que el total quede en la
-  // meta, sin pasar de quitar la mitad, sin bajar del mínimo de su rango y dejando al menos 1 serie en cada día. Bajar un músculo cambia las
+  // meta, sin pasar de quitar la mitad, sin bajar del mínimo de su rango y dejando al menos 2 series en cada día. Bajar un músculo cambia las
   // indirectas de otros, por eso se repite unas veces.
   const ajustar = w => {
     const base = w.days.map(d => Object.fromEntries(groups.map(g => [g, d.done || already(d, g) ? 0 : setsOf(w, d, g)])));
@@ -8591,7 +8638,7 @@ function GenerarSesionesModal({ program, coachId, groups, week, dayPlan, priorit
         let quitar = Math.min(Math.floor(tot / 2), priorityOf(g) === 'Máxima' ? Math.max(0, Math.ceil(suma - r.max)) : Math.min(Math.floor(ind[g] || 0), Math.max(0, Math.floor(suma - r.min))));
         while (quitar > 0) {
           const di = next.reduce((b, d, i) => d[g] > next[b][g] ? i : b, 0);
-          if (next[di][g] <= 1) break;
+          if (next[di][g] <= 2) break;
           next[di][g]--;
           quitar--;
         }
@@ -8602,7 +8649,9 @@ function GenerarSesionesModal({ program, coachId, groups, week, dayPlan, priorit
     return cur;
   };
   const planes = !cat ? [] : program.weeks.map(ajustar);
-  const cells = planes.flatMap((pl, wi) => program.weeks[wi].days.flatMap((d, di) => groups.filter(g => pl[di][g] && pl[di][g] !== setsOf(program.weeks[wi], d, g) && forDay(program.weeks[wi], wi, di, pl).some(k => k.g === g)).map(g => ({ g, week: program.weeks[wi].week, di, sets: pl[di][g] }))));
+  const cells = planes.flatMap((pl, wi) => program.weeks[wi].days.flatMap((d, di) => groups.filter(g => pl[di][g] && pl[di][g] !== setsOf(program.weeks[wi], d, g) && forDay(program.weeks[wi], wi, di, pl).some(k => k.g === g)).map(g => ({ g, week: program.weeks[wi].week, di: d.dayIndex, de: setsOf(program.weeks[wi], d, g), sets: pl[di][g] }))));
+  // Músculos que bajan en la tabla de Dosificación porque sus indirectas ya cuentan (en la semana que se ve)
+  const bajan = w => groups.map(g => ({ g, de: w.days.reduce((a, d) => a + setsOf(w, d, g), 0), menos: cells.filter(c => c.g === g && c.week === w.week).reduce((a, c) => a + c.de - c.sets, 0) })).filter(x => x.menos);
   const fases = program.weeks.map(w => w.phase || '');
   // Reparto de cargas: uno por bloque, con la semana de más series del bloque. Lo que el coach elige a mano manda.
   const bloques = bloquesDe(fases);
@@ -8675,7 +8724,7 @@ function GenerarSesionesModal({ program, coachId, groups, week, dayPlan, priorit
     value: receta.modo, 'aria-label': 'Cómo se marca la fatiga', options: [['carga', 'Carga (tu sistema)'], ['ejercicio', 'Ejercicio y RIR']], onChange: e => setR('modo', e.target.value), style: { width: 190, minHeight: 44 }
   })), receta.modo === 'carga' ? h("div", { style: line }, 'Alta hasta', num('altaHasta', 'Fatiga alta hasta estas repeticiones'), 'reps, media hasta', num('mediaHasta', 'Fatiga media hasta estas repeticiones')) : null, h("div", { style: line }, 'Series indirectas cuentan', h(Select, {
     value: receta.indirecta, 'aria-label': 'Cómo cuentan las series indirectas', options: [[1, 'Completas'], [0.5, 'A la mitad'], [0, 'Nada']], onChange: e => setR('indirecta', parseFloat(e.target.value)), style: { width: 140, minHeight: 44 }
-  })))), h("div", { style: { display: 'flex', flexWrap: 'wrap', gap: '0 24px' } }, h("label", { style: { ...line, minHeight: 44 } }, h("input", { type: 'checkbox', checked: receta.descontar, onChange: e => setR('descontar', e.target.checked), style: { width: 20, height: 20 } }), 'La meta incluye las indirectas'), h("label", { style: { ...line, minHeight: 44 } }, h("input", { type: 'checkbox', checked: receta.cargas, onChange: e => setR('cargas', e.target.checked), style: { width: 20, height: 20 } }), 'Repartir cargas según el bloque'), h("label", { style: { ...line, minHeight: 44 } }, h("input", { type: 'checkbox', checked: receta.rirCarga, onChange: e => setR('rirCarga', e.target.checked), style: { width: 20, height: 20 } }), 'RIR según la carga'), h("label", { style: { ...line, minHeight: 44 } }, h("input", { type: 'checkbox', checked: conCal, onChange: e => setConCal(e.target.checked), style: { width: 20, height: 20 } }), 'Poner calentamiento'), conCal ? h("label", { style: { ...line, minHeight: 44 } }, h("input", { type: 'checkbox', checked: conEq, onChange: e => { setConEq(e.target.checked); setCal({}); }, style: { width: 20, height: 20 } }), 'Con equilibrio en pierna y full body') : null), cuid && (cuid.activas.length || cuid.detalle || cuid.equipo) ? h("div", { style: { ...box, background: cbColors.amber100, color: cbColors.amber700 } }, h("b", null, 'De su expediente. '), cuid.activas.length ? 'Lesión sin resolver: ' + cuid.activas.map(k => LESION_REGION[k][0]).join(', ') + '. ' : '', cuid.detalle ? 'Detalle: ' + cuid.detalle.replace(/\.$/, '') + '. ' : '', cuid.equipo ? 'Lugar y equipo: ' + cuid.equipo.replace(/\.$/, '') + '. ' : '', 'No quité ningún ejercicio por esto: cambia los que no le convengan. Los que marques en "Ejercicios excluidos" no se proponen.') : null, err ? h("div", { style: { ...box, background: cbColors.red100, color: cbColors.red700 } }, err) : null, !cat && !err ? h("div", { style: { padding: 24, textAlign: 'center', color: cbColors.zinc500 } }, 'Cargando catálogo…') : null, cat && !rows.length && !calRows.length && !days.some(d => d.faltan.length) ? h("div", { style: { ...box, background: cbColors.zinc50, color: cbColors.zinc600 } }, 'No hay nada que poner: los músculos con series ya tienen ejercicios, o todavía no repartiste series en "Prioridades y volumen".') : null, cat ? h("label", { style: { ...line, fontWeight: 700, margin: '16px 0 8px' } }, 'Ver', h(Select, { value: showW.week, 'aria-label': 'Semana que quieres ver', options: program.weeks.map(w => [w.week, 'Semana ' + w.week]), onChange: e => setSeeW(+e.target.value), style: { width: 140, minHeight: 44 } }), showW.phase ? h("span", { style: { color: PHASE_COLOR[showW.phase] } }, FASE_CORTA[showW.phase] || showW.phase) : null) : null, cat && enSemana.length ? h("div", { style: { fontSize: 13.5, lineHeight: 1.5, marginBottom: 10 } }, h("div", { 'aria-hidden': true, style: { display: 'flex', height: 10, borderRadius: 5, overflow: 'hidden', marginBottom: 6 } }, pcts.map((v, i) => h("div", { key: i, style: { width: v + '%', background: [cbColors.red700, cbColors.amber700, cbColors.zinc400][i] } }))), h("b", null, 'Cargas de la semana: '), pcts[0] + '% pesada, ' + pcts[1] + '% moderada, ' + pcts[2] + '% ligera.', receta.cargas ? ' Referencia del bloque: ' + metaCargas.join(', ') + '.' + (pcts.some((v, i) => Math.abs(v - metaCargas[i]) > 10) ? ' No se acercó más sin poner pesado un aislado, ligero un multiarticular o pasar tu tope de fatiga alta.' : '') : '', showW.phase === 'descarga' && receta.descPeso ? ' En esta semana tu cliente ve ' + receta.descPeso + '% menos de peso.' : '', cuid && cuid.activas.length ? ' Tiene una lesión sin resolver: considera menos carga pesada.' : '') : null, h("div", { style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(270px, 1fr))', gap: 10 } }, days.map(d => {
+  })))), h("div", { style: { display: 'flex', flexWrap: 'wrap', gap: '0 24px' } }, h("label", { style: { ...line, minHeight: 44 } }, h("input", { type: 'checkbox', checked: receta.descontar, onChange: e => setR('descontar', e.target.checked), style: { width: 20, height: 20 } }), 'La meta incluye las indirectas'), h("label", { style: { ...line, minHeight: 44 } }, h("input", { type: 'checkbox', checked: receta.cargas, onChange: e => setR('cargas', e.target.checked), style: { width: 20, height: 20 } }), 'Repartir cargas según el bloque'), h("label", { style: { ...line, minHeight: 44 } }, h("input", { type: 'checkbox', checked: receta.rirCarga, onChange: e => setR('rirCarga', e.target.checked), style: { width: 20, height: 20 } }), 'RIR según la carga'), h("label", { style: { ...line, minHeight: 44 } }, h("input", { type: 'checkbox', checked: conCal, onChange: e => setConCal(e.target.checked), style: { width: 20, height: 20 } }), 'Poner calentamiento'), conCal ? h("label", { style: { ...line, minHeight: 44 } }, h("input", { type: 'checkbox', checked: conEq, onChange: e => { setConEq(e.target.checked); setCal({}); }, style: { width: 20, height: 20 } }), 'Con equilibrio en pierna y full body') : null), cuid && (cuid.activas.length || cuid.detalle || cuid.equipo) ? h("div", { style: { ...box, background: cbColors.amber100, color: cbColors.amber700 } }, h("b", null, 'De su expediente. '), cuid.activas.length ? 'Lesión sin resolver: ' + cuid.activas.map(k => LESION_REGION[k][0]).join(', ') + '. ' : '', cuid.detalle ? 'Detalle: ' + cuid.detalle.replace(/\.$/, '') + '. ' : '', cuid.equipo ? 'Lugar y equipo: ' + cuid.equipo.replace(/\.$/, '') + '. ' : '', 'No quité ningún ejercicio por esto: cambia los que no le convengan. Los que marques en "Ejercicios excluidos" no se proponen.') : null, err ? h("div", { style: { ...box, background: cbColors.red100, color: cbColors.red700 } }, err) : null, !cat && !err ? h("div", { style: { padding: 24, textAlign: 'center', color: cbColors.zinc500 } }, 'Cargando catálogo…') : null, cat && !rows.length && !calRows.length && !days.some(d => d.faltan.length) ? h("div", { style: { ...box, background: cbColors.zinc50, color: cbColors.zinc600 } }, 'No hay nada que poner: los músculos con series ya tienen ejercicios, o todavía no repartiste series en "Prioridades y volumen".') : null, cat ? h("label", { style: { ...line, fontWeight: 700, margin: '16px 0 8px' } }, 'Ver', h(Select, { value: showW.week, 'aria-label': 'Semana que quieres ver', options: program.weeks.map(w => [w.week, 'Semana ' + w.week]), onChange: e => setSeeW(+e.target.value), style: { width: 140, minHeight: 44 } }), showW.phase ? h("span", { style: { color: PHASE_COLOR[showW.phase] } }, FASE_CORTA[showW.phase] || showW.phase) : null) : null, cat && enSemana.length ? h("div", { style: { fontSize: 13.5, lineHeight: 1.5, marginBottom: 10 } }, h("div", { 'aria-hidden': true, style: { display: 'flex', height: 10, borderRadius: 5, overflow: 'hidden', marginBottom: 6 } }, pcts.map((v, i) => h("div", { key: i, style: { width: v + '%', background: [cbColors.red700, cbColors.amber700, cbColors.zinc400][i] } }))), h("b", null, 'Cargas de la semana: '), pcts[0] + '% pesada, ' + pcts[1] + '% moderada, ' + pcts[2] + '% ligera.', receta.cargas ? ' Referencia del bloque: ' + metaCargas.join(', ') + '.' + (pcts.some((v, i) => Math.abs(v - metaCargas[i]) > 10) ? ' No se acercó más sin poner pesado un aislado, ligero un multiarticular o pasar tu tope de fatiga alta.' : '') : '', showW.phase === 'descarga' && receta.descPeso ? ' En esta semana tu cliente ve ' + receta.descPeso + '% menos de peso.' : '', cuid && cuid.activas.length ? ' Tiene una lesión sin resolver: considera menos carga pesada.' : '') : null, bajan(showW).length ? h("div", { style: { ...box, margin: '0 0 10px', background: cbColors.zinc50, color: cbColors.zinc600 } }, 'Con las indirectas ya llegan a su número, así que en la semana ' + showW.week + ' pongo menos directas y tu tabla queda igual: ' + bajan(showW).map(x => x.g + ' de ' + x.de + ' a ' + (x.de - x.menos)).join(', ') + '. Si las quieres todas directas, quita "La meta incluye las indirectas".') : null, h("div", { style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(270px, 1fr))', gap: 10 } }, days.map(d => {
     const w = [];
     if (d.list.length) {
       if (d.m > receta.multiMax || d.m < receta.multiMin) w.push('Multiarticulares: ' + d.m + '; tu receta pide de ' + receta.multiMin + ' a ' + receta.multiMax + '.');
@@ -8822,52 +8871,45 @@ function CopiarSesionModal({ day, days, alcance, onCopy, onClose, busy }) {
 }
 
 /* ── Pasa las series planeadas a los ejercicios que YA están puestos. Solo cambia `sets` (y el RIR si
-   el coach lo pide), de la semana actual en adelante y en sesiones sin registrar. ── */
-function PasarSeriesModal({ program, groups, curWeek, dayPlan, onClose, onApplied, rirIni }) {
+   el coach lo pide), de la semana actual en adelante y en sesiones sin registrar. También al revés: si el coach ajustó los
+   ejercicios a mano, deja la tabla como están ellos. ── */
+function PasarSeriesModal({ program, groups, curWeek, dayPlan, onClose, onApplied, onAlReves, rirIni }) {
   const h = React.createElement;
   const [withRir, setWithRir] = React.useState(!!rirIni);
   const [busy, setBusy] = React.useState(false);
   const [err, setErr] = React.useState('');
   const fases = program.weeks.map(w => w.phase || '');
+  const comp = seriesPorPasar(program, groups, curWeek, dayPlan);
   const changes = [];
-  const short = [];
-  program.weeks.forEach((w, wi) => {
-    if (w.week < curWeek) return;
-    w.days.forEach((day, di) => {
-      if (day.done || dayShowsPerf(program, day)) return;
-      const pl = dayPlan[w.week + '-' + di] || {};
-      groups.forEach(g => {
-        if (!pl[g]) return;
-        const exs = day.exercises.filter(dx => dx.group === g && dx.section !== 'calentamiento' && dx.section !== 'enfriamiento');
-        if (!exs.length) return;
-        const next = ajustarSeries(exs.map(dx => dx.sets || 1), pl[g]);
-        const sum = next.reduce((a, b) => a + b, 0);
-        if (sum !== pl[g]) short.push('S' + w.week + ' ' + day.name + ', ' + g + ': queda en ' + sum + ' de ' + pl[g]);
-        exs.forEach((dx, k) => {
-          const rir = withRir ? rirDe(fases, wi, program.level || 'I', loadOf(dx)) : null;
-          const pct = leerReceta().descPeso;
-          const sin = (dx.notes || '').replace(/\s*descarga: \d+% menos de peso\.?/i, '').trim();
-          const nota = fases[wi] === 'descarga' && pct && !esAsistido(dx.name) ? (sin ? sin + ' ' : '') + notaDescarga(pct) : sin;
-          const patch = withRir && nota !== (dx.notes || '').trim() ? { notes: nota } : {};
-          if (next[k] !== dx.sets) patch.sets = next[k];
-          if (rir != null && String(dx.rir) !== String(rir)) patch.rir = rir;
-          if (Object.keys(patch).length) changes.push({ id: dx.id, patch, text: 'S' + w.week + ' ' + day.name + ': ' + dx.name + (patch.sets ? ', ' + dx.sets + ' → ' + patch.sets + ' series' : '') + (patch.rir != null ? ', RIR ' + (dx.rir ?? '—') + ' → ' + patch.rir : '') + (patch.notes != null ? nota !== sin ? ', ' + pct + '% menos de peso' : ', sin la nota de descarga' : '') });
-        });
-      });
-    });
-  });
+  [...comp.iguales, ...comp.difieren].sort((a, b) => a.wi - b.wi || a.day.dayIndex - b.day.dayIndex).forEach(({ day, exs, next, week, wi }) => exs.forEach((dx, k) => {
+    const rir = withRir ? rirDe(fases, wi, program.level || 'I', loadOf(dx)) : null;
+    const pct = leerReceta().descPeso;
+    const sin = (dx.notes || '').replace(/\s*descarga: \d+% menos de peso\.?/i, '').trim();
+    const nota = fases[wi] === 'descarga' && pct && !esAsistido(dx.name) ? (sin ? sin + ' ' : '') + notaDescarga(pct) : sin;
+    const patch = withRir && nota !== (dx.notes || '').trim() ? { notes: nota } : {};
+    if (next[k] !== dx.sets) patch.sets = next[k];
+    if (rir != null && String(dx.rir) !== String(rir)) patch.rir = rir;
+    if (Object.keys(patch).length) changes.push({ id: dx.id, patch, week, di: day.dayIndex, dia: day.name, name: dx.name, que: [patch.sets ? 'de ' + dx.sets + ' a ' + patch.sets + ' series' : '', patch.rir != null ? 'RIR ' + (dx.rir ?? '—') + ' a ' + patch.rir : '', patch.notes != null ? nota !== sin ? pct + '% menos de peso' : 'sin la nota de descarga' : ''].filter(Boolean).join(', ') });
+  }));
+  // Un renglón por ejercicio y cambio, con sus semanas juntas
+  const lista = Object.values(changes.reduce((o, c) => { const k = c.di + '|' + c.name + '|' + c.que; (o[k] = o[k] || { ...c, weeks: [] }).weeks.push(c.week); return o; }, {})).sort((a, b) => a.di - b.di || a.weeks[0] - b.weeks[0]);
+  const ejercicios = new Set(changes.map(c => c.di + '|' + c.name)).size;
+  const porDia = xs => enLista([...new Set(xs.map(x => x.g + ' (' + x.day.name + ')'))], 6);
+  const short = comp.difieren.filter(x => x.next.reduce((a, b) => a + b, 0) !== x.plan).map(x => 'S' + x.week + ' ' + x.day.name + ', ' + x.g + ': queda en ' + x.next.reduce((a, b) => a + b, 0) + ' de ' + x.plan);
   const apply = async () => {
     setBusy(true);
-    const res = await window.CBS.bulkPatchExercises(changes);
+    const res = await window.CBS.editarEjercicios({ patches: changes.map(({ id, patch }) => ({ id, patch })) });
     setBusy(false);
-    if (res.error) setErr('No se guardó completo: ' + res.error + '. Puedes volver a intentarlo.');else onApplied();
+    if (res.error) setErr('No se guardó completo: ' + res.error + '. Puedes volver a intentarlo.');else onApplied({ texto: ejercicios + (ejercicios === 1 ? ' ejercicio cambió' : ' ejercicios cambiaron') + ' en ' + semanasTexto(changes.map(c => c.week)) + '.', op: res.undo });
   };
+  const aviso = { fontSize: 13, lineHeight: 1.6, borderRadius: 10, padding: '9px 12px', marginTop: 10, background: cbColors.amber100, color: cbColors.amber700 };
+  const alReves = [...comp.difieren, ...comp.sobran];
   return h(Modal, {
     title: 'Pasar series a los ejercicios',
-    width: 560,
+    width: 600,
     onClose,
-    footer: h(React.Fragment, null, h(Btn, { variant: 'outline', onClick: onClose }, 'Cancelar'), h(Btn, { onClick: apply, disabled: busy || !changes.length }, busy ? 'Guardando…' : changes.length ? 'Cambiar ' + changes.length + (changes.length === 1 ? ' ejercicio' : ' ejercicios') : 'Sin cambios'))
-  }, h("p", { style: { fontSize: 13.5, color: cbColors.zinc600, margin: '0 0 12px', lineHeight: 1.5 } }, "Ajusta las series de los ejercicios que ya pusiste para que sumen lo planeado. Tu cliente verá el cambio. No toca semanas pasadas, sesiones ya registradas ni pesos."), h("label", { style: { display: 'flex', gap: 8, alignItems: 'center', fontSize: 14, fontWeight: 600, marginBottom: 12 } }, h("input", { type: 'checkbox', checked: withRir, onChange: e => setWithRir(e.target.checked) }), "También poner el RIR de cada fase y el peso de la descarga"), changes.length ? h("div", { style: { maxHeight: 260, overflowY: 'auto', fontSize: 13, lineHeight: 1.7, border: '1px solid ' + cbColors.zinc100, borderRadius: 10, padding: '8px 12px' } }, changes.map(c => h("div", { key: c.id }, c.text))) : h("div", { style: { fontSize: 13.5, color: cbColors.zinc500 } }, "No hay nada que cambiar: los ejercicios ya suman lo planeado, o falta aplicar un volumen o poner ejercicios."), short.length ? h("div", { style: { fontSize: 13, lineHeight: 1.6, borderRadius: 10, padding: '9px 12px', marginTop: 10, background: cbColors.amber100, color: cbColors.amber700 } }, "Uso de 1 a 6 series por ejercicio, así que aquí falta agregar o quitar uno a mano: ", short.slice(0, 6).join('; '), short.length > 6 ? ' y ' + (short.length - 6) + ' más.' : '.') : null, err ? h("div", { style: { color: cbColors.red700, fontSize: 13, marginTop: 10 } }, err) : null);
+    footer: h(React.Fragment, null, h(Btn, { variant: 'outline', onClick: onClose }, 'Cancelar'), h(Btn, { onClick: apply, disabled: busy || !changes.length }, busy ? 'Guardando…' : changes.length ? 'Cambiar ' + ejercicios + (ejercicios === 1 ? ' ejercicio' : ' ejercicios') : 'Sin cambios'))
+  }, h("p", { style: { fontSize: 13.5, color: cbColors.zinc600, margin: '0 0 12px', lineHeight: 1.5 } }, "Ajusta las series de los ejercicios que ya pusiste para que sumen lo de tu tabla. Tu cliente verá el cambio. No toca semanas pasadas, sesiones ya registradas ni pesos."), h("label", { style: { display: 'flex', gap: 8, alignItems: 'center', minHeight: 44, fontSize: 14, fontWeight: 600, marginBottom: 8 } }, h("input", { type: 'checkbox', checked: withRir, onChange: e => setWithRir(e.target.checked), style: { width: 20, height: 20 } }), "También poner el RIR de cada fase y el peso de la descarga"), lista.length ? h("div", { role: 'list', 'aria-label': 'Lo que cambia', style: { maxHeight: 300, overflowY: 'auto', fontSize: 13.5, lineHeight: 1.5, border: '1px solid ' + cbColors.zinc100, borderRadius: 10, padding: '4px 12px' } }, lista.map((c, i) => h("div", { key: i, role: 'listitem', style: { padding: '7px 0', borderTop: i ? '1px solid ' + cbColors.zinc100 : 'none' } }, h("b", null, c.name), ' ', c.que, h("div", { style: { fontSize: 12.5, color: cbColors.zinc500 } }, c.dia + ', ' + semanasTexto(c.weeks))))) : h("div", { style: { fontSize: 13.5, color: cbColors.zinc500 } }, comp.iguales.length ? 'No hay nada que cambiar: los ejercicios ya suman lo de tu tabla.' : 'No hay nada que cambiar: todavía no hay ejercicios o falta poner series en la tabla.'), comp.faltan.length ? h("div", { style: aviso }, 'Con series en la tabla y sin ejercicios: ' + porDia(comp.faltan) + '. Ponlos con "Generar programa" o agrégalos en Programa.') : null, comp.sobran.length ? h("div", { style: aviso }, 'En 0 en la tabla, pero con ejercicios: ' + porDia(comp.sobran) + '. Aquí no quito ejercicios: si ya no van, quítalos en Programa.') : null, short.length ? h("div", { style: aviso }, "Uso de 1 a 6 series por ejercicio, así que aquí falta agregar o quitar uno a mano: ", short.slice(0, 6).join('; '), short.length > 6 ? ' y ' + (short.length - 6) + ' más.' : '.') : null, alReves.length && onAlReves ? h("div", { style: { fontSize: 13, lineHeight: 1.5, color: cbColors.zinc600, borderTop: '1px solid ' + cbColors.zinc100, marginTop: 14, paddingTop: 12 } }, '¿Ajustaste los ejercicios a mano y esos son los buenos?', h("div", { style: { marginTop: 8 } }, h(Btn, { size: 'sm', variant: 'outline', disabled: busy, style: { minHeight: 44, whiteSpace: 'normal' }, onClick: () => onAlReves(alReves) }, 'Dejar la tabla como los ejercicios'))) : null, err ? h("div", { style: { color: cbColors.red700, fontSize: 13, marginTop: 10 } }, err) : null);
 }
 
 /* ── Fase macro por semana (capacidad/rendimiento/específico) -- el coach la
@@ -8966,9 +9008,25 @@ function ProgramEditorSupa({
     setBusy(false);
     const u = res.undo;
     if (u.patches.length || u.deleteIds.length || u.insertRows.length) setUndos(l => [...l, { text, op: u }].slice(-15));
-    if (res.error) setErr('No se guardó completo: ' + res.error);
+    if (res.error) setErr('No se guardó completo: ' + res.error);else seguirPlan(op.patches);
     onChanged();
     return !res.error;
+  };
+  /* Si los ejercicios de un músculo sumaban lo que dice la tabla de Dosificación y aquí cambian sus series, la tabla toma el
+     número nuevo: así los dos lados dicen lo mismo. Si ya eran distintos, la tabla se queda como está. */
+  const seguirPlan = async (patches = []) => {
+    const plan = await planListo.current;
+    const nuevas = Object.fromEntries(patches.filter(x => x.patch.sets != null).map(x => [x.id, x.patch.sets]));
+    const celdas = program.weeks.flatMap(w => w.days.flatMap(day => [...new Set(day.exercises.filter(dx => nuevas[dx.id] != null).map(dx => dx.group))].flatMap(g => {
+      const exs = sinCalentar(day).filter(dx => dx.group === g), suma = f => exs.reduce((a, dx) => a + f(dx), 0);
+      const hay = (plan[w.week + '-' + day.dayIndex] || {})[g], sets = suma(dx => nuevas[dx.id] ?? (dx.sets || 0));
+      return hay != null && hay === suma(dx => dx.sets || 0) && hay !== sets ? [{ program_id: program.id, patient_id: program.patient_id, coach_id: coachId, week_number: w.week, day_index: day.dayIndex, muscle_group: g, sets }] : [];
+    })));
+    if (!celdas.length) return;
+    const nuevo = celdas.reduce((o, c) => ({ ...o, [c.week_number + '-' + c.day_index]: { ...o[c.week_number + '-' + c.day_index], [c.muscle_group]: c.sets } }), plan);
+    planListo.current = Promise.resolve(nuevo);
+    setDayPlan(nuevo);
+    cbPlanCola = cbPlanCola.then(() => window.CBS.upsertDayPlan(celdas)).then(r => { if (r.error) setErr('Los ejercicios sí cambiaron, pero Dosificación quedó con las series de antes: ' + r.error); }).catch(() => {});
   };
   const deshacer = async () => {
     const last = undos[undos.length - 1];
@@ -8979,7 +9037,10 @@ function ProgramEditorSupa({
     const res = await window.CBS.editarEjercicios(last.op);
     busyRef.current = false;
     setBusy(false);
-    if (res.error) setErr('No se pudo deshacer: ' + res.error);else setUndos(l => l.slice(0, -1));
+    if (res.error) setErr('No se pudo deshacer: ' + res.error);else {
+      setUndos(l => l.slice(0, -1));
+      seguirPlan(last.op.patches);
+    }
     onChanged();
   };
   const YA_REGISTRADA = 'Esa sesión ya está registrada, así que no la cambié.';
@@ -9017,6 +9078,7 @@ function ProgramEditorSupa({
   const [catalog, setCatalog] = React.useState(null);
   const [velocityZones, setVelocityZones] = React.useState([]);
   const [dayPlan, setDayPlan] = React.useState({});
+  const planListo = React.useRef(Promise.resolve({})); // el plan de Dosificación ya leído, con lo que se cambie aquí
   const [showAll, setShowAll] = React.useState(false);
   const [err, setErr] = React.useState('');
   const [busy, setBusy] = React.useState(false);
@@ -9032,7 +9094,7 @@ function ProgramEditorSupa({
   React.useEffect(() => {
     window.CBS.listExercises().then(setCatalog);
     window.CBS.listVelocityZones().then(setVelocityZones);
-    window.CBS.getDosificacionData(program.id).then(d => setDayPlan(d.dayPlan));
+    planListo.current = cbPlanCola.then(() => window.CBS.getDosificacionData(program.id)).then(d => { setDayPlan(d.dayPlan); return d.dayPlan; }).catch(() => ({}));
     window.CBS.listReadinessChecks(client.id).then(setReadiness);
     window.CBS.listWorkoutLogs(program.id).then(setWorkoutLogs);
     window.CBS.listSportEvents(client.id).then(setSportEvents);
@@ -9344,6 +9406,7 @@ function ProgramEditorSupa({
       setErr(res.error);
       return;
     }
+    if (editEx.dx.id) seguirPlan([{ id: editEx.dx.id, patch: { sets: parseInt(editEx.dx.sets) || 1 } }]);
     setEditEx(null);
     onChanged();
   };
@@ -11469,14 +11532,15 @@ const PHASE_GUIDELINE_HIP = {
   mantenimiento: 'Mantenimiento e intensificación: las series ya no suben y cada semana se entrena más cerca del fallo. En avanzados cabe un sobrealcance funcional corto (rest-pause, myo-reps o dropset). Si el rendimiento cae claramente, pasa a descarga.',
   descarga: 'Descarga: baja las series de 30 a 70% y la carga de 10 a 30% para quitar fatiga antes del siguiente bloque.'
 };
-/* Punto de partida editable por prioridad. PROPUESTA pendiente de validar por el coach: inicio de
-   6 a 8 series semanales (su indicación, 31 dic 2026); el tope es el máximo de VOL_PRIORITY. */
+/* Punto de partida sugerido por prioridad; el coach lo cambia en "Prioridades y volumen". Inicio de 6 a 8 series
+   semanales (su indicación, 31 dic 2026) y Mantenimiento en 2, porque una sola serie saca de onda al cliente (1 ene
+   2027). El tope es el máximo de VOL_PRIORITY. */
 const VOL_FASES_DEFAULT = {
   'Máxima': { start: 8, step: 2 },
   'Primaria': { start: 8, step: 2 },
   'Secundaria': { start: 6, step: 1 },
   'Terciaria': { start: 2, step: 0 },
-  'Mantenimiento': { start: 1, step: 0 },
+  'Mantenimiento': { start: 2, step: 0 },
   '—': { start: 0, step: 0 }
 };
 const DELOAD_PCT_DEFAULT = 50;
@@ -11522,6 +11586,134 @@ const ajustarSeries = (sets, target) => {
   }
   return out;
 };
+/* ── Un solo plan de series ──
+   El plan de un músculo es m[semana][sesión]: sus series, o null si esa semana no tiene esa sesión. La tabla de
+   Dosificación y la ventana "Prioridades y volumen" leen y cambian la misma matriz con estas funciones; por eso
+   enseñan el mismo número. Nada de esto toca los ejercicios: eso lo hace "Pasar series a los ejercicios". */
+const sumaFila = f => f.reduce((a, v) => a + (v || 0), 0);
+const esSuave = f => f === 'descarga' || f === 'competitivo';
+const sesionesDe = program => {
+  const out = {};
+  program.weeks.forEach(w => w.days.forEach(d => { if (!out[d.dayIndex]) out[d.dayIndex] = { k: d.dayIndex, name: d.name, tipo: d.sessionType }; }));
+  return Object.values(out).sort((a, b) => a.k - b.k);
+};
+// Sin número planeado, cuenta las series de los ejercicios que ese día ya tiene.
+const planDeMusculo = (program, dayPlan, ses, g) => program.weeks.map(w => ses.map(s => {
+  const day = w.days.find(d => d.dayIndex === s.k);
+  if (!day) return null;
+  const pl = dayPlan[w.week + '-' + s.k];
+  return pl && pl[g] != null ? pl[g] : day.exercises.reduce((a, dx) => a + (dx.group === g ? dx.sets || 0 : 0), 0);
+}));
+// Regresa dayPlan con la matriz nueva de un músculo. Las semanas que no cambiaron se quedan como estaban.
+const ponerPlan = (dayPlan, program, ses, g, antes, m) => {
+  const out = { ...dayPlan };
+  m.forEach((f, i) => {
+    if (f.every((v, k) => v === antes[i][k])) return;
+    f.forEach((v, k) => { const key = program.weeks[i].week + '-' + ses[k].k; if (v != null) out[key] = { ...(out[key] || {}), [g]: v }; });
+  });
+  return out;
+};
+// Lleva una semana a `total`, de una serie en una: agrega donde hay menos y quita donde hay más. `usa` = sesiones donde va.
+const moverSeries = (fila, total, usa) => {
+  const en = fila.map((v, k) => k).filter(k => fila[k] != null && (usa ? usa.includes(k) : fila[k] > 0));
+  const out = fila.map((v, k) => v == null ? null : en.includes(k) ? v : 0);
+  let falta = en.length ? total - sumaFila(out) : 0;
+  while (falta) {
+    const k = en.reduce((a, b) => falta > 0 ? out[b] < out[a] ? b : a : out[b] >= out[a] ? b : a);
+    out[k] += Math.sign(falta);
+    falta -= Math.sign(falta);
+  }
+  return out;
+};
+// Una descarga sale de la última semana normal: baja `pct` y deja al menos `min` series por sesión (o las que tenga, si son menos).
+const DESCARGA_MIN_DEFAULT = 2;
+const minDescarga = () => { try { return parseInt(localStorage.getItem('cb_min_descarga')) || DESCARGA_MIN_DEFAULT; } catch (e) { return DESCARGA_MIN_DEFAULT; } };
+const normalAntes = (fases, i) => { let j = i - 1; while (j >= 0 && esSuave(fases[j])) j--; return j; };
+const filaDescarga = (ref, hay, { pct, min }) => {
+  const base = ref.map((v, k) => hay[k] == null ? null : v || 0);
+  const n = sumaFila(ref);
+  return moverSeries(base, Math.min(n, Math.max(Math.round(n * (1 - pct / 100)), base.reduce((a, v) => a + Math.min(min, v || 0), 0), 1)));
+};
+// Series de cada semana desde i0, con v en i0. El bloque que sigue empieza un escalón arriba de como empezó este (`inicio`).
+const progresionDesde = (fases, i0, v, { step, max }, inicio = v) => {
+  const b = bloquesDe(fases);
+  let cur = v;
+  return fases.map((f, i) => {
+    if (i > i0 && b[i] !== b[i - 1]) cur = Math.max(1, Math.min(max, inicio + step * (b[i] - b[i0])));
+    else if (i > i0 && f === 'acumulacion') cur = Math.max(cur, Math.min(max, cur + step));
+    return i < i0 ? null : cur;
+  });
+};
+/* Cambia un músculo en la semana i0 y, con `seguir`, en las que siguen. cambio = { total } o { di, v } (una sesión).
+   Las semanas siguientes suben o bajan lo mismo, así conservan su progresión; si llevaban siempre el mismo número, toman el
+   nuevo; las descargas se vuelven a calcular. Sin plan, o con `formula`, toma la progresión de las fases (`deCero`: no mira
+   cómo empezó el bloque). */
+const cambiarSeries = (m, i0, cambio, { fases, step = 0, max = 0, pct = DELOAD_PCT_DEFAULT, min = DESCARGA_MIN_DEFAULT, seguir, usa, formula, deCero }) => {
+  const T = m.map(sumaFila);
+  const di = cambio.di;
+  const porDia = di != null;
+  const nuevo = porDia ? cambio.v : cambio.total;
+  const antes = porDia ? m[i0][di] || 0 : T[i0];
+  const deFases = formula || T.slice(i0).every(t => !t);
+  const usadas = i => m[i].map((v, k) => v > 0 ? k : -1).filter(k => k >= 0);
+  const conSeries = T.map((_, i) => i).sort((a, b) => (a < i0) - (b < i0) || a - b).find(i => T[i]);
+  const van = i => usa || (T[i] ? usadas(i) : porDia ? [di] : conSeries == null ? [] : usadas(conSeries));
+  const out = m.slice();
+  out[i0] = porDia ? m[i0].map((v, k) => k === di ? nuevo : v) : moverSeries(m[i0], nuevo, van(i0));
+  if (!seguir || esSuave(fases[i0])) return out;
+  const v = sumaFila(out[i0]);
+  const tope = Math.max(max, v);
+  const bloque = bloquesDe(fases);
+  const ini = T[bloque.indexOf(bloque[i0])];
+  const prog = progresionDesde(fases, i0, v, { step, max: tope }, !deCero && ini && T[i0] ? Math.max(1, ini + v - T[i0]) : v);
+  const despues = m.map((_, i) => i).filter(i => i > i0);
+  const celda = i => porDia ? m[i][di] || 0 : T[i];
+  const normales = despues.filter(i => !esSuave(fases[i]) && T[i]);
+  const plano = normales.length > 0 && normales.every(i => celda(i) === celda(normales[0])) && (!step || celda(normales[0]) <= antes);
+  const sigue = i => {
+    const t = celda(i);
+    if (!nuevo || T[i0] && !T[i]) return 0;
+    if (plano) return nuevo;
+    if (!antes) return t || nuevo;
+    if (!t) return 0;
+    const d = nuevo - antes;
+    if (d < 0) return Math.max(Math.min(t, nuevo), t + d);
+    return Math.max(t, Math.min(t + d, t + Math.max(0, tope - T[i])), !porDia && bloque[i] === bloque[i0] ? nuevo : 0);
+  };
+  despues.filter(i => !esSuave(fases[i])).forEach(i => {
+    if (deFases) out[i] = moverSeries(m[i], v && prog[i], van(i));
+    else if (!porDia) out[i] = moverSeries(m[i], sigue(i), van(i));
+    else if (m[i][di] != null) { const x = sigue(i); out[i] = m[i].map((y, k) => k === di ? x : y); }
+  });
+  despues.filter(i => esSuave(fases[i])).forEach(i => {
+    const j = normalAntes(fases, i);
+    if (!v) out[i] = m[i].map(x => x == null ? null : 0);
+    else if (deFases) out[i] = filaDescarga(out[j], m[i], { pct, min });
+    else if (T[i0] && !T[i] || out[j].every((x, k) => x === m[j][k])) return; // en descarga no lo llevaba, o su bloque no cambió
+    else if (T[i] >= T[j] && T[i] !== sumaFila(filaDescarga(m[j], m[i], { pct, min }))) out[i] = moverSeries(m[i], sumaFila(out[j]), van(i)); // esa descarga no bajaba series: sigue igual
+    else out[i] = filaDescarga(out[j], m[i], { pct, min });
+  });
+  return out;
+};
+// ¿El plan lleva la progresión de sus fases? Las descargas solo cuentan si traen de más.
+const sigueFases = (m, i0, o) => {
+  const f = cambiarSeries(m, i0, { total: sumaFila(m[i0]) }, { ...o, seguir: true, formula: true });
+  return m.every((x, i) => i <= i0 || (esSuave(o.fases[i]) ? sumaFila(x) <= sumaFila(f[i]) : sumaFila(x) === sumaFila(f[i])));
+};
+// Lo que sube por semana, leído del plan; si no se ve, lo propio de la prioridad.
+const pasoDe = (m, i0, fases, porDefecto) => {
+  const i = fases.findIndex((f, k) => k > i0 && f === 'acumulacion' && !esSuave(fases[k - 1]));
+  const d = i < 0 ? 0 : sumaFila(m[i]) - sumaFila(m[i - 1]);
+  return d > 0 && d <= 6 ? d : porDefecto;
+};
+// Cuánto baja la descarga que ya trae la tabla: el porcentaje que más se repite. Si no se ve, el de siempre.
+const pctDescargaDe = (planes, fases) => {
+  const casos = planes.flatMap(m => fases.map((f, i) => [m[normalAntes(fases, i)], m[i], f]).filter(([ref, fila, f]) => esSuave(f) && ref && sumaFila(fila) && sumaFila(fila) < sumaFila(ref)));
+  const van = pct => casos.filter(([ref, fila]) => [1, 2].some(min => sumaFila(filaDescarga(ref, fila, { pct, min })) === sumaFila(fila))).length;
+  return [DELOAD_PCT_DEFAULT, 40, 60, 30, 70].reduce((a, p) => van(p) > van(a) ? p : a);
+};
+// El número que más se repite; si empatan, el menor.
+const moda = l => { const n = {}; l.forEach(v => { n[v] = (n[v] || 0) + 1; }); return +Object.keys(n).sort((a, b) => n[b] - n[a] || a - b)[0]; };
 // RIR entero de una semana: el más holgado del rango, salvo la última semana seguida de mantenimiento.
 const rirDeSemana = (fases, i, level) => {
   const rg = RIR_BY_PHASE[fases[i]] && RIR_BY_PHASE[fases[i]][level];
@@ -11757,23 +11949,24 @@ const nombresPorTipo = types => types.map((t, i) => {
 // Días por semana como máximo, según la prioridad. Criterio práctico (material de Azael): a igual volumen los
 // estudios no muestran ventaja clara de más días (Schoenfeld 2019, 10.1080/02640414.2018.1555906).
 const TOPE_DIAS = { 'Máxima': 4, 'Primaria': 3, 'Secundaria': 2, 'Terciaria': 1, 'Mantenimiento': 1 };
-// En qué días va cada músculo. Entra en los días de su tipo, con al menos 2 series por sesión y sin
-// pasar del tope de días de su prioridad. Cuando
-// sobran días escoge los menos cargados y más separados. peak = series de su semana más alta.
+// Días para un músculo, de los que le tocan: con al menos 2 series por sesión y sin pasar del tope de días de su prioridad.
+// Conserva primero los que ya usa; si faltan, escoge los menos cargados y más separados. pico = series de su semana más alta.
+const diasPara = (caben, prioridad, pico, carga, usa = []) => {
+  const n = Math.min(caben.length, Math.max(1, Math.floor(pico / 2)), TOPE_DIAS[prioridad] || 1);
+  const days = usa.filter(i => caben.includes(i)).slice(0, n);
+  const gap = i => days.length ? Math.min(...days.map(d => Math.abs(d - i))) : 0;
+  while (days.length < n) days.push(caben.filter(i => !days.includes(i)).sort((a, b) => carga[a] - carga[b] || gap(b) - gap(a) || a - b)[0]);
+  return days.sort((a, b) => a - b);
+};
+// En qué días va cada músculo según el tipo de cada día.
 const diasPorDivision = (types, groups, priorityOf, peak) => {
   const order = ['Máxima', 'Primaria', 'Secundaria', 'Terciaria', 'Mantenimiento'];
   const load = types.map(() => 0);
   const out = {};
   groups.slice().sort((a, b) => order.indexOf(priorityOf(a)) - order.indexOf(priorityOf(b))).forEach(g => {
-    const pr = priorityOf(g);
     if (!peak[g]) { out[g] = []; return; }
-    const fit = types.map((t, i) => i).filter(i => (TIPO_DIA[types[i]] || []).includes(g));
-    const n = Math.min(fit.length, Math.max(1, Math.floor(peak[g] / 2)), TOPE_DIAS[pr] || 1);
-    const days = [];
-    const gap = i => days.length ? Math.min(...days.map(d => Math.abs(d - i))) : 0;
-    while (days.length < n) days.push(fit.filter(i => !days.includes(i)).sort((a, b) => load[a] - load[b] || gap(b) - gap(a) || a - b)[0]);
-    days.sort((a, b) => a - b);
-    repartirSeries(peak[g], n || 1).forEach((s, k) => { if (days[k] != null) load[days[k]] += s; });
+    const days = diasPara(types.map((t, i) => i).filter(i => (TIPO_DIA[types[i]] || []).includes(g)), priorityOf(g), peak[g], load);
+    repartirSeries(peak[g], days.length || 1).forEach((s, k) => { if (days[k] != null) load[days[k]] += s; });
     out[g] = days;
   });
   return out;
@@ -11789,7 +11982,69 @@ const diasSugeridos = (group, names) => {
     return hit ? i : -1;
   }).filter(i => i >= 0);
 };
-window.CB_FASES = { fasesSugeridas, seriesPorFase, repartirSeries, ajustarSeries, rirDeSemana, rirPorCarga, repartirCargas, pctCargas, bloquesDe, leerFase, fasesConPaso, diasSugeridos, tipoDeDia, nombresPorTipo, diasPorDivision };
+/* Reglas para mover el plan. Las usan la ventana "Prioridades y volumen" y la tabla de Dosificación, por eso el mismo cambio
+   da lo mismo en los dos lados. `e` es un borrador { fases, pct, min, types, split, arr, rows } y rows[g] lleva la prioridad,
+   las series con las que arranca, lo que sube por semana, su tope, sus días y su plan `m`. `ref` es el plan del que parte al
+   mover el arranque: así + y − regresan al mismo lugar. */
+const ORDEN_PRIORIDAD = Object.keys(VOL_PRIORITY);
+const reglasDelPlan = ({ groups, ses, base, hoy }) => {
+  const names = ses.map(s => s.name);
+  const vacio = m => m.slice(hoy).every(f => !sumaFila(f));
+  // Primera semana que se puede mover: la actual, o la que sigue si la actual es descarga.
+  const semanaIni = e => { const i = e.fases.findIndex((f, k) => k >= hoy && !esSuave(f)); return i < 0 ? hoy : i; };
+  const opciones = (e, r, mas) => ({ fases: e.fases, step: r.step, max: r.max, pct: e.pct, min: e.min, seguir: true, ...mas });
+  const deTabla = (e, g, priority) => {
+    const m = base[g], i0 = semanaIni(e);
+    return { priority, step: pasoDe(m, i0, e.fases, VOL_FASES_DEFAULT[priority].step), max: Math.max(VOL_PRIORITY[priority].max, ...m.slice(i0).map(sumaFila)), start: sumaFila(m[i0]), days: ses.map((_, di) => di).filter(di => m.some((f, i) => i >= hoy && f[di] > 0)), m, ref: m, manual: false };
+  };
+  // Con cuántas series arranca una prioridad: el número que llevan sus músculos, o lo sugerido si no tiene ninguno.
+  const arranqueDe = (e, k) => {
+    const s = groups.filter(g => e.rows[g].priority === k && e.rows[g].start > 0).map(g => e.rows[g].start);
+    return s.length ? moda(s) : e.arr[k] || VOL_FASES_DEFAULT[k].start;
+  };
+  // Conserva los días que ya usa y agrega o quita según su prioridad, con al menos 2 series en cada uno.
+  const escogerDias = (e, g, r) => {
+    const i0 = semanaIni(e);
+    const usa = e.split ? [] : r.days.slice().sort((a, b) => (r.m[i0][b] || 0) - (r.m[i0][a] || 0));
+    const nombre = e.split ? [] : diasSugeridos(g, names);
+    const caben = ses.map((_, di) => di).filter(di => e.types[di] !== 'deporte' && (usa.includes(di) || nombre.includes(di) || (TIPO_DIA[e.types[di]] || []).includes(g)));
+    const carga = ses.map((_, di) => groups.reduce((a, x) => a + (x === g ? 0 : Math.max(...e.rows[x].m.map(f => f[di] || 0))), 0));
+    return diasPara(caben, r.priority, Math.max(...progresionDesde(e.fases, i0, r.start, r)), carga, usa);
+  };
+  const conFormula = (e, r, mas) => { const m = cambiarSeries(r.m, semanaIni(e), { total: r.start }, opciones(e, r, { formula: true, usa: r.days, ...mas })); return { ...r, m, ref: m }; };
+  const conInicio = (e, g, v) => {
+    const r = { ...e.rows[g], start: v };
+    if (v && !r.days.length) r.days = escogerDias(e, g, r);
+    r.m = cambiarSeries(r.ref, semanaIni(e), { total: v }, opciones(e, r, vacio(r.ref) ? { usa: r.days } : null));
+    return r;
+  };
+  // Toma el arranque de su prioridad nueva. Si sube de prioridad no le baja las series que ya llevaba.
+  const conPrioridad = (e, g, k) => {
+    if (k === '—') return deTabla(e, g, k);
+    const r = e.rows[g], arranque = arranqueDe(e, k);
+    const sube = ORDEN_PRIORIDAD.indexOf(k) < ORDEN_PRIORIDAD.indexOf(r.priority);
+    const q = { ...r, priority: k, step: VOL_FASES_DEFAULT[k].step, max: VOL_PRIORITY[k].max, start: sube ? Math.max(arranque, Math.min(r.start, VOL_PRIORITY[k].max)) : arranque };
+    if (!r.manual || !r.days.length) q.days = escogerDias(e, g, q);
+    return conFormula(e, q, { deCero: true });
+  };
+  const conDias = (e, r, days, manual) => {
+    const q = { ...r, days: days.slice().sort((a, b) => a - b), manual };
+    if (!q.days.length) return q; // conserva su número hasta que elija otro día
+    if (vacio(r.m)) return conFormula(e, q);
+    const agrega = q.days.some(d => !r.days.includes(d));
+    const m = r.m.map((f, i) => i < hoy ? f : moverSeries(agrega ? f.map(v => v == null ? null : 0) : f, sumaFila(f), q.days));
+    return { ...q, m, ref: m };
+  };
+  const inicial = (fases, fasesHoy, prioridadDe) => {
+    const e = { fases, pct: pctDescargaDe(groups.map(g => base[g]), fasesHoy), min: minDescarga(), types: ses.map(s => s.tipo === 'deporte' ? 'deporte' : tipoDeDia(s.name)), split: false, rename: false, arr: {}, rows: {} };
+    groups.forEach(g => { e.rows[g] = deTabla(e, g, prioridadDe(g)); });
+    return e;
+  };
+  return { vacio, semanaIni, opciones, arranqueDe, escogerDias, conFormula, conInicio, conPrioridad, conDias, inicial };
+};
+// "Pecho, Bíceps y Espalda"; con muchos, "Pecho, Bíceps, Espalda y 4 más"
+const enLista = (l, n = 4) => l.length > n ? l.slice(0, n - 1).join(', ') + ' y ' + (l.length - n + 1) + ' más' : l.join(', ').replace(/, ([^,]*)$/, ' y $1');
+window.CB_FASES = { fasesSugeridas, seriesPorFase, repartirSeries, ajustarSeries, rirDeSemana, rirPorCarga, repartirCargas, pctCargas, bloquesDe, leerFase, fasesConPaso, diasSugeridos, tipoDeDia, nombresPorTipo, diasPorDivision, cambiarSeries, moverSeries, filaDescarga, sigueFases };
 const PHASE_GUIDELINE = {
   competitivo: 'Semana de COMPETENCIA -- patrón real de microciclo competitivo: Recuperación (1-2 días, tras el último estímulo fuerte) → Carga (1-2 días, el estímulo más exigente de la semana, lo más lejos posible de la competencia) → Pre-afinamiento (1-2 días, bajando volumen mientras se mantiene la intensidad) → Competencia. Acomoda los días más exigentes lejos de la fecha real del evento (Calendario) y deja los últimos 1-2 días como pre-afinamiento.'
 };
