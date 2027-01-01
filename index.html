@@ -653,15 +653,72 @@
         const { error } = await window.CB_SUPA.from('patients').update({ coach_notes: notes }).eq('id', patientId);
         return { error: error ? error.message : null };
       },
-      async getLastSessionSets(patientId, dayId, exerciseId) {
-        // Busca el último workout_log anterior a este día para obtener los sets del ejercicio
-        const { data } = await window.CB_SUPA.from('set_logs')
-          .select('set_number, weight_kg, reps, rir, workout_logs!inner(date, program_day_id)')
-          .eq('patient_id', patientId)
-          .eq('exercise_id', exerciseId)
-          .order('created_at', { ascending: false })
-          .limit(6);
-        return (data || []).map(s => ({ setNumber: s.set_number, weightKg: s.weight_kg, reps: s.reps, rir: s.rir }));
+      // La última vez que hizo cada ejercicio, con todas sus series. Se busca primero en la misma sesión de semanas
+      // anteriores (Torso A con Torso A), luego en otra sesión del programa y al final en programas anteriores. Dentro del
+      // programa manda la semana y no la fecha: hay quien captura varias sesiones el mismo día. Una descarga solo cuenta si
+      // no hay otra cosa, porque ahí el peso va rebajado a propósito.
+      async ultimasVeces(patientId, program, week, day, exerciseIds) {
+        const ids = [...new Set(exerciseIds)].filter(Boolean), out = {};
+        if (!ids.length) return out;
+        const { data: logs, error } = await window.CB_SUPA.from('workout_logs').select('id, date, week_number, program_id, program_day_id').eq('patient_id', patientId).order('date', { ascending: false }).limit(150);
+        if (error || !logs) return out;
+        const dia = {}, fase = {};
+        program.weeks.forEach(w => { fase[program.id + w.week] = w.phase; w.days.forEach(d => { dia[d.id] = d.dayIndex; }); });
+        const previos = logs.filter(l => !(l.program_day_id === day.id && l.week_number === week) && (l.program_id !== program.id || l.week_number <= week));
+        const otros = [...new Set(previos.filter(l => l.program_id !== program.id).map(l => l.program_id))].slice(0, 5);
+        if (otros.length) {
+          const { data: ws } = await window.CB_SUPA.from('program_weeks').select('program_id, week_number, phase').in('program_id', otros);
+          (ws || []).forEach(w => { fase[w.program_id + w.week_number] = w.phase; });
+        }
+        const baja = l => fase[l.program_id + l.week_number] === 'descarga' ? 1 : 0;
+        const lugar = l => l.program_id !== program.id ? 2 : dia[l.program_day_id] === day.dayIndex && l.week_number < week ? 0 : 1;
+        previos.sort((a, b) => baja(a) - baja(b) || lugar(a) - lugar(b) || (a.program_id === program.id && b.program_id === program.id ? b.week_number - a.week_number : 0) || (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
+        // De 30 en 30 sesiones: la base entrega 1000 filas como máximo por consulta.
+        for (let i = 0; i < previos.length && Object.keys(out).length < ids.length; i += 30) {
+          const grupo = previos.slice(i, i + 30);
+          const { data: sets, error: e2 } = await window.CB_SUPA.from('set_logs').select('workout_log_id, exercise_id, set_number, weight_kg, reps, rir').eq('patient_id', patientId).in('workout_log_id', grupo.map(l => l.id)).in('exercise_id', ids);
+          if (e2) break;
+          grupo.forEach(l => ids.forEach(id => {
+            if (out[id]) return;
+            const series = (sets || []).filter(s => s.workout_log_id === l.id && s.exercise_id === id && (s.reps != null || s.weight_kg != null)).sort((a, b) => a.set_number - b.set_number).map(s => ({ n: s.set_number, kg: s.weight_kg == null ? null : Number(s.weight_kg), reps: s.reps, rir: s.rir }));
+            if (series.length) out[id] = { fecha: l.date, semana: l.week_number, mismoPrograma: l.program_id === program.id, descarga: !!baja(l), series };
+          }));
+        }
+        return out;
+      },
+      // Todo lo que ha hecho, por ejercicio y por sesión, de todos sus programas. De 1000 en 1000 filas: es el tope de la base.
+      async historialEjercicios(patientId) {
+        const sb = window.CB_SUPA, filas = [];
+        for (let i = 0; i < 20; i++) {
+          const { data, error } = await sb.from('set_logs').select('id, workout_log_id, exercise_id, set_number, weight_kg, reps, rir').eq('patient_id', patientId).not('reps', 'is', null).order('id').range(i * 1000, i * 1000 + 999);
+          if (error) return { error: error.message, ejercicios: [] };
+          filas.push(...data);
+          if (data.length < 1000) break;
+        }
+        const [{ data: logs }, { data: ws }, cat] = await Promise.all([sb.from('workout_logs').select('id, date, week_number, program_id, program_days(name)').eq('patient_id', patientId).order('date', { ascending: false }).limit(1000), sb.from('program_weeks').select('program_id, week_number, phase').eq('patient_id', patientId), window.CBS.listExercises()]);
+        const log = {}, fase = {}, ej = {}, info = {};
+        (logs || []).forEach(l => { log[l.id] = l; });
+        (ws || []).forEach(w => { fase[w.program_id + w.week_number] = w.phase; });
+        (cat || []).forEach(x => { info[x.id] = x; });
+        filas.forEach(s => {
+          const l = log[s.workout_log_id];
+          if (!l) return;
+          const e = ej[s.exercise_id] = ej[s.exercise_id] || { id: s.exercise_id, name: (info[s.exercise_id] || {}).name || s.exercise_id, grupo: (info[s.exercise_id] || {}).muscle_group || '', ses: {} };
+          const x = e.ses[l.id] = e.ses[l.id] || { id: l.id, fecha: l.date, semana: l.week_number, programId: l.program_id, sesion: l.program_days ? l.program_days.name : '', descarga: fase[l.program_id + l.week_number] === 'descarga', series: [] };
+          x.series.push({ n: s.set_number, kg: s.weight_kg == null ? null : Number(s.weight_kg), reps: s.reps, rir: s.rir });
+        });
+        return { ejercicios: Object.values(ej).map(({ ses, ...e }) => ({ ...e, sesiones: Object.values(ses).map(x => ({ ...x, series: x.series.sort((a, b) => a.n - b.n) })).sort((a, b) => a.fecha < b.fecha ? -1 : a.fecha > b.fecha ? 1 : a.semana - b.semana) })).sort((a, b) => a.name.localeCompare(b.name)) };
+      },
+      // El peso más alto que ha levantado en cada ejercicio, sin contar una sesión (la que se está cerrando).
+      async pesosMaximos(patientId, exerciseIds, sinLogId) {
+        const ids = [...new Set(exerciseIds)].filter(Boolean), out = {};
+        await Promise.all(ids.map(async id => {
+          let q = window.CB_SUPA.from('set_logs').select('weight_kg, workout_log_id').eq('patient_id', patientId).eq('exercise_id', id).not('reps', 'is', null).not('weight_kg', 'is', null);
+          const { data } = await q.order('weight_kg', { ascending: false }).limit(12);
+          const otro = (data || []).find(s => s.workout_log_id !== sinLogId);
+          if (otro) out[id] = Number(otro.weight_kg);
+        }));
+        return out;
       },
       async listProgressPhotoRecords(patientId) {
         const { data, error } = await window.CB_SUPA.from('progress_photos')
@@ -1505,7 +1562,9 @@
         const weekIds = (weeks || []).map(w => w.id);
         const { data: days } = weekIds.length ? await window.CB_SUPA.from('program_days').select('id, program_week_id, day_index, name, est_duration_min, warmup, cardio, exercise_budget, day_of_week, session_type, scheduled_time, sport_subtype').in('program_week_id', weekIds).order('day_index') : { data: [] };
         const dayIds = (days || []).map(d => d.id);
-        const { data: exs } = dayIds.length ? await window.CB_SUPA.from('program_exercises').select('id, program_day_id, exercise_id, sets, reps, rir, target_rpe, load, rest_sec, weight_ref, notes, sort, section, pillar, duration_min, role, energy_system, energy_quality, interval_rounds, interval_work_sec, interval_rest_sec, combo_type, combo_group, velocity_zone, zone_level, technique, technique_pause_sec, technique_rounds, technique_mini_reps, technique_drop_pct, exercises(name, muscle_group, pillar, video_url, velocity_category)').in('program_day_id', dayIds) : { data: [] };
+        // La base entrega 1000 filas por consulta: con programas largos, las últimas semanas salían vacías.
+        const trozos = []; for (let i = 0; i < dayIds.length; i += 40) trozos.push(dayIds.slice(i, i + 40));
+        const exs = (await Promise.all(trozos.map(t => window.CB_SUPA.from('program_exercises').select('id, program_day_id, exercise_id, sets, reps, rir, target_rpe, load, rest_sec, weight_ref, notes, sort, section, pillar, duration_min, role, energy_system, energy_quality, interval_rounds, interval_work_sec, interval_rest_sec, combo_type, combo_group, velocity_zone, zone_level, technique, technique_pause_sec, technique_rounds, technique_mini_reps, technique_drop_pct, exercises(name, muscle_group, pillar, video_url, velocity_category)').in('program_day_id', t)))).flatMap(r => r.data || []);
         const { data: logs } = dayIds.length ? await window.CB_SUPA.from('workout_logs').select('program_day_id, week_number').eq('patient_id', patientId) : { data: [] };
         const doneSet = new Set((logs || []).map(l => l.week_number + '-' + l.program_day_id));
         const weeksOut = (weeks || []).map(w => ({
@@ -1550,8 +1609,9 @@
         // TODAS las semanas del programa nuevo — mismo punto de partida que "Copiar a las
         // semanas siguientes", solo que entre programas distintos.
         if (cfg.duplicateFromProgramId) {
-          const { data: srcWeeks } = await window.CB_SUPA.from('program_weeks').select('id, week_number').eq('program_id', cfg.duplicateFromProgramId).order('week_number', { ascending: false }).limit(1);
-          const srcLastWeek = srcWeeks && srcWeeks[0];
+          // La última semana de trabajo: si el bloque cerró con descarga, copiarla dejaba todo el bloque nuevo con menos series y peso.
+          const { data: srcWeeks } = await window.CB_SUPA.from('program_weeks').select('id, week_number, phase').eq('program_id', cfg.duplicateFromProgramId).order('week_number', { ascending: false });
+          const srcLastWeek = (srcWeeks || []).find(w => w.phase !== 'descarga') || srcWeeks && srcWeeks[0];
           if (srcLastWeek) {
             const { data: srcDays } = await window.CB_SUPA.from('program_days').select('id, day_index').eq('program_week_id', srcLastWeek.id);
             const srcDayIds = (srcDays || []).map(d => d.id);
@@ -1561,7 +1621,7 @@
             const newRows = [];
             days.forEach(nd => {
               (exByDayIndex[nd.day_index] || []).forEach(e => {
-                newRows.push({ program_day_id: nd.id, patient_id: patientId, coach_id: coachId, exercise_id: e.exercise_id, sets: e.sets, reps: e.reps, rir: e.rir, target_rpe: e.target_rpe, load: e.load, rest_sec: e.rest_sec, weight_ref: e.weight_ref, notes: e.notes || '', sort: e.sort, section: e.section || 'principal', pillar: e.pillar || null, duration_min: e.duration_min || null, role: e.role || null, energy_system: e.energy_system || null, energy_quality: e.energy_quality || null, interval_rounds: e.interval_rounds || null, interval_work_sec: e.interval_work_sec || null, interval_rest_sec: e.interval_rest_sec || null, combo_type: e.combo_type || 'normal', combo_group: e.combo_group || null, velocity_zone: e.velocity_zone || null, zone_level: e.zone_level || null, technique: e.technique || null, technique_pause_sec: e.technique_pause_sec || null, technique_rounds: e.technique_rounds || null, technique_mini_reps: e.technique_mini_reps || null, technique_drop_pct: e.technique_drop_pct || null });
+                newRows.push({ program_day_id: nd.id, patient_id: patientId, coach_id: coachId, exercise_id: e.exercise_id, sets: e.sets, reps: e.reps, rir: e.rir, target_rpe: e.target_rpe, load: e.load, rest_sec: e.rest_sec, weight_ref: null, notes: (e.notes || '').replace(/\s*descarga: \d+% menos de peso\.?/i, '').trim(), sort: e.sort, section: e.section || 'principal', pillar: e.pillar || null, duration_min: e.duration_min || null, role: e.role || null, energy_system: e.energy_system || null, energy_quality: e.energy_quality || null, interval_rounds: e.interval_rounds || null, interval_work_sec: e.interval_work_sec || null, interval_rest_sec: e.interval_rest_sec || null, combo_type: e.combo_type || 'normal', combo_group: e.combo_group || null, velocity_zone: e.velocity_zone || null, zone_level: e.zone_level || null, technique: e.technique || null, technique_pause_sec: e.technique_pause_sec || null, technique_rounds: e.technique_rounds || null, technique_mini_reps: e.technique_mini_reps || null, technique_drop_pct: e.technique_drop_pct || null });
               });
             });
             if (newRows.length) { const { error: e4 } = await window.CB_SUPA.from('program_exercises').insert(newRows); if (e4) return { error: 'Programa creado, pero no se pudieron copiar los ejercicios: ' + e4.message, programId: prog.id }; }
@@ -1830,7 +1890,9 @@
         if (delErr) return { error: delErr.message };
         const rows = (session.sets || []).map(s => ({ workout_log_id: logId, patient_id: patientId, coach_id: coachId, exercise_id: s.exerciseId, set_number: s.setNumber, weight_kg: s.weightKg === '' ? null : parseFloat(s.weightKg), reps: s.reps === '' ? null : parseInt(s.reps), rir: s.rir === '' ? null : parseInt(s.rir), velocity_ms: s.velocityMs === '' || s.velocityMs == null ? null : parseFloat(s.velocityMs) }));
         if (rows.length) { const { error } = await window.CB_SUPA.from('set_logs').insert(rows); if (error) return { error: error.message }; }
-        // Actualizar weight_ref automáticamente con el peso máximo usado por ejercicio
+        // weight_ref = el peso máximo de cada ejercicio. Solo al terminar: el autoguardado corre con cada serie y mandaba
+        // una petición más por cada ejercicio, aunque no hubiera cambiado. Lo que llega sin señal trae cierre o no, igual.
+        if (session.cierre === false) return { error: null, logId };
         const byExercise = {};
         (session.sets || []).forEach(s => {
           const w = parseFloat(s.weightKg);
@@ -1838,9 +1900,7 @@
             if (!byExercise[s.exerciseId] || w > byExercise[s.exerciseId]) byExercise[s.exerciseId] = w;
           }
         });
-        for (const [exerciseId, maxW] of Object.entries(byExercise)) {
-          await window.CB_SUPA.from('program_exercises').update({ weight_ref: maxW }).eq('program_day_id', dayId).eq('exercise_id', exerciseId).eq('patient_id', patientId);
-        }
+        await Promise.all(Object.entries(byExercise).map(([exerciseId, maxW]) => window.CB_SUPA.from('program_exercises').update({ weight_ref: maxW }).eq('program_day_id', dayId).eq('exercise_id', exerciseId).eq('patient_id', patientId)));
         return { error: null, logId };
       },
       // ====== Registro de entrenamiento resistente a mala señal ======

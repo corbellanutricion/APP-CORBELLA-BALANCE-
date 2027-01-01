@@ -4899,7 +4899,8 @@ function DTEntreno({
   }) : null, vista === 'historial' ? /*#__PURE__*/React.createElement(DTHistorialSupa, {
     program: program
   }) : null, vista === 'analitica' ? /*#__PURE__*/React.createElement(DTAnaliticaSupa, {
-    program: program
+    program: program,
+    onChanged: load
   }) : null, vista === 'atleta' ? /*#__PURE__*/React.createElement(DTPerfilAtletaSupa, {
     client: client,
     coachId: coachId
@@ -4913,11 +4914,121 @@ function DTEntreno({
   }) : null);
 }
 
+/* ── Lo que de verdad levantó, para leerlo junto al plan y decidir la carga ── */
+// En descarga se baja a propósito: no dice si ya puede subir ni si se estancó.
+const sinDescargas = (program, logs) => { const baja = program.weeks.filter(w => w.phase === 'descarga').map(w => w.week); return (logs || []).filter(l => !baja.includes(l.week_number)); };
+// Sesiones por ejercicio, la más reciente primero. `passes` = todas las series al tope del rango sin bajar del RIR pedido.
+const sesionesPorEjercicio = logs => {
+  const byExercise = {};
+  logs.forEach(l => {
+    const bySet = {};
+    (l.sets || []).forEach(s => {
+      if (s.reps == null) return;
+      const exId = s.exercise_id;
+      if (!bySet[exId]) bySet[exId] = {
+        reps: [],
+        rir: [],
+        weights: [],
+        name: s.exercises && s.exercises.name || exId
+      };
+      bySet[exId].reps.push(s.reps);
+      if (s.rir != null) bySet[exId].rir.push(s.rir);
+      if (s.weight_kg != null) bySet[exId].weights.push(s.weight_kg);
+    });
+    Object.entries(bySet).forEach(([exId, g]) => {
+      if (g.reps.length < 2) return; // al menos 2 series reales para que la sesión sea confiable
+      if (g.reps.some(r => r <= 0)) return; // 0 reps = serie fallida/incompleta, no una sesión real de referencia
+      const rx = l.rxByExercise && l.rxByExercise[exId];
+      const nums = rx && rx.load ? (rx.reps || '').match(/\d+/g) : null;
+      const topReps = nums && nums.length ? Math.max(...nums.map(Number)) : null;
+      const targetRir = rx && rx.load ? (rx.rir != null ? rx.rir : LOAD_PRESET[rx.load].rir) : null;
+      const minRir = g.rir.length ? Math.min(...g.rir) : null;
+      const avgReps = Math.round(g.reps.reduce((a, r) => a + r, 0) / g.reps.length * 10) / 10;
+      // peso redondeado al 0.5kg más cercano -- agrupa sesiones "a la misma carga"
+      // aunque el registro traiga decimales ligeramente distintos entre series/sesiones
+      const weight = g.weights.length ? Math.round(g.weights.reduce((a, w) => a + w, 0) / g.weights.length * 2) / 2 : null;
+      if (!byExercise[exId]) byExercise[exId] = {
+        name: g.name,
+        sessions: []
+      };
+      byExercise[exId].sessions.push({
+        date: l.date,
+        reps: g.reps,
+        avgReps,
+        weight,
+        top: g.weights.length ? Math.max(...g.weights) : null,
+        semana: l.week_number,
+        minRir,
+        targetRir,
+        load: rx && rx.load || null,
+        topReps,
+        passes: topReps != null && g.reps.every(r => r >= topReps) && (minRir == null || minRir >= targetRir)
+      });
+    });
+  });
+  return byExercise;
+};
+/* Carga que se propone: 5% más, en saltos de 2.5 kg (de 1 kg debajo de 25). Cae en el 2 a 10% de la ACSM (Ratamess 2009,
+   10.1249/MSS.0b013e3181915670), salvo en cargas muy ligeras. Nunca se aplica sola: el coach la ajusta y la acepta. */
+const cargaSiguiente = kg => { const paso = kg >= 25 ? 2.5 : 1; return Math.max(kg + paso, Math.round(kg * 1.05 / paso) * paso); };
+// El peso nuevo va solo en la próxima sesión sin registrar de cada día que lleva el ejercicio; después manda lo que levante.
+const parchesDeCarga = (program, semana, exId, kg) => {
+  const dias = {}, out = [];
+  program.weeks.filter(w => w.week >= semana && w.phase !== 'descarga').sort((a, b) => a.week - b.week).forEach(w => w.days.forEach(d => {
+    const es = d.done || dias[d.dayIndex] ? [] : d.exercises.filter(e => e.exerciseId === exId && e.section !== 'calentamiento' && e.section !== 'enfriamiento');
+    if (!es.length) return;
+    dias[d.dayIndex] = true;
+    es.forEach(e => out.push({ id: e.id, patch: { weight_ref: kg }, donde: d.name + ', semana ' + w.week }));
+  }));
+  return out;
+};
+// Ya trae peso puesto por el coach: la próxima sesión pendiente pide algo distinto de lo último que levantó
+const cargaPuesta = (program, semana, exId, kg) => { const p = parchesDeCarga(program, semana, exId, 0)[0]; const e = p && program.weeks.flatMap(w => w.days).flatMap(d => d.exercises).find(z => z.id === p.id); return e && Number(e.weightRef) > kg ? Number(e.weightRef) : null; };
+// Sin avanzar: sus últimas 3 sesiones no pasaron por más de 1% de la mejor marca que ya traía (Epley, mismo 1% que usa el aviso de fase)
+const estancadosDe = (program, logs) => {
+  const ej = {};
+  sinDescargas(program, logs).forEach(l => (l.sets || []).forEach(s => {
+    const f = fuerzaDe({ kg: parseFloat(s.weight_kg), reps: parseInt(s.reps) });
+    if (!f) return;
+    const e = ej[s.exercise_id] = ej[s.exercise_id] || { id: s.exercise_id, name: s.exercises && s.exercises.name || s.exercise_id, ses: {} };
+    const x = e.ses[l.id] = e.ses[l.id] || { semana: l.week_number, fecha: l.date, f: 0, series: [] };
+    x.f = Math.max(x.f, f);
+    x.series.push({ n: s.set_number, kg: parseFloat(s.weight_kg), reps: parseInt(s.reps) });
+  }));
+  return Object.values(ej).map(e => ({ ...e, ses: Object.values(e.ses).sort((a, b) => a.semana - b.semana || (a.fecha < b.fecha ? -1 : 1)) })).filter(e => e.ses.length >= 4 && Math.max(...e.ses.slice(-3).map(x => x.f)) <= Math.max(...e.ses.slice(0, -3).map(x => x.f)) * 1.01);
+};
+function PesoNuevo({ kg, onSubir, busy, chico }) {
+  const h = React.createElement;
+  const [v, setV] = React.useState(cargaSiguiente(kg));
+  const paso = kg >= 25 ? 2.5 : 1, alto = chico ? 36 : 40;
+  const b = { width: alto, height: alto, borderRadius: 10, border: '1px solid ' + cbColors.zinc200, background: cbColors.cardBg, color: cbColors.zinc700, fontFamily: 'inherit', fontSize: 17, fontWeight: 700, cursor: 'pointer' };
+  return h("span", { style: { display: 'inline-flex', alignItems: 'center', gap: 6, flexShrink: 0 } },
+    h("button", { type: 'button', 'aria-label': 'Menos peso', style: b, onClick: () => setV(Math.max(paso, v - paso)) }, '−'),
+    h("span", { style: { minWidth: 58, textAlign: 'center', fontSize: 14, fontWeight: 700, fontVariantNumeric: 'tabular-nums' } }, v, ' kg'),
+    h("button", { type: 'button', 'aria-label': 'Más peso', style: b, onClick: () => setV(v + paso) }, '+'),
+    h("button", { type: 'button', disabled: busy, onClick: () => onSubir(v), style: { ...b, width: 'auto', padding: '0 14px', fontSize: 13.5, background: cbColors.sel, borderColor: cbColors.sel, color: '#fff' } }, v > kg ? 'Subir' : 'Poner'));
+}
+
 /* ── Historial real de sesiones del paciente (Supabase) ── */
 /* ── Analítica real (tonelaje, series y RIR por semana, desde workout_logs/set_logs) ── */
 function DTAnaliticaSupa({
-  program
+  program,
+  onChanged
 }) {
+  const [verTodo, setVerTodo] = React.useState(false);
+  const [hecho, setHecho] = React.useState(null); // { texto, undo } -- lo último que se cambió, para deshacerlo
+  const [busy, setBusy] = React.useState(false);
+  const cambiarCarga = async lista => { // lista = [{ id, name, kg }]
+    const sem = program.startDate ? Math.min(Math.max(1, Math.floor((new Date(CB.TODAY) - new Date(program.startDate)) / 6048e5) + 1), program.weeksTotal) : 1;
+    const con = lista.map(x => ({ ...x, p: parchesDeCarga(program, sem, x.id, x.kg) })).filter(x => x.p.length);
+    if (!con.length) return setHecho({ texto: 'Ya no quedan sesiones sin registrar con ese ejercicio. El peso se pone en el programa que sigue.' });
+    setBusy(true);
+    const r = await window.CBS.editarEjercicios({ patches: con.flatMap(x => x.p.map(({ id, patch }) => ({ id, patch }))) });
+    setBusy(false);
+    setHecho({ texto: r.error ? 'No se guardó: ' + r.error : con.length === 1 ? con[0].name + ' sale con ' + con[0].kg + ' kg en ' + con[0].p.map(z => z.donde).join(' y ') + '.' : 'Listo: ' + con.length + ' ejercicios salen con su peso nuevo en la próxima sesión.', undo: r.undo && r.undo.patches.length ? r.undo : null });
+    if (onChanged) onChanged();
+  };
+  const deshacer = async () => { setBusy(true); const r = await window.CBS.editarEjercicios(hecho.undo); setBusy(false); setHecho(r.error ? { texto: 'No se pudo deshacer: ' + r.error } : null); if (onChanged) onChanged(); };
   const [logs, setLogs] = React.useState(null);
   const [volTargets, setVolTargets] = React.useState([]);
   const [readiness, setReadiness] = React.useState([]);
@@ -5154,8 +5265,9 @@ function DTAnaliticaSupa({
   const adherenceColorOf = pct => pct >= 100 ? cbColors.ok500 : pct >= 50 ? '#F59E0B' : '#EF4444';
   // ── Récords personales por ejercicio (mejor peso y mejor e1RM) -- igual, se reutiliza
   // tanto en su tarjeta como en el resumen ──
+  // De la sesión más vieja a la más nueva: así, repetir una marca no cuenta como récord, y la primera vez tampoco.
   const prByExercise = {};
-  logs.forEach(l => (l.sets || []).forEach(s => {
+  [...logs].sort((a, b) => String(a.date || '').localeCompare(String(b.date || ''))).forEach(l => (l.sets || []).forEach(s => {
     const w = parseFloat(s.weight_kg),
       reps = parseInt(s.reps);
     if (isNaN(w) || w <= 0 || isNaN(reps) || reps <= 0) return;
@@ -5169,11 +5281,14 @@ function DTAnaliticaSupa({
       maxEDate: '',
       maxEDetail: ''
     };
+    const supera = (antes, fecha, ya) => antes > 0 && (fecha < l.date || fecha === l.date && !!ya);
     if (w > prByExercise[name].maxW) {
+      prByExercise[name].superaW = supera(prByExercise[name].maxW, prByExercise[name].maxWDate, prByExercise[name].superaW);
       prByExercise[name].maxW = w;
       prByExercise[name].maxWDate = l.date;
     }
     if (e1rm > prByExercise[name].maxE) {
+      prByExercise[name].superaE = supera(prByExercise[name].maxE, prByExercise[name].maxEDate, prByExercise[name].superaE);
       prByExercise[name].maxE = e1rm;
       prByExercise[name].maxEDate = l.date;
       prByExercise[name].maxEDetail = w + 'kg × ' + reps;
@@ -5181,7 +5296,7 @@ function DTAnaliticaSupa({
   }));
   const prItems = Object.entries(prByExercise).sort((a, b) => b[1].maxE - a[1].maxE);
   const prRecentCutoff = CB.addDays(CB.TODAY, -7);
-  const prThisWeek = prItems.filter(([, p]) => p.maxEDate >= prRecentCutoff || p.maxWDate >= prRecentCutoff);
+  const prThisWeek = prItems.filter(([, p]) => p.superaE && p.maxEDate >= prRecentCutoff || p.superaW && p.maxWDate >= prRecentCutoff);
   // ── Sobrecarga progresiva: ejercicios donde, en las ÚLTIMAS 2 SESIONES
   // CONSECUTIVAS registradas (no solo la más reciente -- una sola sesión buena
   // puede ser ruido), TODAS las series reales llegaron al tope del rango de reps
@@ -5196,54 +5311,7 @@ function DTAnaliticaSupa({
   // Historial por ejercicio (sesiones más reciente primero) -- base compartida
   // para la alerta de "listo para subir carga" (overloadReady) y para la de
   // "en progresión" (repsProgressing) de abajo.
-  const exerciseSessionLog = (() => {
-    const byExercise = {};
-    logs.forEach(l => {
-      const bySet = {};
-      (l.sets || []).forEach(s => {
-        if (s.reps == null) return;
-        const exId = s.exercise_id;
-        if (!bySet[exId]) bySet[exId] = {
-          reps: [],
-          rir: [],
-          weights: [],
-          name: s.exercises && s.exercises.name || exId
-        };
-        bySet[exId].reps.push(s.reps);
-        if (s.rir != null) bySet[exId].rir.push(s.rir);
-        if (s.weight_kg != null) bySet[exId].weights.push(s.weight_kg);
-      });
-      Object.entries(bySet).forEach(([exId, g]) => {
-        if (g.reps.length < 2) return; // al menos 2 series reales para que la sesión sea confiable
-        if (g.reps.some(r => r <= 0)) return; // 0 reps = serie fallida/incompleta, no una sesión real de referencia
-        const rx = l.rxByExercise && l.rxByExercise[exId];
-        const nums = rx && rx.load ? (rx.reps || '').match(/\d+/g) : null;
-        const topReps = nums && nums.length ? Math.max(...nums.map(Number)) : null;
-        const targetRir = rx && rx.load ? (rx.rir != null ? rx.rir : LOAD_PRESET[rx.load].rir) : null;
-        const minRir = g.rir.length ? Math.min(...g.rir) : null;
-        const avgReps = Math.round(g.reps.reduce((a, r) => a + r, 0) / g.reps.length * 10) / 10;
-        // peso redondeado al 0.5kg más cercano -- agrupa sesiones "a la misma carga"
-        // aunque el registro traiga decimales ligeramente distintos entre series/sesiones
-        const weight = g.weights.length ? Math.round(g.weights.reduce((a, w) => a + w, 0) / g.weights.length * 2) / 2 : null;
-        if (!byExercise[exId]) byExercise[exId] = {
-          name: g.name,
-          sessions: []
-        };
-        byExercise[exId].sessions.push({
-          date: l.date,
-          reps: g.reps,
-          avgReps,
-          weight,
-          minRir,
-          targetRir,
-          load: rx && rx.load || null,
-          topReps,
-          passes: topReps != null && g.reps.every(r => r >= topReps) && (minRir == null || minRir >= targetRir)
-        });
-      });
-    });
-    return byExercise;
-  })();
+  const exerciseSessionLog = sesionesPorEjercicio(sinDescargas(program, logs));
   // ── Sobrecarga progresiva: ejercicios donde, en las ÚLTIMAS 2 SESIONES
   // CONSECUTIVAS registradas (no solo la más reciente -- una sola sesión buena
   // puede ser ruido), TODAS las series reales llegaron al tope del rango de reps
@@ -5257,10 +5325,12 @@ function DTAnaliticaSupa({
   // nunca cambia `load`/weight_ref por su cuenta, el coach decide.
   const overloadReady = (() => {
     const result = [];
-    Object.values(exerciseSessionLog).forEach(ex => {
+    Object.entries(exerciseSessionLog).forEach(([id, ex]) => {
       const last2 = ex.sessions.slice(0, 2); // las 2 más recientes (sessions ya viene más-reciente-primero)
       if (last2.length < 2 || !last2.every(s => s.passes)) return;
       result.push({
+        id,
+        kg: last2[0].top,
         name: ex.name,
         load: last2[0].load,
         targetRir: last2[0].targetRir,
@@ -5310,7 +5380,7 @@ function DTAnaliticaSupa({
   if (prThisWeek.length) highlights.push({
     icon: 'racha',
     tone: 'success',
-    text: prThisWeek.length + ' récord' + (prThisWeek.length > 1 ? 'es' : '') + ' personal' + (prThisWeek.length > 1 ? 'es' : '') + ' esta semana: ' + prThisWeek.map(([name]) => name).join(', ')
+    text: prThisWeek.length + ' récord' + (prThisWeek.length > 1 ? 's' : '') + ' personal' + (prThisWeek.length > 1 ? 'es' : '') + ' en 7 días: ' + prThisWeek.map(([name]) => name).join(', ')
   });
   if (avgAdherence != null && avgAdherence < 60) highlights.push({
     icon: 'alerta',
@@ -5368,13 +5438,32 @@ function DTAnaliticaSupa({
     tone: 'neutral',
     text: 'Sin alertas esta semana -- adherencia, carga y tonelaje se ven estables.'
   });
+  const h = React.createElement;
+  const porSubir = overloadReady.filter(o => o.kg > 0 && !cargaPuesta(program, curWeek, o.id, o.kg));
+  const quietos = estancadosDe(program, logs);
+  const AUTO = /^(Ocupado: hizo|Me faltó tiempo|Falta de tiempo|Sin tiempo)/;
+  const dichos = logs.filter(l => l.notes && l.date >= CB.addDays(CB.TODAY, -28)).map(l => ({ l, t: l.notes.split('\n').filter(z => z.trim() && !AUTO.test(z.trim())).join(' ') })).filter(z => z.t).slice(0, 4);
+  const hechasSem = (adherenceRows.find(r => r.w === curWeek) || { done: 0 }).done;
+  const rpeSem = cmpW != null && byWeek[cmpW].rpeCount ? byWeek[cmpW].rpeSum / byWeek[cmpW].rpeCount : null;
+  const fila = { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 14, flexWrap: 'wrap', padding: '11px 0', borderTop: '1px solid ' + cbColors.zinc100 };
+  const dato = (v, t) => h("div", { key: t, style: { flex: '1 1 130px' } }, h("div", { style: { fontSize: 24, fontWeight: 800, letterSpacing: '-0.02em', lineHeight: 1.15 } }, v), h("div", { style: { fontSize: 13, color: cbColors.zinc600, lineHeight: 1.35, marginTop: 2 } }, t));
+  const decidir = h(React.Fragment, null,
+    h(Card, { pad: 18 }, h("div", { style: { display: 'flex', flexWrap: 'wrap', gap: 18 } }, [dato(hechasSem + ' de ' + planned, 'sesiones esta semana'), dato(avgAdherence == null ? '—' : avgAdherence + '%', 'de sus sesiones cumplidas'), dato(cmpTon != null && prevTon ? (cmpTon >= prevTon ? '+' : '−') + Math.abs(Math.round((cmpTon - prevTon) / prevTon * 100)) + '%' : '—', cmpTon != null && prevTon ? 'de tonelaje, semana ' + cmpW + ' contra la ' + cmpPrevW : 'de tonelaje, faltan dos semanas completas'), dato(rpeSem == null ? '—' : rpeSem.toFixed(1), 'de esfuerzo promedio (RPE)' + (cmpW != null ? ', semana ' + cmpW : '')), dato(lastReadinessAvg == null ? '—' : Math.round(lastReadinessAvg) + ' de 25', 'de preparación' + (readinessZone ? ', ' + readinessZone.label.toLowerCase() : ''))])),
+    hecho ? h("div", { role: 'status', style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, background: cbColors.ok50, color: cbColors.ok700, borderRadius: 14, padding: '10px 16px', fontSize: 14.5, fontWeight: 600, lineHeight: 1.4 } }, hecho.texto, hecho.undo ? h(Btn, { size: 'sm', variant: 'outline', disabled: busy, onClick: deshacer }, 'Deshacer') : null) : null,
+    h("div", { style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 340px), 1fr))', gap: 16, alignItems: 'start' } },
+      h(Card, { pad: 18 }, h("div", { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, marginBottom: 8 } }, h("div", null, h("div", { style: { fontWeight: 800, fontSize: 17 } }, porSubir.length ? porSubir.length + (porSubir.length === 1 ? ' ejercicio listo para subir' : ' ejercicios listos para subir') : 'Nada listo para subir'), h("div", { style: { fontSize: 13, color: cbColors.zinc600, marginTop: 2, lineHeight: 1.4 } }, 'Dos sesiones seguidas al tope del rango, sin pasarse del esfuerzo que pediste.')), porSubir.length > 1 ? h(Btn, { size: 'sm', disabled: busy, style: { background: cbColors.marca, flexShrink: 0 }, onClick: () => cambiarCarga(porSubir.map(o => ({ id: o.id, name: o.name, kg: cargaSiguiente(o.kg) }))) }, 'Subir los ' + porSubir.length) : null),
+        porSubir.map(o => h("div", { key: o.id, style: fila }, h("div", { style: { flex: '1 1 160px', minWidth: 0 } }, h("div", { style: { fontWeight: 700, fontSize: 14.5, lineHeight: 1.3 } }, o.name), h("div", { style: { fontSize: 13, color: cbColors.zinc600, marginTop: 2 } }, 'Va en ' + o.kg + ' kg × ' + o.sessions[1].reps.join(', '))), h(PesoNuevo, { key: o.id + o.kg, kg: o.kg, busy, onSubir: kg => cambiarCarga([{ id: o.id, name: o.name, kg }]) })))),
+      h("div", { style: { display: 'flex', flexDirection: 'column', gap: 16 } },
+        h(Card, { pad: 18 }, h("div", { style: { fontWeight: 800, fontSize: 17, marginBottom: 6 } }, quietos.length ? quietos.length + (quietos.length === 1 ? ' ejercicio sin avanzar' : ' ejercicios sin avanzar') : 'Ningún ejercicio detenido'), quietos.length ? h("div", { style: { fontSize: 13, color: cbColors.zinc600, marginBottom: 4, lineHeight: 1.4 } }, 'Tres sesiones sin pasar su mejor marca. Se cambian en Programa.') : null, quietos.map(e => h("div", { key: e.id, style: { ...fila, flexWrap: 'nowrap' } }, h("div", { style: { minWidth: 0 } }, h("div", { style: { fontWeight: 700, fontSize: 14.5, lineHeight: 1.3 } }, e.name), h("div", { style: { fontSize: 13, color: cbColors.zinc600, marginTop: 2 } }, 'Semana ' + e.ses[0].semana + ': ' + textoSeries(e.ses[0].series) + '. Semana ' + e.ses[e.ses.length - 1].semana + ': ' + textoSeries(e.ses[e.ses.length - 1].series))), h(Spark, { data: e.ses.map(z => z.f), width: 64, height: 24 })))),
+        h(Card, { pad: 18 }, h("div", { style: { fontWeight: 800, fontSize: 17, marginBottom: 6 } }, dichos.length ? 'Lo que te escribió' : 'No te ha escrito notas'), dichos.length ? dichos.map(({ l, t }) => h("div", { key: l.id, style: { ...fila, display: 'block' } }, h("div", { style: { fontSize: 15, lineHeight: 1.45 } }, t), h("div", { style: { fontSize: 13, color: cbColors.zinc600, marginTop: 2 } }, (l.dayName || 'Sesión') + ', semana ' + l.week_number + ', ' + CB.fmtDate(l.date)))) : h("div", { style: { fontSize: 13.5, color: cbColors.zinc600 } }, 'En las últimas 4 semanas no dejó notas al terminar sus sesiones.')))),
+    h("button", { type: 'button', 'aria-expanded': verTodo, onClick: () => setVerTodo(!verTodo), style: { minHeight: 48, borderRadius: 14, border: '1px solid ' + cbColors.zinc200, background: cbColors.cardBg, color: cbColors.zinc900, fontFamily: 'inherit', fontSize: 15, fontWeight: 700, cursor: 'pointer' } }, verTodo ? 'Ocultar las gráficas' : 'Ver todas las gráficas'));
   return /*#__PURE__*/React.createElement("div", {
     style: {
       display: 'flex',
       flexDirection: 'column',
       gap: 16
     }
-  }, /*#__PURE__*/React.createElement(Card, {
+  }, decidir, !verTodo ? null : /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement(Card, {
     pad: 16,
     style: {
       background: cbColors.zinc50,
@@ -5963,7 +6052,7 @@ function DTAnaliticaSupa({
       marginTop: 6,
       textAlign: 'center'
     }
-  }, "Series completadas por grupo muscular en la semana m\xE1s reciente. Si alg\xFAn grupo se ve claramente m\xE1s peque\xF1o que los dem\xE1s (o por debajo de su meta), puede valer la pena redistribuir volumen.")) : null);
+  }, "Series completadas por grupo muscular en la semana m\xE1s reciente. Si alg\xFAn grupo se ve claramente m\xE1s peque\xF1o que los dem\xE1s (o por debajo de su meta), puede valer la pena redistribuir volumen.")) : null));
 }
 function DTHistorialSupa({
   program
@@ -5972,8 +6061,10 @@ function DTHistorialSupa({
   const [open, setOpen] = React.useState(null);
   const [exSel, setExSel] = React.useState('');
   const [mgSel, setMgSel] = React.useState('');
+  const [historial, setHistorial] = React.useState([]); // todos sus bloques, no solo el activo
   React.useEffect(() => {
     window.CBS.listWorkoutLogs(program.id).then(setLogs);
+    window.CBS.historialEjercicios(program.patient_id).then(r => setHistorial(r.ejercicios || []));
   }, [program.id]);
   if (logs === null) return /*#__PURE__*/React.createElement(Card, null, /*#__PURE__*/React.createElement("div", {
     style: {
@@ -6069,8 +6160,10 @@ function DTHistorialSupa({
     });
     return Object.values(byWeek).sort((a, b) => a.week - b.week);
   })();
-  const mgFirstTon = mgProgression[0] && mgProgression[0].tonKg;
-  const mgLastTon = mgProgression[mgProgression.length - 1] && mgProgression[mgProgression.length - 1].tonKg;
+  // La semana que va a medias se dibuja, pero no se compara con una completa.
+  const mgCompletas = mgProgression.filter(p => cbSemanaCompleta(program, logs, p.week));
+  const mgFirstTon = mgCompletas[0] && mgCompletas[0].tonKg;
+  const mgLastTon = mgCompletas.length > 1 && mgCompletas[mgCompletas.length - 1].tonKg;
   const mgGainPct = mgFirstTon && mgLastTon ? Math.round((mgLastTon - mgFirstTon) / mgFirstTon * 100) : null;
   const mgLastSets = mgProgression.length ? mgProgression[mgProgression.length - 1].sets : null;
 
@@ -6091,6 +6184,9 @@ function DTHistorialSupa({
   const progPct = cmpTon && prevTon ? Math.round((cmpTon - prevTon) / prevTon * 100) : null;
   const progColor = progPct == null ? cbColors.zinc400 : progPct >= 5 ? cbColors.ok600 : progPct >= 0 ? cbColors.amber : cbColors.red;
   const progLabel = progPct == null ? '—' : progPct > 0 ? '+' + progPct + '%' : progPct + '%';
+  // La misma cuenta que ve el cliente en "Fuerza": mejor serie de cada sesión, sin descargas, de todos sus bloques
+  const todos = ((historial.find(e => e.id === selectedEx) || {}).sesiones || []).filter(s => !s.descarga && mejorSerie(s.series)).map(s => ({ ...s, f: fuerzaDe(mejorSerie(s.series)) }));
+  const bloques = new Set(todos.map(s => s.programId)).size;
   return /*#__PURE__*/React.createElement("div", {
     style: {
       display: 'flex',
@@ -6156,14 +6252,14 @@ function DTHistorialSupa({
     }, /*#__PURE__*/React.createElement("div", {
       style: {
         width: '100%',
-        height: h + '%',
+        height: Math.round(h * 0.34), // en px: con % la barra medía cero
         borderRadius: 4,
         background: isLast ? cbColors.emerald500 : cbColors.zinc200
       }
     }), /*#__PURE__*/React.createElement("div", {
       style: {
-        fontSize: 9,
-        color: cbColors.zinc400
+        fontSize: 11,
+        color: cbColors.zinc600
       }
     }, "S", w));
   }))), /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("div", {
@@ -6243,7 +6339,7 @@ function DTHistorialSupa({
       fontSize: 13,
       color: cbColors.zinc400
     }
-  }, "Este ejercicio no tiene cargas registradas todav\xEDa.")) : null, exE1rmData.length >= 2 ? /*#__PURE__*/React.createElement(Card, {
+  }, "Este ejercicio no tiene cargas registradas todav\xEDa."), bloques > 1 ? React.createElement("div", { style: { marginTop: 16, paddingTop: 14, borderTop: '1px solid ' + cbColors.zinc100 } }, React.createElement("div", { style: { fontWeight: 700, fontSize: 14, marginBottom: 6 } }, 'Sus últimos ' + bloques + ' bloques, fuerza estimada en kg'), React.createElement(LineChart, { data: todos.map(s => ({ x: CB.fmtDate(s.fecha), y: Math.round(s.f * 10) / 10 })), yFmt: v => Math.round(v) }), React.createElement("div", { style: { fontSize: 13, color: cbColors.zinc600, marginTop: 6 } }, 'De ' + textoSeries([mejorSerie(todos[0].series)]) + ' a ' + textoSeries([mejorSerie(todos[todos.length - 1].series)]) + ' en ' + todos.length + ' sesiones. Sin las descargas.')) : null) : null, exE1rmData.length >= 2 ? /*#__PURE__*/React.createElement(Card, {
     pad: 16
   }, /*#__PURE__*/React.createElement(SectionTitle, null, "1RM estimado (f\xF3rmula Epley)"), /*#__PURE__*/React.createElement(LineChart, {
     data: exE1rmData,
@@ -6349,7 +6445,7 @@ function DTHistorialSupa({
         fontSize: 12,
         color: cbColors.zinc400
       }
-    }, wk.sessions.length, " sesi\xF3n", wk.sessions.length !== 1 ? 'es' : '', " \xB7 ", (wk.tonnage / 1000).toFixed(1), " t tonelaje")), wk.sessions.map(l => {
+    }, wk.sessions.length, wk.sessions.length !== 1 ? ' sesiones' : ' sesi\xF3n', " \xB7 ", (wk.tonnage / 1000).toFixed(1), " t tonelaje")), wk.sessions.map(l => {
       const isOpen = open === l.id;
       return /*#__PURE__*/React.createElement(Card, {
         key: l.id,
@@ -8358,7 +8454,7 @@ const revisarPor = (ex, group, activas) => {
 /* ── Edición rápida del programa ── */
 const filaEjercicio = (dx, dayId, patientId, coachId, sort) => ({
   program_day_id: dayId, patient_id: patientId, coach_id: coachId, exercise_id: dx.exerciseId, sets: dx.sets, reps: dx.reps, rir: dx.rir,
-  target_rpe: dx.targetRpe || null, load: dx.load, rest_sec: dx.restSec, weight_ref: dx.weightRef || null, notes: dx.notes || '', sort,
+  target_rpe: dx.targetRpe || null, load: dx.load, rest_sec: dx.restSec, weight_ref: null, notes: sinNotaDescarga(dx.notes), sort, // el peso sale de lo último que se levantó
   section: dx.section || 'principal', pillar: dx.pillar || null, duration_min: dx.durationMin || null, role: dx.role || null,
   energy_system: dx.energySystem || null, energy_quality: dx.energyQuality || null, velocity_zone: dx.velocityZone || null, zone_level: dx.zoneLevel || null,
   interval_rounds: dx.intervalRounds || null, interval_work_sec: dx.intervalWorkSec || null, interval_rest_sec: dx.intervalRestSec || null,
@@ -8653,6 +8749,34 @@ function ProgramEditorSupa({
     return best;
   }, [workoutLogs]);
   const wk = program.weeks.find(w => w.week === week) || program.weeks[0];
+  // Lo que hizo el cliente, para leerlo junto al plan sin cambiar de pestaña
+  const diaDe = React.useMemo(() => Object.fromEntries(program.weeks.flatMap(w => w.days.map(d => [d.id, d.dayIndex]))), [program]);
+  const listos = React.useMemo(() => {
+    const porEj = sesionesPorEjercicio(sinDescargas(program, workoutLogs || []));
+    return Object.fromEntries(Object.entries(porEj).filter(([, e]) => e.sessions.length > 1 && e.sessions.slice(0, 2).every(s => s.passes) && e.sessions[0].top > 0).map(([id, e]) => [id, e.sessions[0]]));
+  }, [workoutLogs, program]);
+  const seriesDe = (log, exId) => log ? (log.sets || []).filter(s => s.exercise_id === exId && (s.reps != null || s.weight_kg != null)).map(s => ({ n: s.set_number, kg: s.weight_kg == null ? null : Number(s.weight_kg), reps: s.reps, rir: s.rir })) : [];
+  const anteriorDe = (day, exId) => (workoutLogs || []).filter(l => l.week_number < week && seriesDe(l, exId).length).sort((a, b) => (diaDe[b.program_day_id] === day.dayIndex) - (diaDe[a.program_day_id] === day.dayIndex) || b.week_number - a.week_number)[0];
+  const subirPeso = (dx, kg) => {
+    const p = parchesDeCarga(program, week, dx.exerciseId, kg);
+    if (!p.length) return setErr('No queda ninguna sesión sin registrar con ' + dx.name + '. El peso se pone en el programa que sigue.');
+    hacer(dx.name + ' a ' + kg + ' kg', { patches: p.map(({ id, patch }) => ({ id, patch })) });
+  };
+  const loQueHizo = (day, dx) => {
+    if (!workoutLogs || dx.pillar === 'sistemas_energeticos') return null;
+    const h = React.createElement, antes = anteriorDe(day, dx.exerciseId), sAntes = antes ? seriesDe(antes, dx.exerciseId) : [];
+    const renglon = (titulo, texto, extra) => h("div", { style: { fontSize: 13, lineHeight: 1.45, marginTop: 4, color: cbColors.zinc900 } }, h("span", { style: { color: cbColors.zinc600 } }, titulo, ' '), h("b", { style: { fontWeight: 700, fontVariantNumeric: 'tabular-nums' } }, texto), extra || null);
+    if (day.done) {
+      const s = seriesDe(workoutLogs.find(l => l.program_day_id === day.id && l.week_number === week), dx.exerciseId);
+      if (!s.length) return renglon('Hizo:', 'no lo registró');
+      const c = sAntes.length ? comparaSeries(s, sAntes) : null, rir = s.map(z => z.rir).filter(z => z != null);
+      return renglon('Hizo:', textoSeries(s), h(React.Fragment, null, rir.length ? h("span", { style: { color: cbColors.zinc600, marginRight: 8 } }, ' · RIR ' + Math.min(...rir)) : ' ', c ? h("span", { style: { display: 'inline-block', color: c.subio ? cbColors.ok700 : cbColors.zinc600, fontWeight: c.subio ? 700 : 400 } }, c.subio ? c.dKg > 0 ? 'Subió ' + c.dKg + ' kg' : 'Subió ' + c.dReps + (c.dReps === 1 ? ' repetición' : ' repeticiones') : (c.igual ? 'Igual que la semana ' : 'Menos que la semana ') + antes.week_number) : null));
+    }
+    if (!sAntes.length) return null;
+    const top = Math.max(0, ...sAntes.map(z => z.kg || 0)), listo = listos[dx.exerciseId], puesto = Number(dx.weightRef) > 0 && !program.weeks.some(w => w.week !== week && w.days.some(d => d.dayIndex === day.dayIndex && d.exercises.some(e => e.exerciseId === dx.exerciseId && Number(e.weightRef) === Number(dx.weightRef)))) ? Number(dx.weightRef) : null;
+    return h(React.Fragment, null, renglon('Semana ' + antes.week_number + ':', textoSeries(sAntes)),
+      puesto && puesto !== top ? renglon('Esta semana sale con', puesto + ' kg') : listo ? h("div", { style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, marginTop: 6 } }, h("span", { style: { fontSize: 13, fontWeight: 700, color: cbColors.ok700 } }, 'Listo para subir'), h(PesoNuevo, { key: dx.id + listo.top, kg: listo.top, busy, chico: true, onSubir: kg => subirPeso(dx, kg) })) : null);
+  };
   const plannedGroupsFor = day => {
     const pl = dayPlan[week + '-' + day.dayIndex];
     if (!pl) return [];
@@ -8989,8 +9113,8 @@ function ProgramEditorSupa({
       targetRpe: dx.targetRpe,
       load: dx.load,
       restSec: dx.restSec,
-      weightRef: dx.weightRef,
-      notes: dx.notes,
+      weightRef: null,
+      notes: sinNotaDescarga(dx.notes),
       section: dx.section,
       pillar: dx.pillar,
       durationMin: dx.durationMin,
@@ -9036,8 +9160,8 @@ function ProgramEditorSupa({
         targetRpe: dx.targetRpe,
         load: dx.load,
         restSec: dx.restSec,
-        weightRef: dx.weightRef,
-        notes: dx.notes,
+        weightRef: null,
+        notes: sinNotaDescarga(dx.notes),
         section: dx.section,
         pillar: dx.pillar,
         durationMin: dx.durationMin,
@@ -9652,6 +9776,7 @@ function ProgramEditorSupa({
       },
       style: {
         display: 'flex',
+        flexWrap: 'wrap',
         justifyContent: 'space-between',
         alignItems: 'center',
         padding: '7px 4px',
@@ -9668,6 +9793,7 @@ function ProgramEditorSupa({
         display: 'flex',
         alignItems: 'center',
         gap: 6,
+        flex: 1,
         minWidth: 0
       }
     }, /*#__PURE__*/React.createElement("span", {
@@ -9695,7 +9821,7 @@ function ProgramEditorSupa({
         touchAction: 'none',
         userSelect: 'none'
       }
-    }, "\u22EE\u22EE"), /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("div", {
+    }, "\u22EE\u22EE"), /*#__PURE__*/React.createElement("div", { style: { minWidth: 0 } }, /*#__PURE__*/React.createElement("div", {
       style: {
         fontWeight: 600
       }
@@ -9719,7 +9845,7 @@ function ProgramEditorSupa({
         borderRadius: 6,
         padding: '2px 6px'
       }
-    }, dx.comboType === 'biserie' ? '2️⃣ Biserie' : '3️⃣ Triserie', " ", dx.comboGroup) : null, dx.technique ? /*#__PURE__*/React.createElement("span", {
+    }, dx.comboType === 'biserie' ? 'Biserie' : 'Triserie', " ", dx.comboGroup) : null, dx.technique ? /*#__PURE__*/React.createElement("span", {
       style: {
         marginLeft: 6,
         fontSize: 10.5,
@@ -9729,7 +9855,7 @@ function ProgramEditorSupa({
         borderRadius: 6,
         padding: '2px 6px'
       }
-    }, '\u{1F525} ', TECHNIQUE_LABEL[dx.technique] || dx.technique) : null, dx.velocityZone ? /*#__PURE__*/React.createElement("span", {
+    }, TECHNIQUE_LABEL[dx.technique] || dx.technique) : null, dx.velocityZone ? /*#__PURE__*/React.createElement("span", {
       style: {
         marginLeft: 6,
         fontSize: 10.5,
@@ -9744,7 +9870,7 @@ function ProgramEditorSupa({
         fontSize: 11.5,
         color: cbColors.zinc500
       }
-    }, dx.pillar === 'sistemas_energeticos' ? energySummary(dx) : [dx.sets, "\xD7", dx.reps, NO_RIR_PILLARS.includes(dx.pillar) ? '' : ' · RIR ' + dx.rir, dx.targetRpe ? ' · RPE ' + dx.targetRpe : '', " \xB7 ", LOAD_LABEL[dx.load] || dx.load, " \xB7 ", dx.restSec, "s desc."]), day.done ? null : React.createElement("div", { style: { display: 'flex', alignItems: 'center', gap: 6, marginTop: 6 } }, dx.pillar === 'sistemas_energeticos' ? null : ['−', '+'].map((s, i) => React.createElement("button", { key: s, disabled: busy, 'aria-label': (i ? 'Una serie más' : 'Una serie menos') + ' en ' + dx.name, onClick: () => masSeries(day, dx, i ? 1 : -1), style: { width: 40, height: 40, borderRadius: 10, border: '1px solid ' + cbColors.zinc200, background: cbColors.cardBg, color: cbColors.zinc700, fontFamily: 'inherit', fontSize: 18, fontWeight: 700, cursor: 'pointer' } }, s)), React.createElement("button", { disabled: busy || !catalog, 'aria-label': 'Cambiar ' + dx.name, onClick: () => setSwapEx({ day, dx }), style: { height: 40, padding: '0 12px', borderRadius: 10, border: '1px solid ' + cbColors.zinc200, background: cbColors.cardBg, color: cbColors.zinc700, fontFamily: 'inherit', fontSize: 13, fontWeight: 700, cursor: 'pointer' } }, 'Cambiar')))), /*#__PURE__*/React.createElement("div", {
+    }, dx.pillar === 'sistemas_energeticos' ? energySummary(dx) : [dx.sets, "\xD7", dx.reps, NO_RIR_PILLARS.includes(dx.pillar) ? '' : ' · RIR ' + dx.rir, dx.targetRpe ? ' · RPE ' + dx.targetRpe : '', " \xB7 ", LOAD_LABEL[dx.load] || dx.load, " \xB7 ", dx.restSec, "s desc."]))), /*#__PURE__*/React.createElement("div", {
       style: {
         display: 'flex',
         gap: 4,
@@ -9808,7 +9934,7 @@ function ProgramEditorSupa({
         cursor: 'pointer',
         color: cbColors.zinc400
       }
-    }, cbE(CbIcon, { name: 'borrar', size: 16 })))))), day.exercises.filter(dx => dx.section === 'enfriamiento').length > 0 ? /*#__PURE__*/React.createElement("div", {
+    }, cbE(CbIcon, { name: 'borrar', size: 16 }))), React.createElement("div", { style: { flexBasis: '100%', paddingLeft: 32 } }, loQueHizo(day, dx), day.done ? null : React.createElement("div", { style: { display: 'flex', alignItems: 'center', gap: 6, marginTop: 6 } }, dx.pillar === 'sistemas_energeticos' ? null : ['−', '+'].map((s, i) => React.createElement("button", { key: s, disabled: busy, 'aria-label': (i ? 'Una serie más' : 'Una serie menos') + ' en ' + dx.name, onClick: () => masSeries(day, dx, i ? 1 : -1), style: { width: 40, height: 40, borderRadius: 10, border: '1px solid ' + cbColors.zinc200, background: cbColors.cardBg, color: cbColors.zinc700, fontFamily: 'inherit', fontSize: 18, fontWeight: 700, cursor: 'pointer' } }, s)), React.createElement("button", { disabled: busy || !catalog, 'aria-label': 'Cambiar ' + dx.name, onClick: () => setSwapEx({ day, dx }), style: { height: 40, padding: '0 12px', borderRadius: 10, border: '1px solid ' + cbColors.zinc200, background: cbColors.cardBg, color: cbColors.zinc700, fontFamily: 'inherit', fontSize: 13, fontWeight: 700, cursor: 'pointer' } }, 'Cambiar')))))), day.exercises.filter(dx => dx.section === 'enfriamiento').length > 0 ? /*#__PURE__*/React.createElement("div", {
       style: {
         marginTop: 10
       }
