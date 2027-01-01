@@ -22,10 +22,19 @@ const pruebas = {
     await p.getByText('Pollo con arroz').click(); await boton(p, 'Guardar menú').click(); await p.getByText('Guardar menú').waitFor({ state: 'detached' });
     await boton(p, '+ Nuevo menú').click(); await boton(p, 'Cancelar').click();
     await pestana(p, /^Alimentos/); await boton(p, '+ Nuevo alimento').click(); await p.getByLabel('Nombre', { exact: true }).fill('Chayote'); await boton(p, 'Guardar').click(); await p.getByText('Chayote', { exact: true }).waitFor();
-    await pestana(p, /^Ejercicios/); await boton(p, '+ Nuevo ejercicio').click(); await p.getByLabel('Nombre', { exact: true }).fill('Zancada'); await boton(p, 'Guardar').click(); await p.getByText('Zancada', { exact: true }).waitFor();
+    await pestana(p, /^Ejercicios/); await boton(p, '+ Nuevo ejercicio').click(); await p.getByLabel('Nombre', { exact: true }).fill('Zancada'); await p.getByLabel('Grupo muscular').locator('option').first().waitFor({ state: 'attached' }); await boton(p, 'Guardar').click(); await p.getByText('Zancada', { exact: true }).waitFor();
     await pestana(p, /^Hábitos/); await boton(p, '+ Nuevo hábito').click(); await p.getByLabel('Nombre', { exact: true }).fill('Estirar'); await boton(p, 'Guardar').click(); await p.getByText('Estirar', { exact: true }).waitFor();
     const despues = {}; for (const t of TABLAS) despues[t] = await cuantos(p, t);
     igual(despues, { menus: antes.menus, menu_items: antes.menu_items, foods: antes.foods + 1, exercises: antes.exercises + 1, habits: antes.habits + 1 }, 'lo guardado');
+  },
+  async 'un ejercicio nuevo se guarda con el músculo que se ve, aunque la lista de músculos cargue después'(abrir) {
+    const p = await abrir('dashboard');
+    await p.evaluate(() => { const lista = CBS.listMuscleGroups; CBS.listMuscleGroups = async () => { await new Promise(r => setTimeout(r, 600)); return lista.call(CBS); }; });
+    await boton(p, 'Biblioteca').click(); await pestana(p, /^Ejercicios/); await boton(p, '+ Nuevo ejercicio').click();
+    await p.getByLabel('Nombre', { exact: true }).fill('Zancada');
+    const visto = p.getByLabel('Grupo muscular'); await visto.locator('option').first().waitFor({ state: 'attached' });
+    const musculo = await visto.inputValue(); await boton(p, 'Guardar').click(); await p.getByText('Zancada', { exact: true }).waitFor();
+    igual(await p.evaluate(() => __T.exercises.at(-1).muscle_group), musculo, 'músculo guardado');
   },
   async 'busca sin acentos, por ingrediente y en las otras pestañas'(abrir) {
     const p = await abrir('biblioteca'), b = p.getByRole('searchbox');

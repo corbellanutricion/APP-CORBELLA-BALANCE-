@@ -2663,10 +2663,12 @@ function AdmCatalogEjercicios({
   }, []);
   const save = async () => {
     if (!form.name || !form.name.trim()) return setErr('Falta el nombre');
-    if (!form.muscle_group) return setErr('Elige un grupo muscular');
+    // Si el formulario se abrió antes de que cargaran los músculos, el primero se ve elegido: ese es el que se guarda
+    const muscle_group = form.muscle_group || groupOpts[0];
+    if (!muscle_group) return setErr('Elige un grupo muscular');
     setErr('');
     setBusy(true);
-    const res = await window.CBS.saveExercise(form);
+    const res = await window.CBS.saveExercise({ ...form, muscle_group });
     setBusy(false);
     if (res.error) {
       setErr(res.error);
