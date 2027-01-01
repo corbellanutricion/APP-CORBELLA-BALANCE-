@@ -738,17 +738,18 @@ function cbLeerPasos(txt) {
   if (!/\b(?:a|en)\s*$/.test(x.antes) && /\b(?:baj|reduc|reduz|quit|rest|menos|sub|aument|agreg|sum|anad|increment|mas\b)/.test(x.antes)) return error;
   return { pasos: x.n };
 }
-/* ── Aviso de alergias en los menús ──
-   Compara por NOMBRE lo escrito en el expediente con los alimentos de cada opción. Solo
-   avisa: no quita ni cambia menús. Puede faltar alguna coincidencia, por eso siempre se
-   muestra también el texto del expediente tal cual. */
+/* ── Lo que no puede o no le gusta comer ──
+   Compara por NOMBRE lo escrito en el expediente con los alimentos de cada opción. Solo avisa y ordena: no quita ni cambia
+   menús. Puede faltar alguna coincidencia, por eso siempre se muestra también el texto del expediente tal cual. */
+// `todos`: las palabras que nombran a la familia completa. A quien no le gusta "el queso" sí le puede gustar el yogurt; a
+// quien escribe "lácteos", ninguno. En las alergias basta cualquiera de `si`.
 const CB_ALERGIA_FAMILIAS = [
-  { si: 'lacteo lactosa leche caseina queso', alimentos: 'leche queso yogur yogurt yoghurt crema mantequilla requeson panela jocoque nata cottage kefir helado whey suero caseina parmesano mozzarella manchego ricotta quesadilla' },
-  { si: 'gluten trigo celiaco celiaca celiaquia', alimentos: 'trigo pan pasta espagueti spaghetti harina galleta avena cebada centeno seitan bolillo telera hotcake cereal sandwich torta cuscus salvado granola baguette bagel pita fideo macarron pizza crouton' },
+  { si: 'lacteo lactosa leche caseina queso', todos: 'lacteo lactosa', alimentos: 'leche queso yogur yogurt yoghurt crema mantequilla requeson panela jocoque nata cottage kefir helado whey suero caseina parmesano mozzarella manchego ricotta quesadilla' },
+  { si: 'gluten trigo celiaco celiaca celiaquia', todos: 'gluten celiaco celiaca celiaquia', alimentos: 'trigo pan pasta espagueti spaghetti harina galleta avena cebada centeno seitan bolillo telera hotcake cereal sandwich torta cuscus salvado granola baguette bagel pita fideo macarron pizza crouton' },
   { si: 'huevo clara yema', alimentos: 'huevo clara yema mayonesa omelette omelet hotcake' },
-  { si: 'marisco crustaceo molusco camaron', alimentos: 'marisco camaron pulpo calamar jaiba cangrejo langosta langostino ostion almeja mejillon callo surimi' },
-  { si: 'pescado', alimentos: 'pescado atun salmon tilapia sardina mojarra bacalao trucha robalo huachinango basa merluza surimi ceviche' },
-  { si: 'nuez nueces almendra oleaginosa', frase: /frutos? secos?/, alimentos: 'nuez nueces almendra pistache pistacho avellana maranon anacardo macadamia pinon granola' },
+  { si: 'marisco crustaceo molusco camaron', todos: 'marisco crustaceo molusco', alimentos: 'marisco camaron pulpo calamar jaiba cangrejo langosta langostino ostion almeja mejillon callo surimi' },
+  { si: 'pescado', todos: 'pescado', alimentos: 'pescado atun salmon tilapia sardina mojarra bacalao trucha robalo huachinango basa merluza surimi ceviche' },
+  { si: 'nuez nueces almendra oleaginosa', todos: 'oleaginosa', frase: /frutos? secos?/, alimentos: 'nuez nueces almendra pistache pistacho avellana maranon anacardo macadamia pinon granola' },
   { si: 'cacahuate cacahuete mani', alimentos: 'cacahuate cacahuete mani mazapan' },
   { si: 'soya soja', alimentos: 'soya soja tofu edamame tempeh' }
 ];
@@ -763,24 +764,237 @@ function cbTerminosAlergia(txt) {
   });
   return terminos;
 }
-function cbChoquesAlergia(txt, meals, menus, foods) {
-  const terminos = cbTerminosAlergia(txt);
-  if (!terminos.size) return [];
-  const choca = nombre => cbPalabras(nombre).some(w => terminos.has(w));
-  const foodById = new Map((foods || []).map(f => [f.id, f]));
-  const out = [];
-  (meals || []).forEach(m => (m.options || []).forEach((o, i) => {
-    if (!o) return;
-    const menu = (menus || []).find(x => x.id === (typeof o === 'string' ? o : o.id));
-    if (!menu) return;
-    const propios = new Map((menu.items || []).map(it => [it.foodId, it.food]));
-    const custom = typeof o === 'object' && o.customItems && o.customItems.length ? o.customItems : null;
-    const nombres = (custom || menu.items || []).map(it => (propios.get(it.foodId) || foodById.get(it.foodId) || {}).name).filter(Boolean);
-    const malos = [...new Set(nombres.filter(choca))];
-    // El nombre del menú también cuenta: puede traer algo que no se capturó como ingrediente.
-    if (malos.length || choca(menu.name)) out.push(m.name + ' · Opción ' + (i + 1) + ' "' + menu.name + '"' + (malos.length ? ': ' + malos.join(', ') : ''));
+// Con los gustos una palabra en común no basta: "pan integral" no es cualquier pan ni cualquier cosa integral. Cada cosa que
+// escribió tiene que venir completa en el nombre del alimento. Cómo está cocinado no cuenta: la app no lo sabe.
+const CB_GUSTO_FAMILIAS = [
+  ...CB_ALERGIA_FAMILIAS.filter(f => f.todos).map(f => ({ si: f.todos, frase: f.frase, alimentos: f.alimentos })),
+  { si: 'cerdo', alimentos: 'tocino carnitas chorizo cochinita longaniza chicharron' },
+  { si: 'res', alimentos: 'arrachera sirloin bistec molida barbacoa birria suadero cecina' },
+  { si: 'carne', alimentos: 'res cerdo arrachera sirloin bistec molida barbacoa birria suadero cecina cordero carnitas chorizo tocino cochinita' },
+  { si: 'embutido', alimentos: 'jamon salchicha tocino chorizo salami mortadela longaniza peperoni' },
+  { si: 'viscera', alimentos: 'higado panza menudo tripa molleja corazon lengua' },
+  { si: 'leguminosa', alimentos: 'frijol lenteja garbanzo haba alubia soya' },
+  { si: 'picante picoso enchilado', alimentos: 'chile chipotle jalapeno serrano habanero' },
+  { si: 'aguacate', alimentos: 'guacamole' },
+  { si: 'calabaza', alimentos: 'calabacita' },
+  { si: 'vegetariano vegetariana vegano vegana', alimentos: 'carne res cerdo pollo pavo cordero arrachera sirloin bistec tocino jamon salchicha chorizo carnitas barbacoa birria cochinita tinga pescado atun salmon tilapia sardina bacalao trucha merluza camaron pulpo calamar mejillon surimi' },
+  { si: 'vegano vegana', alimentos: 'huevo clara leche queso yogurt crema mantequilla requeson whey caseina miel' }
+];
+const CB_MISMA_COSA = { tomate: 'jitomate', puerco: 'cerdo', soja: 'soya', yogur: 'yogurt', yoghurt: 'yogurt', repollo: 'col', morron: 'pimiento', remolacha: 'betabel', guisante: 'chicharo', banana: 'platano', cacahuete: 'cacahuate', mani: 'cacahuate', champinon: 'hongo', seta: 'hongo', zucchini: 'calabacita', nuece: 'nuez' };
+const cbPalabrasGusto = s => cbPalabras(cbTextoPlano(s).replace(/tomates? verdes?/g, 'tomatillo').replace(/\bcarnes? rojas?\b/g, 'res').replace(/\bcarnes? frias?\b/g, 'embutido')
+  .replace(/\bcarnes? de (?=res|cerdo|puerco|pollo|pavo|cordero)/g, '').replace(/\bchiles? (?=morron)/g, '').replace(/\bsin .*/, '')).map(w => CB_MISMA_COSA[w] || w);
+// Solas no nombran ningún alimento: "nada verde" no es el ejote que su catálogo llama "judía verde".
+const CB_ADJETIVOS = new Set(cbPalabras('verde verdes rojo roja blanco blanca negro morado morada integral entero entera dulce frito frita light bajo baja grasa agua piel polvo seco seca'));
+const CB_GUSTO_IGNORAR = new Set(cbPalabras(`soy gusta gustan gusto agrada agradan encanta consumo consume consumir come comer tolero tolera soporto evito evita odio detesto quiero
+  casi mucho mucha muy nada ningun ninguno ninguna todo toda tipo cualquier algun alguno alguna los las del que con por para una uno tampoco tanto sabor olor textura asco cae caen mal
+  pesado hace hacen dano inflama molesta repite estomago general sobre comida alimento producto cosa verdura vegetal fruta
+  crudo cruda cocido cocida hervido hervida asado asada horneado horneada natural fresco fresca enlatado enlatada`));
+// "Jitomate, cebolla cruda y mariscos (camarón sí)" -> { no: [jitomate, cebolla, mariscos], si: [camarón] }
+function cbGustos(txt) {
+  const no = [], si = [];
+  const sumar = (lista, frase) => frase.split(/\b(?:y|e|ni|o|u|como)\b/).forEach(cosa => {
+    const suelta = cosa.split(/\b(?:si|cuando|porque)\b/)[0], palabras = cbPalabrasGusto(suelta).filter(w => !CB_GUSTO_IGNORAR.has(w)), familia = CB_GUSTO_FAMILIAS.filter(f =>
+      palabras.length === 1 && cbPalabrasGusto(f.si).includes(palabras[0]) || f.frase && f.frase.test(suelta));
+    if (palabras.some(w => !CB_ADJETIVOS.has(w))) lista.push({ palabras, otras: familia.flatMap(f => cbPalabrasGusto(f.alimentos)) });
+  });
+  // "De todo menos hígado" dice lo que no le gusta; "mariscos menos camarón", lo que sí come.
+  cbTextoPlano(txt).replace(/\btod[oa]s?\b[^,;.\n]*?\b(?:menos|excepto|salvo)\b/g, ',').split(/[,;.:\n()\/+•]|\b(?:pero|aunque)\b/).forEach(frase => {
+    if (/^\s*si\b|\bsi(?:\s+(?:me|le|lo|la|los|las)\b.*)?\s*$/.test(frase)) return sumar(si, frase.replace(/\bsi\b/g, ' '));
+    const [antes, ...despues] = frase.split(/\b(?:excepto|salvo|menos|solo|solamente|unicamente)\b/);
+    sumar(no, antes);
+    sumar(si, despues.join(' y '));
+  });
+  return { no, si };
+}
+function cbNoLeGusta({ no, si }, nombre) {
+  const n = cbTextoPlano(nombre), suyas = new Set(cbPalabrasGusto(n));
+  // El aceite de aguacate no es aguacate, y la leche de almendra no es leche.
+  const otraCosa = (n.match(/^(aceite|semilla|galleta)s? de /) || [])[1], vegetal = (n.match(/^(leche|crema|mantequilla)s? de /) || [])[1];
+  const es = t => (!otraCosa || t.palabras.includes(otraCosa)) && (t.palabras.every(w => suyas.has(w)) && t.palabras.some(w => w !== vegetal) || t.otras.some(w => w !== vegetal && suyas.has(w)));
+  return no.some(es) && !si.some(es);
+}
+// Junta las dos cosas. alimento(nombre) -> null | 'alergia' | 'gusto'. menu(menú del catálogo) y opcion(opción del plan, su menú, sus
+// filas) -> null | { tipo, que: [alimentos] }; `que` vacío = solo lo dice el nombre del platillo.
+function cbEvitar(alergias, noLeGustan) {
+  const terminos = cbTerminosAlergia(alergias), gustos = cbGustos(noLeGustan), vistos = new Map();
+  const alimento = nombre => {
+    if (!vistos.has(nombre)) vistos.set(nombre, cbPalabras(nombre).some(w => terminos.has(w)) ? 'alergia' : cbNoLeGusta(gustos, nombre) ? 'gusto' : null);
+    return vistos.get(nombre);
+  };
+  const revisar = (filas, nombre, tipos) => tipos.map(tipo => {
+    const que = [...new Set(filas.map(x => x.food && x.food.name).filter(n => n && alimento(n) === tipo))];
+    return que.length || alimento(nombre) === tipo ? { tipo, que } : null;
+  }).find(Boolean) || null;
+  // El nombre también cuenta: puede traer algo que no se capturó como ingrediente. En los gustos, solo mientras el coach no lo haya ajustado.
+  const menu = m => revisar(m.items || [], m.name, ['alergia', 'gusto']);
+  const opcion = (o, m, filas) => !(o.customItems || []).length ? menu(m) : revisar(filas, o.customName || m.name, ['alergia']) || revisar(filas, '', ['gusto']);
+  // "Ninguno" o "como de todo" no es nada que avisar; "las verduras en general" sí, aunque no haya con qué compararlo.
+  const hayGustos = /[a-z]{3}/.test(cbTextoPlano(noLeGustan).replace(/\b(ningun[oa]?|nada|todo|como|come|gustan?|tiene|hay)\b/g, ''));
+  return { alimento, menu, opcion, hayGustos };
+}
+/* ── Cambiar un alimento del plan por otro ── */
+// Para leer de un vistazo: "Jitomate (tomate Rojo)" -> "Jitomate"; "Pechuga de Pollo sin Piel Cocida" -> "Pechuga de Pollo"
+const cbNombreCorto = f => f.name.replace(/\s*\([^)]*\)/g, '').replace(/\s+sin\s+\S+/gi, '').replace(/\s+baj[oa]s? en\s+\S+/gi, '').replace(/\s+(crud|cocid|hornead|sec)[oa]s?$/i, '').split(',').slice(0, 2).join(',').trim() || f.name;
+const cbGramosTexto = (f, g) => (g < 20 ? Math.round(g * 10) / 10 : Math.round(g)) + ' ' + (f.base_unit || 'g');
+// Lo que lleva una opción del plan: [{ foodId, food, qty }]. Si el coach ya la ajustó, lo suyo; si no, la receta por su escala.
+function cbFilasDeOpcion(o, menu, porId) {
+  const receta = menu && menu.items || [], propios = o.customItems || [], filas = new Map();
+  (propios.length ? propios : receta).forEach(it => {
+    const ya = filas.get(it.foodId), qty = (parseFloat(it.qty) || 0) * (propios.length ? 1 : o.scale ?? 1);
+    filas.set(it.foodId, { foodId: it.foodId, food: it.food || (receta.find(r => r.foodId === it.foodId) || {}).food || porId.get(it.foodId), qty: ya ? ya.qty + qty : qty });
+  });
+  return [...filas.values()];
+}
+// Todas las opciones de un plan con lo que llevan. `clave` = "comida-opción".
+function cbPlatillos(meals, menus, porId) {
+  const porMenu = new Map(menus.map(m => [m.id, m]));
+  return (meals || []).flatMap((m, mi) => (m.options || []).flatMap((o, oi) => {
+    const menu = o && porMenu.get(o.id || o);
+    return menu ? [{ clave: mi + '-' + oi, o, menu, donde: m.name + ' · Opción ' + (oi + 1), nombre: o.customName || menu.name, filas: cbFilasDeOpcion(o, menu, porId) }] : [];
   }));
-  return out;
+}
+// Cuánto poner del nuevo: las mismas porciones de su grupo. En verdura, los mismos gramos, como en los menús del coach (50 g de
+// jitomate, de pepino o de zanahoria), salvo ajo o chile seco. Si es de otro grupo o no se sabe cuánto es una porción, las mismas
+// kcal, sin pasar del doble ni bajar de la mitad de los gramos que había.
+function cbGramosDeCambio(de, g, por) {
+  const a = cbGramosParaPorciones(de, 1), b = cbGramosParaPorciones(por, 1), grupo = cbSinAcentos(por.category), mismo = cbSinAcentos(de.category) === grupo;
+  const n = mismo && grupo === 'verdura' && de.kcal <= 60 && por.kcal <= 60 ? g : mismo && a && b ? g / a * b
+    : por.kcal > 0 ? Math.min(g * 2, Math.max(g / 2, g * (de.kcal || 0) / por.kcal)) : g;
+  return Math.max(1, cbRedondearG(n));
+}
+// Alimentos que se cocinan o se sirven igual. Dentro de un grupo, primero van los de la misma línea: pescado por pescado, tortilla por tostada.
+const CB_PARECIDOS = [
+  /pescado|atun|salmon|tilapia|bacalao|merluza|trucha|sardina|mojarra|robalo|huachinango|basa\b/, /camaron|pulpo|calamar|mejillon|surimi|jaiba|ostion/, /huevo|\bclaras?\b/,
+  /jamon|salchicha|tocino|chorizo|longaniza/, /pollo|pavo|\bres\b|carne|arrachera|bistec|cerdo|cordero|tinga|carnitas|birria|barbacoa/, /queso|requeson/, /leche|yogur|kefir/, /whey|proteina|caseina/, /tofu|tempeh|seitan|edamame|soya/,
+  /tortilla|tostada|sope|totopo/, /\bpan\b|bagel|bolillo|telera|galleta|rice cake/, /arroz|pasta|quinoa|cuscus|bulgur|papa\b|camote|yuca|elote/, /frijol|lenteja|garbanzo|haba|chicharo/, /avena|granola|cereal|hojuela/,
+  /aceite|mantequilla|mayonesa|crema\b(?! de)/, /aguacate|guacamole|aceituna|hummus/, /almendra|nuez|pistache|cacahuate|avellana|mani\b|semilla|ajonjoli|tahini/,
+  /^(ajo|cebolla|chile|cilantro|epazote)/, /lechuga|pepino|jitomate|tomate|espinaca|arugula|zanahoria|jicama|rabano|apio|betabel/
+];
+const cbLinea = f => { const n = cbSinAcentos(f.name), i = CB_PARECIDOS.findIndex(r => r.test(n)); return i < 0 ? 'otra' : i; };
+// En cuántos menús del coach sale cada alimento: { id: veces }
+function cbUsosEnMenus(menus) {
+  const usos = {};
+  menus.forEach(m => (m.items || []).forEach(it => { usos[it.foodId] = (usos[it.foodId] || 0) + 1; }));
+  return usos;
+}
+// kcal que le mueve a un platillo el cambio. 0 = queda igual: a ±10% de lo que tenía, o a 25 kcal si es chico (la misma regla
+// con la que el paciente cambia un alimento).
+function cbKcalDeCambio(filas, de, por) {
+  const total = filas.reduce((s, x) => s + (x.food ? x.food.kcal * x.qty / 100 : 0), 0), g = filas.find(x => x.foodId === de.id).qty;
+  const d = (por.kcal * cbGramosDeCambio(de, g, por) - de.kcal * g) / 100;
+  return Math.abs(d) <= Math.max(total * 0.1, 25) ? 0 : Math.round(d / 10) * 10;
+}
+// En varios platillos, el que más se mueve.
+const cbKcalDeCambioEn = (platillos, de, por) => platillos.map(filas => cbKcalDeCambio(filas, de, por)).reduce((a, b) => Math.abs(b) > Math.abs(a) ? b : a, 0);
+// Con qué cambiar un alimento en unos platillos [filas], del más al menos parecido: { food, kcal }. Suma que sea de la misma línea,
+// que el coach ya lo use y que lo use en platillos como estos; resta que mueva las kcal, que el platillo ya lo lleve o que sea lo
+// mismo con otro nombre. Solo de su grupo, y nunca algo que no le gusta a la persona o le da alergia.
+function cbSustitutos(de, platillos, foods, menus, usos, evitar) {
+  const compas = {}, juntos = {}, linea = cbLinea(de), grupo = cbSinAcentos(de.category);
+  platillos.forEach(filas => filas.forEach(x => { if (x.foodId !== de.id) compas[x.foodId] = (compas[x.foodId] || 0) + 1; }));
+  menus.forEach(m => {
+    const n = (m.items || []).reduce((s, it) => s + (compas[it.foodId] || 0), 0);
+    (m.items || []).forEach(it => { juntos[it.foodId] = (juntos[it.foodId] || 0) + n; });
+  });
+  const suyos = foods.filter(f => f.id !== de.id && cbSinAcentos(f.category) === grupo && (f.usda_fdc_id == null || usos[f.id]) && !evitar.alimento(f.name));
+  const tope = o => Math.max(1, ...suyos.map(f => o[f.id] || 0)), topeJuntos = tope(juntos), topeUsos = tope(usos);
+  const suPalabras = cbPalabrasGusto(de.name), mismo = f => { const w = cbPalabrasGusto(f.name); return w.every(x => suPalabras.includes(x)) || suPalabras.every(x => w.includes(x)); };
+  return suyos.map(food => {
+    const kcal = cbKcalDeCambioEn(platillos, de, food);
+    return { food, kcal, puntos: (cbLinea(food) === linea ? grupo === 'verdura' ? 0.5 : 1.25 : 0) + (juntos[food.id] || 0) / topeJuntos
+      + (usos[food.id] ? 0.5 + usos[food.id] / topeUsos / 2 : 0) - (kcal ? 0.75 : 0) - 1.5 * (compas[food.id] || 0) / platillos.length - (mismo(food) ? 3 : 0) };
+  }).sort((a, b) => b.puntos - a.puntos || CB_ORDEN_ES.compare(a.food.name, b.food.name));
+}
+// "Pasta con Pavo, Pollo y Jitomate" -> "Pasta con Pavo, Pollo y Calabacita". Solo si el alimento es una parte completa del nombre (entre
+// "con", "y", "de" o comas) y nada más del platillo la explica; si no, el nombre se queda como está.
+function cbRenombrarPlatillo(nombre, de, por, filas) {
+  const partes = nombre.split(/(\s+(?:con|y|e|de|en|al?|a la)\s+|\s*,\s*)/i); // parte, separador, parte…
+  const es = (texto, food) => {
+    const w = cbPalabrasGusto(texto).filter(x => !CB_GUSTO_IGNORAR.has(x)), suyas = new Set(cbPalabrasGusto(food.name));
+    return w.every(x => suyas.has(x)) && w.some(x => !CB_ADJETIVOS.has(x));
+  };
+  const i = partes.findIndex((t, j) => j % 2 === 0 && es(t, de));
+  if (i < 0) return nombre;
+  let fin = i + 1;
+  while (/^\s+de\s+$/i.test(partes[fin] || '') && es(partes[fin + 1], de)) fin += 2;
+  const dicho = partes.slice(i, fin).join('');
+  const nuevo = cbNombreCorto(por).replace(/^(?:(?:pechuga|filete|muslo|chuleta|costilla|lomo) de )+/i, '').replace(/\s+en (agua|aceite)$/i, '').replace(/\s+[\d/%]+$/, '');
+  const yaLoDice = partes.some((t, j) => j % 2 === 0 && (j < i || j >= fin) && cbPalabrasGusto(nuevo).every(w => cbPalabrasGusto(t).includes(w)));
+  if (yaLoDice || filas.some(x => x.foodId !== de.id && x.food && es(dicho, x.food))) return nombre;
+  return [...partes.slice(0, i), nuevo[0].toUpperCase() + nuevo.slice(1), ...partes.slice(fin)].join('');
+}
+// Una opción del plan con un alimento cambiado por otro (`por` null = solo quitarlo). Lo demás del platillo queda igual.
+function cbCambiarEnOpcion(o, menu, filas, de, por) {
+  const escalada = !(o.customItems || []).length && (o.scale ?? 1) !== 1, ya = por && filas.some(x => x.foodId === por.id);
+  const g = por && cbGramosDeCambio(de, filas.find(x => x.foodId === de.id).qty, por);
+  const customItems = filas.filter(x => x.foodId !== de.id || por && !ya).map(x => x.foodId === de.id ? { foodId: por.id, qty: g }
+    : { foodId: x.foodId, qty: (escalada ? Math.max(1, cbRedondearG(x.qty)) : x.qty) + (ya && x.foodId === por.id ? g : 0) });
+  const { customName, ...resto } = typeof o === 'string' ? { id: o } : o, antes = customName || menu.name, nombre = por && !ya ? cbRenombrarPlatillo(antes, de, por, filas) : antes;
+  return { ...resto, scale: 1, customItems, ...(nombre !== menu.name ? { customName: nombre } : {}) };
+}
+// Al elegir menús, lo que le da alergia va hasta el final. Luego cuentan los grupos que le faltan a la receta y después los gustos: un
+// platillo completo con jitomate, que se cambia con un toque, es mejor que uno incompleto sin jitomate.
+const cbAlFinal = ({ choque, missingGroupsCount }) => (choque && choque.tipo === 'alergia' ? 1000 : 0) + missingGroupsCount * 2 + (choque ? 1 : 0);
+/* ── Ventana para cambiar un alimento ──
+   Enseña primero los más parecidos, con su cantidad ya calculada, y un buscador para cualquier otro. `platillos` son los que lo
+   llevan y `clave` el que se tocó. Sin clave, o si el alimento no va con la persona, el cambio es en todos. */
+const CB_GRUPO_NOMBRE = { carbohidrato: 'Carbohidrato', proteina: 'Proteína', lacteo: 'Lácteo', grasa: 'Grasa', verdura: 'Verdura', fruta: 'Fruta', azucar: 'Azúcar', otro: 'Otro' };
+const CB_MOTIVO = { alergia: 'Alergia', gusto: 'No le gusta' };
+const cbTonoMotivo = tipo => tipo === 'alergia' ? { background: cbColors.red100, color: cbColors.red700 } : { background: cbColors.amber100, color: cbColors.amber700 };
+const CB_PRIMEROS_SUSTITUTOS = 10, CB_TOPE_BUSCAR = 40;
+function CambiarAlimento({ de, clave, platillos, foods, menus, catalogo, evitar, onElegir, onClose }) {
+  const motivo = evitar.alimento(de.name), corto = cbNombreCorto(de), angosta = useCoachNarrow();
+  const [todos, setTodos] = React.useState(!clave || !!motivo);
+  const [busca, setBusca] = React.useState('');
+  const [mas, setMas] = React.useState(false);
+  React.useEffect(() => {
+    const esc = e => e.key === 'Escape' && onClose();
+    document.addEventListener('keydown', esc);
+    return () => document.removeEventListener('keydown', esc);
+  }, []);
+  const van = todos ? platillos : platillos.filter(x => x.clave === clave), filas = van.map(x => x.filas);
+  const usos = React.useMemo(() => cbUsosEnMenus(menus), [menus]);
+  const parecidos = React.useMemo(() => cbSustitutos(de, filas, foods || [], menus, usos, evitar), [todos, foods, menus, evitar]);
+  const indice = React.useMemo(() => (foods || []).map(f => [f, ' ' + cbSinAcentos(f.name).replace(/[^a-z0-9]+/g, ' ')]), [foods]);
+  // Se busca por el inicio de cada palabra, en todo el catálogo: primero los del coach, los de su mismo grupo y los que más usa.
+  const palabras = cbSinAcentos(busca).split(/[^a-z0-9]+/).filter(Boolean), grupo = cbSinAcentos(de.category);
+  const orden = f => (evitar.alimento(f.name) ? 4 : 0) + (f.usda_fdc_id == null ? 0 : 2) + (cbSinAcentos(f.category) === grupo ? 0 : 1);
+  const hallados = palabras.length ? indice.filter(([f, n]) => f.id !== de.id && palabras.every(w => n.includes(' ' + w))).map(([f]) => f)
+    .sort((a, b) => orden(a) - orden(b) || (usos[b.id] || 0) - (usos[a.id] || 0) || a.name.length - b.name.length || CB_ORDEN_ES.compare(a.name, b.name)) : null;
+  const lista = hallados ? hallados.slice(0, CB_TOPE_BUSCAR).map(food => ({ food, kcal: cbKcalDeCambioEn(filas, de, food) })) : mas ? parecidos : parecidos.slice(0, CB_PRIMEROS_SUSTITUTOS);
+  const claves = van.map(x => x.clave), sePuedeQuitar = van.filter(x => x.filas.length > 1).map(x => x.clave);
+  const renglon = ({ food, kcal }) => {
+    const g = filas.map(x => cbGramosDeCambio(de, x.find(f => f.foodId === de.id).qty, food)), min = Math.min(...g), max = Math.max(...g);
+    const no = evitar.alimento(food.name), ya = filas.filter(x => x.some(f => f.foodId === food.id)).length;
+    const nota = [min === max && foodMeasureText(food, max), cbSinAcentos(food.category) !== grupo && (CB_GRUPO_NOMBRE[food.category] || food.category),
+      kcal && (filas.length > 1 ? 'hasta ' : '') + (kcal > 0 ? '+' : '−') + Math.abs(kcal) + ' kcal', ya && (filas.length > 1 ? ya + (ya === 1 ? ' ya lo lleva' : ' ya lo llevan') : 'ya lo lleva, se suma')].filter(Boolean).join(' · ');
+    return cbE("button", {
+      key: food.id, type: 'button', className: 'cb-btn', onClick: () => onElegir(food, claves),
+      style: { display: 'flex', alignItems: 'center', gap: 10, textAlign: 'left', minHeight: 50, padding: '7px 12px', borderRadius: 12, border: '1px solid ' + cbColors.zinc200, background: cbColors.cardBg, color: cbColors.zinc900, cursor: 'pointer', fontFamily: 'inherit', fontSize: 13.5 }
+    }, cbE("span", { style: { flex: 1, minWidth: 0 } }, cbE("span", { style: { display: 'block', fontWeight: 600, overflowWrap: 'anywhere' } }, food.name),
+      no || nota ? cbE("span", { style: { display: 'block', fontSize: 12, color: cbColors.zinc500 } }, no ? cbE("b", { style: { color: cbTonoMotivo(no).color } }, CB_MOTIVO[no] + (nota ? ' · ' : '')) : null, nota) : null),
+    cbE("span", { style: { flexShrink: 0, fontWeight: 700 } }, (min === max ? '' : min + ' a ') + max + ' ' + (food.base_unit || 'g')));
+  };
+  const pastilla = (valor, texto) => cbE("button", {
+    type: 'button', className: 'cb-btn', 'aria-pressed': todos === valor, onClick: () => setTodos(valor),
+    style: { border: '1px solid ' + (todos === valor ? cbColors.sel : cbColors.zinc300), background: todos === valor ? cbColors.sel : cbColors.cardBg, color: todos === valor ? '#fff' : cbColors.zinc700, borderRadius: 9999, padding: '7px 14px', fontSize: 13, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit' }
+  }, texto);
+  return cbE(Modal, {
+    title: 'Cambiar ' + corto, width: 620, onClose,
+    footer: sePuedeQuitar.length ? cbE(Btn, { variant: 'outline', onClick: () => onElegir(null, sePuedeQuitar) }, 'Solo quitarlo') : null
+  }, motivo ? cbE("div", { style: { ...cbTonoMotivo(motivo), display: 'inline-block', borderRadius: 9999, padding: '4px 12px', fontSize: 12.5, fontWeight: 700, marginBottom: 10 } }, motivo === 'alergia' ? 'Su expediente dice que le da alergia' : 'Su expediente dice que no le gusta') : null,
+  clave && platillos.length > 1 ? cbE("div", { role: 'group', 'aria-label': 'Dónde cambiarlo', style: { display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 10 } }, pastilla(false, 'Solo en este platillo'), pastilla(true, 'En los ' + platillos.length + ' que lo llevan')) : null,
+  cbE("div", { style: { fontSize: 13, lineHeight: 1.45, color: cbColors.zinc500, marginBottom: 12, display: '-webkit-box', WebkitLineClamp: 3, WebkitBoxOrient: 'vertical', overflow: 'hidden' } },
+    van.length > 1 ? 'En ' + van.length + ' platillos: ' + van.map(x => x.nombre).join(', ') + '.' : van[0].nombre + ', lleva ' + cbGramosTexto(de, van[0].filas.find(f => f.foodId === de.id).qty) + '.'),
+  cbE(TextInput, {
+    value: busca, autoFocus: !angosta, placeholder: 'Buscar cualquier otro alimento…', 'aria-label': 'Buscar otro alimento',
+    onChange: e => setBusca(e.target.value), onKeyDown: e => { if (e.key === 'Enter' && hallados && lista.length) onElegir(lista[0].food, claves); },
+    style: { width: '100%', boxSizing: 'border-box', marginBottom: 12 }
+  }), cbE("div", { style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 250px), 1fr))', gap: 8 } }, lista.map(renglon)),
+  !lista.length && catalogo.suyos ? cbE("div", { style: { fontSize: 13, color: cbColors.zinc500 } }, hallados ? 'No encontré "' + busca.trim() + '" en tu catálogo.' : 'No tienes otro de su grupo que le vaya bien. Búscalo por su nombre.') : null,
+  hallados && hallados.length > CB_TOPE_BUSCAR ? cbE("div", { style: { fontSize: 12.5, color: cbColors.zinc500, marginTop: 10 } }, 'Hay ' + (hallados.length - CB_TOPE_BUSCAR) + ' más. Escribe otra palabra para encontrarlo.') : null,
+  !hallados && !mas && parecidos.length > CB_PRIMEROS_SUSTITUTOS ? cbE(Btn, { variant: 'ghost', size: 'sm', style: { marginTop: 10 }, onClick: () => setMas(true) }, 'Ver más (' + (parecidos.length - CB_PRIMEROS_SUSTITUTOS) + ')') : null,
+  cbE(AvisoCatalogo, { catalogo, style: { marginTop: 12 } }));
 }
 function PlanEditor({
   plan,
@@ -809,6 +1023,12 @@ function PlanEditor({
   // MenuBuilder, para no mostrar los 204 alimentos de un jalón.
   const [catalogFilter, setCatalogFilter] = React.useState({ category: '', q: '' });
   const [alergiasTxt, setAlergiasTxt] = React.useState(null); // null = cargando
+  const [gustosTxt, setGustosTxt] = React.useState(''); // lo que no le gusta, como está en el expediente
+  const evitar = React.useMemo(() => cbEvitar(alergiasTxt, gustosTxt), [alergiasTxt, gustosTxt]);
+  const porId = React.useMemo(() => new Map((allFoods || []).map(f => [f.id, f])), [allFoods]);
+  const angosto = useCoachNarrow();
+  const [cambio, setCambio] = React.useState(null); // el alimento que se está cambiando: { de, clave } o { de, ajuste: true }
+  const [hecho, setHecho] = React.useState(null); // el último cambio, para poder deshacerlo
 
   // Normaliza una opción que puede ser string (legacy) u objeto {id, scale}
   const optId = o => typeof o === 'string' ? o : o.id;
@@ -816,7 +1036,11 @@ function PlanEditor({
   React.useEffect(() => {
     window.CBS.listMenus().then(setMenus);
     window.CBS.listMenuExclusions(client.id).then(setExclusions);
-    window.CBS.getClinicalRecord(client.id).then(rec => setAlergiasTxt((rec && rec.dieteticos && rec.dieteticos.alergias_alimentarias || '').trim())).catch(() => setAlergiasTxt(''));
+    window.CBS.getClinicalRecord(client.id).then(rec => {
+      const d = rec && rec.dieteticos || {};
+      setGustosTxt((d.alimentos_no_le_gustan || '').trim());
+      setAlergiasTxt((d.alergias_alimentarias || '').trim());
+    }).catch(() => setAlergiasTxt(''));
     if (plan.id && plan.meals && plan.meals.length) {
       plan.meals.forEach(m => {
         if (m.id) {
@@ -912,7 +1136,32 @@ function PlanEditor({
     if (faltan.size) (allFoods || []).forEach(f => faltan.delete(f.id));
     return faltan.size;
   })();
-  const choquesAlergia = alergiasTxt ? cbChoquesAlergia(alergiasTxt, p.meals, menus, allFoods) : [];
+  const platillos = cbPlatillos(p.meals, menus, porId);
+  const losQueLlevan = id => platillos.filter(x => x.filas.some(f => f.foodId === id));
+  const conAlergia = lista => lista.map(x => ({ ...x, choque: evitar.opcion(x.o, x.menu, x.filas) })).filter(x => x.choque && x.choque.tipo === 'alergia')
+    .map(x => x.donde + ' "' + x.nombre + '": ' + (x.choque.que.join(', ') || 'lo dice su nombre'));
+  const choquesAlergia = alergiasTxt ? conAlergia(platillos) : [];
+  // Los alimentos de este plan que no van con la persona, con cuántos platillos los llevan
+  const evitados = tipo => [...new Map(platillos.flatMap(x => x.filas).filter(f => f.food && evitar.alimento(f.food.name) === tipo).map(f => [f.foodId, f.food])).values()]
+    .map(food => ({ food, n: losQueLlevan(food.id).length })).sort((a, b) => b.n - a.n);
+  const cambiarAlimento = (de, por, claves, seguido) => {
+    const nuevas = new Map(platillos.filter(x => claves.includes(x.clave)).map(x => [x.clave, cbCambiarEnOpcion(x.o, x.menu, x.filas, de, por)]));
+    const meals = p.meals.map((m, mi) => ({ ...m, options: (m.options || []).map((o, oi) => nuevas.get(mi + '-' + oi) || o) }));
+    setP({ ...p, meals });
+    setHecho({ de, por, claves: [...(seguido ? hecho.claves : []), ...claves], antes: seguido ? hecho.antes : p.meals, despues: meals });
+    setCambio(null);
+  };
+  const reciente = hecho && hecho.despues === p.meals ? hecho : null; // si ya movió otra cosa, no hay nada que deshacer
+  // Se lee el expediente justo antes de escribir: así no se borra lo que el paciente haya llenado mientras tanto.
+  const anotarGusto = async food => {
+    const { data, error } = await window.CB_SUPA.from('clinical_records').select('dieteticos').eq('patient_id', client.id).maybeSingle();
+    const dieteticos = data && data.dieteticos || {}, antes = (dieteticos.alimentos_no_le_gustan || '').trim();
+    const yaEsta = !!cbEvitar('', antes).alimento(food.name), texto = yaEsta ? antes : (antes ? antes.replace(/[\s,.;]+$/, '') + ', ' : '') + cbNombreCorto(food);
+    const res = error || yaEsta ? { error } : await window.CBS.saveClinicalRecord(client.id, coachId, { dieteticos: { ...dieteticos, alimentos_no_le_gustan: texto } });
+    if (res.error) return alert('No se pudo anotar en su expediente. Revisa tu conexión e intenta de nuevo.');
+    setGustosTxt(texto);
+    setHecho(h => h && { ...h, anotado: true });
+  };
   const addMicros = (dst, food, factor) => {
     if (!food || !food.micros) return;
     Object.keys(food.micros).forEach(k => {
@@ -935,13 +1184,13 @@ function PlanEditor({
     };
     if (customItems && customItems.length && menu.items) {
       const byId = {};
-      menu.items.forEach(it => {
-        if (it.foodId) byId[it.foodId] = it.food;
-      });
       // Un alimento agregado con "Ajustar" puede venir del catálogo completo, no solo de la receta
       // original — sin esto, esos alimentos se descontaban en silencio del total mostrado afuera.
-      (allFoods || []).forEach(f => {
-        if (!byId[f.id]) byId[f.id] = f;
+      customItems.forEach(ci => {
+        byId[ci.foodId] = porId.get(ci.foodId);
+      });
+      menu.items.forEach(it => {
+        if (it.foodId) byId[it.foodId] = it.food;
       });
       const micros = {};
       customItems.forEach(ci => {
@@ -1069,7 +1318,9 @@ function PlanEditor({
     requiredGroups.forEach(g => {
       const portionsN = parseFloat(eq[g.key]) || 0;
       const targetGroupKcal = portionsN * g.kcal;
-      const candidates = (foodsCatalog || []).filter(f => norm(f.category) === norm(g.key) && f.portion_g > 0);
+      const delGrupo = (foodsCatalog || []).filter(f => norm(f.category) === norm(g.key) && f.portion_g > 0);
+      const leVan = delGrupo.filter(f => !evitar.alimento(f.name));
+      const candidates = leVan.length ? leVan : delGrupo;
       if (!candidates.length) return;
       const scored = candidates.map(f => {
         const qtyTry = Math.max(5, Math.round(f.portion_g * portionsN / 5) * 5);
@@ -1248,13 +1499,14 @@ function PlanEditor({
       baseKcal: menuMacros(x, 1).kcal,
       // Igual que en "Generar menús": cuántos grupos requeridos le faltan a esta receta de
       // por sí — priorizamos 0 huecos para que cuadre solo al escalar, sin rellenar.
-      missingGroupsCount: requiredGroups.filter(g => !(x.items || []).some(it => it.food && norm(it.food.category) === norm(g.key))).length
-    })).filter(x => x.baseKcal > 0).sort((a, b) => a.missingGroupsCount - b.missingGroupsCount || Math.abs(a.baseKcal - target) - Math.abs(b.baseKcal - target));
+      missingGroupsCount: requiredGroups.filter(g => !(x.items || []).some(it => it.food && norm(it.food.category) === norm(g.key))).length,
+      choque: evitar.menu(x)
+    })).filter(x => x.baseKcal > 0).sort((a, b) => cbAlFinal(a) - cbAlFinal(b) || Math.abs(a.baseKcal - target) - Math.abs(b.baseKcal - target));
     if (!scored.length) return;
     // Elegimos al azar entre los 3 más cercanos al objetivo (no siempre el #1) — así "regenerar"
     // de verdad da variedad, en vez de converger siempre al mismo resultado cuando el catálogo
     // para esta comida tiene pocas opciones.
-    const bestFewOpts = scored.slice(0, Math.min(3, scored.length));
+    const bestFewOpts = scored.slice(0, 3).filter(x => scored[0].choque || !x.choque);
     const best = bestFewOpts[Math.floor(Math.random() * bestFewOpts.length)];
     recentlyShown.current[trackKey] = [...seen, best.id].slice(-20);
 
@@ -1378,9 +1630,10 @@ function PlanEditor({
           id: x.id,
           scale,
           score,
-          missingGroupsCount
+          missingGroupsCount,
+          choque: evitar.menu(x)
         };
-      }).filter(Boolean).sort((a, b) => a.missingGroupsCount - b.missingGroupsCount || a.score - b.score).slice(0, 5);
+      }).filter(Boolean).sort((a, b) => cbAlFinal(a) - cbAlFinal(b) || a.score - b.score).slice(0, 5);
       const requiredGroups = requiredGroupsEarly;
 
       const options = pool.map((x, xi) => {
@@ -1482,7 +1735,7 @@ function PlanEditor({
     // Los avisos se retrasan un instante para que el navegador termine de pintar los
     // menús generados ANTES de congelarse con la ventana emergente — si el alert()
     // corre inmediato, puede interferir con el momento en que React guarda/muestra los datos.
-    const choquesNuevos = alergiasTxt ? cbChoquesAlergia(alergiasTxt, newMeals, menus, allFoods) : [];
+    const choquesNuevos = alergiasTxt ? conAlergia(cbPlatillos(newMeals, menus, porId)) : [];
     setTimeout(() => {
       if (choquesNuevos.length) alert('Revisa antes de activar: el expediente dice "' + alergiasTxt + '" y estas opciones podrían chocar:\n\n' + choquesNuevos.map(c => '• ' + c).join('\n') + '\n\nNo se quitó ninguna; tú decides.');
       if (missingWarnings.length) {
@@ -1585,7 +1838,7 @@ function PlanEditor({
       return `<div class="opt"><div class="opt-name">Opción ${oi + 1}: ${(typeof opt === 'object' && opt.customName) || (menu ? menu.name : '—')}${customItems ? ' (personalizado)' : scale !== 1 ? ' (×' + scale + ')' : ''}</div>
       ${mm ? `<div class="macros">${mm.kcal} kcal · P ${mm.protein}g · C ${mm.carbs}g · G ${mm.fat}g</div>` : ''}
       <div class="items">${rowItems.map(it => {
-        const qty = customItems ? Math.round(it.qty / 5) * 5 : it.qty;
+        const qty = customItems ? cbRedondearG(it.qty) : it.qty;
         const name = it.food ? it.food.name : '—';
         const unit = it.food ? it.food.base_unit : 'g';
         const measure = it.food ? foodMeasureText(it.food, qty) : null;
@@ -1813,6 +2066,54 @@ function PlanEditor({
     ...p,
     [k]: e.target.type === 'number' ? parseFloat(e.target.value) || 0 : e.target.value
   });
+  /* ── Cambiar un alimento: los ingredientes de cada opción, los avisos, la ventana y la barra para deshacer ── */
+  const contarPlatillos = n => n + (n === 1 ? ' platillo' : ' platillos');
+  const ingredientes = clave => {
+    const x = platillos.find(y => y.clave === clave);
+    return x && x.filas.length ? cbE("div", { style: { display: 'flex', flexWrap: 'wrap', gap: 5, marginTop: 8 } }, x.filas.map(f => {
+      const base = { borderRadius: 9999, padding: angosto ? '7px 11px' : '4px 10px', fontSize: 12, lineHeight: 1.3, fontFamily: 'inherit', textAlign: 'left' };
+      if (!f.food) return cbE("span", { key: f.foodId, style: { ...base, color: cbColors.zinc500 } }, (catalogo.estado === 'cargando' ? 'Cargando… ' : catalogo.estado === 'error' ? 'Sin cargar ' : 'Ya no está en tu catálogo ') + Math.round(f.qty) + ' g');
+      const no = evitar.alimento(f.food.name), nuevo = reciente && reciente.por && reciente.por.id === f.foodId && reciente.claves.includes(clave);
+      return cbE("button", {
+        key: f.foodId, type: 'button', className: 'cb-btn', title: (no ? CB_MOTIVO[no] + '. ' : '') + 'Cambiar ' + f.food.name, onClick: () => setCambio({ de: f.food, clave }),
+        style: { ...base, display: 'inline-flex', alignItems: 'center', gap: 4, cursor: 'pointer', fontWeight: no || nuevo ? 700 : 500, border: '1px solid ' + (nuevo ? cbColors.sel : no ? 'transparent' : cbColors.zinc200), ...(no ? cbTonoMotivo(no) : { background: cbColors.cardBg, color: cbColors.zinc700 }) }
+      }, no ? cbE(CbIcon, { name: 'alerta', size: 13 }) : null, cbNombreCorto(f.food) + ' ' + cbGramosTexto(f.food, f.qty));
+    })) : null;
+  };
+  const cambiables = tipo => {
+    const lista = evitados(tipo);
+    return lista.length ? cbE("div", { style: { display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 8 } }, lista.map(({ food, n }) => cbE(Btn, {
+      key: food.id, size: 'sm', variant: 'outline', onClick: () => setCambio({ de: food })
+    }, cbE(CbIcon, { name: 'cambiar', size: 15 }), 'Cambiar ' + cbNombreCorto(food) + ' en ' + contarPlatillos(n)))) : null;
+  };
+  const conGusto = cambiables('gusto');
+  const avisoGustos = !evitar.hayGustos ? null : cbE("div", {
+    role: 'status',
+    style: { fontSize: 13, lineHeight: 1.45, borderRadius: 10, padding: '10px 12px', marginBottom: 12, overflowWrap: 'anywhere', ...(conGusto ? cbTonoMotivo('gusto') : { background: cbColors.zinc50, color: cbColors.zinc600 }) }
+  }, cbE("b", null, "No le gusta, según su expediente: "), gustosTxt, conGusto || cbE("div", { style: { marginTop: 4, fontSize: 12 } },
+    alimentosSinCargar ? 'Faltan alimentos de este plan por cargar: todavía no los comparo todos.' : 'Ningún platillo de este plan lo lleva. La app compara nombres y puede faltar alguno.'));
+  // Desde "Ajustar", el cambio se queda en esa ventana hasta darle Aplicar.
+  const cambiarEnAjuste = por => {
+    const { menu, customItems, customName } = adjustOpt, o = { id: menu.id, customItems, customName };
+    const r = cbCambiarEnOpcion(o, menu, cbFilasDeOpcion(o, menu, porId), cambio.de, por);
+    setAdjustOpt({ ...adjustOpt, customItems: r.customItems, customName: r.customName || '' });
+    setCambio(null);
+  };
+  const ventanaCambio = !cambio ? null : cbE(CambiarAlimento, {
+    de: cambio.de, clave: cambio.ajuste ? 'ajuste' : cambio.clave, foods: allFoods, menus, catalogo, evitar, onClose: () => setCambio(null),
+    platillos: cambio.ajuste ? [{ clave: 'ajuste', nombre: adjustOpt.customName || adjustOpt.menu.name, filas: cbFilasDeOpcion(adjustOpt, adjustOpt.menu, porId) }] : losQueLlevan(cambio.de.id),
+    onElegir: cambio.ajuste ? cambiarEnAjuste : (por, claves) => cambiarAlimento(cambio.de, por, claves)
+  });
+  const otros = reciente ? losQueLlevan(reciente.de.id).filter(x => reciente.por || x.filas.length > 1) : [];
+  const barraCambio = !reciente ? null : cbE("div", {
+    role: 'status',
+    style: { position: 'fixed', left: '50%', transform: 'translateX(-50%)', bottom: angosto ? 'calc(74px + env(safe-area-inset-bottom))' : 20, zIndex: 80, width: 'max-content', maxWidth: 'min(640px, calc(100vw - 24px))', boxSizing: 'border-box', background: cbColors.modalBg, color: cbColors.zinc900, border: '1px solid ' + cbColors.zinc300, borderRadius: 16, padding: '12px 16px', fontSize: 13.5, lineHeight: 1.45, boxShadow: '0 12px 36px rgba(0,0,0,0.22)' }
+  }, cbE("div", { style: { display: 'flex', alignItems: 'flex-start', gap: 12 } }, cbE("div", { style: { flex: 1 } }, cbE("b", null, reciente.por ? 'Cambié ' + cbNombreCorto(reciente.de) + ' por ' + cbNombreCorto(reciente.por) : 'Quité ' + cbNombreCorto(reciente.de)), (reciente.por ? ' en ' : ' de ') + contarPlatillos(reciente.claves.length) + '. Falta guardar el plan.'), cbE("button", {
+    type: 'button', 'aria-label': 'Cerrar', onClick: () => setHecho(null), style: { border: 'none', background: 'none', cursor: 'pointer', color: cbColors.zinc500, padding: 2, lineHeight: 0 }
+  }, cbE(CbIcon, { name: 'cerrar', size: 16 }))), cbE("div", { style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, marginTop: 10 } },
+    cbE(Btn, { size: 'sm', variant: 'outline', onClick: () => { setP({ ...p, meals: reciente.antes }); setHecho(null); } }, cbE(CbIcon, { name: 'deshacer', size: 15 }), 'Deshacer'),
+    otros.length ? cbE(Btn, { size: 'sm', variant: 'outline', onClick: () => cambiarAlimento(reciente.de, reciente.por, otros.map(x => x.clave), true) }, (reciente.por ? 'Cambiarlo' : 'Quitarlo') + ' también en ' + (otros.length === 1 ? 'el otro' : 'los otros ' + otros.length)) : null,
+    reciente.anotado ? cbE("span", { style: { fontWeight: 600, color: cbColors.ok600 } }, 'Anotado en su expediente.') : evitar.alimento(reciente.de.name) ? null : cbE(Btn, { size: 'sm', variant: 'outline', onClick: () => anotarGusto(reciente.de) }, 'Anotar que no le gusta')));
   return /*#__PURE__*/React.createElement("div", {
     "data-screen-label": "Admin \xB7 Editor de plan"
   }, /*#__PURE__*/React.createElement("div", {
@@ -2279,7 +2580,9 @@ function PlanEditor({
     targets: driTargetsFor(cage, male),
     title: "Micronutrientes (promedio de las opciones de cada comida)"
   }))), /*#__PURE__*/React.createElement(Card, null, /*#__PURE__*/React.createElement(SectionTitle, {
-    right: /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement(Btn, {
+    right: /*#__PURE__*/React.createElement("div", {
+      style: { display: 'flex', gap: 8, flexWrap: 'wrap' } // en el celular, sin esto, los botones ensanchan la página y cortan las ventanas
+    }, /*#__PURE__*/React.createElement(Btn, {
       size: "sm",
       variant: "outline",
       onClick: scaleEquivalencesToTarget,
@@ -2555,9 +2858,11 @@ function PlanEditor({
     }
   }, alergiasTxt ? cbE(React.Fragment, null, cbE("b", null, "Alergias o intolerancias en el expediente: "), alergiasTxt, choquesAlergia.length ? cbE("div", {
     style: { marginTop: 6 }
-  }, cbE("b", null, "Revisa estas opciones:"), choquesAlergia.map((c, i) => cbE("div", { key: i }, "• " + c))) : null, cbE("div", {
+  }, cbE("b", null, "Revisa estas opciones:"), choquesAlergia.map((c, i) => cbE("div", { key: i }, "• " + c)), cambiables('alergia')) : null, cbE("div", {
     style: { marginTop: 6, fontSize: 12 }
-  }, (alimentosSinCargar ? "Faltan alimentos de este plan por cargar: todavía no los comparo todos. " : choquesAlergia.length ? "" : "No encontré coincidencias. ") + "La app solo compara nombres y puede faltar alguna: revisa siempre los ingredientes.")) : "Alergias: no hay nada escrito en el expediente o no se pudo leer. Confírmalo con el paciente."), /*#__PURE__*/React.createElement("div", {
+  }, (alimentosSinCargar ? "Faltan alimentos de este plan por cargar: todavía no los comparo todos. " : choquesAlergia.length ? "" : "No encontré coincidencias. ") + "La app solo compara nombres y puede faltar alguna: revisa siempre los ingredientes.")) : "Alergias: no hay nada escrito en el expediente o no se pudo leer. Confírmalo con el paciente."), avisoGustos, platillos.length ? cbE("div", {
+    style: { fontSize: 12.5, color: cbColors.zinc500, marginBottom: 12 }
+  }, "Toca un ingrediente para cambiarlo por otro.") : null, /*#__PURE__*/React.createElement("div", {
     style: {
       display: 'flex',
       flexDirection: 'column',
@@ -2626,9 +2931,12 @@ function PlanEditor({
   }, "Quitar")), /*#__PURE__*/React.createElement("div", {
     style: {
       display: 'flex',
-      flexWrap: 'wrap',
+      flexDirection: 'column',
+      alignItems: 'flex-start',
       gap: 8
     }
+  }, /*#__PURE__*/React.createElement("div", {
+    style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 340px), 1fr))', gap: 8, width: '100%' }
   }, m.options.map((opt, oi) => {
     const mId = optId(opt);
     const scale = optScale(opt);
@@ -2650,19 +2958,18 @@ function PlanEditor({
         border: '1px solid ' + cbColors.emerald100,
         borderRadius: 12,
         padding: '8px 12px',
-        fontSize: 12.5,
-        display: 'flex',
-        alignItems: 'center',
-        gap: 8
+        fontSize: 12.5
       }
+    }, /*#__PURE__*/React.createElement("div", {
+      style: { display: 'flex', alignItems: 'center', gap: 8 }
     }, menu ? /*#__PURE__*/React.createElement(MenuPhoto, {
       style: { borderRadius: 11 },
       menu: menu,
       size: 38
-    }) : null, /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("div", {
+    }) : null, /*#__PURE__*/React.createElement("div", { style: { flex: 1, minWidth: 0 } }, /*#__PURE__*/React.createElement("div", {
       style: {
         fontWeight: 700,
-        color: cbColors.emerald900,
+        color: cbColors.zinc900, // emerald900 no se lee en modo oscuro
         display: 'flex',
         alignItems: 'center',
         gap: 5
@@ -2676,7 +2983,7 @@ function PlanEditor({
         background: dotColor,
         flexShrink: 0
       }
-    }), "Op. ", oi + 1, " \xB7 ", (typeof opt === 'object' && opt.customName) || (menu ? menu.name : '?'), customItems ? /*#__PURE__*/React.createElement("span", {
+    }), /*#__PURE__*/React.createElement("span", null, "Op. ", oi + 1, " \xB7 ", (typeof opt === 'object' && opt.customName) || (menu ? menu.name : '?'), customItems ? /*#__PURE__*/React.createElement("span", {
       style: {
         fontWeight: 400,
         color: cbColors.emerald600
@@ -2686,7 +2993,7 @@ function PlanEditor({
         fontWeight: 400,
         color: cbColors.emerald600
       }
-    }, " \xD7", scale) : null), mm ? /*#__PURE__*/React.createElement("div", {
+    }, " \xD7", scale) : null)), mm ? /*#__PURE__*/React.createElement("div", {
       style: {
         color: cbColors.zinc500,
         fontSize: 11.5
@@ -2750,8 +3057,8 @@ function PlanEditor({
         color: cbColors.zinc400,
         fontSize: 13
       }
-    }, "\u2715"));
-  }), addingTo === m.id ? /*#__PURE__*/React.createElement(Select, {
+    }, "\u2715")), ingredientes(mi + '-' + oi));
+  })), addingTo === m.id ? /*#__PURE__*/React.createElement(Select, {
     autoFocus: true,
     value: "",
     onChange: e => {
@@ -3239,7 +3546,9 @@ function PlanEditor({
         padding: '8px 12px',
         fontSize: 13.5,
         fontFamily: 'inherit',
-        boxSizing: 'border-box'
+        boxSizing: 'border-box',
+        background: cbColors.inputBg,
+        color: cbColors.zinc900
       }
     })), /*#__PURE__*/React.createElement("div", {
       style: {
@@ -3272,6 +3581,7 @@ function PlanEditor({
       }, "\u2715") : null);
       const k = (parseFloat(it.qty) || 0) / 100;
       const measure = foodMeasureText(f, it.qty);
+      const no = evitar.alimento(f.name);
       return /*#__PURE__*/React.createElement("div", {
         key: it.foodId,
         style: {
@@ -3292,7 +3602,7 @@ function PlanEditor({
           fontSize: 13,
           fontWeight: 600
         }
-      }, f.name), measure ? /*#__PURE__*/React.createElement("div", {
+      }, f.name, no ? cbE("span", { style: { ...cbTonoMotivo(no), borderRadius: 9999, padding: '1px 8px', marginLeft: 6, fontSize: 11 } }, CB_MOTIVO[no]) : null), measure ? /*#__PURE__*/React.createElement("div", {
         style: {
           fontSize: 11,
           color: cbColors.emerald600,
@@ -3364,7 +3674,13 @@ function PlanEditor({
           width: 60,
           textAlign: 'right'
         }
-      }, Math.round((f.kcal || 0) * k), " kcal"), /*#__PURE__*/React.createElement("button", {
+      }, Math.round((f.kcal || 0) * k), " kcal"), cbE("button", {
+        type: 'button',
+        title: 'Cambiar por otro',
+        'aria-label': 'Cambiar ' + f.name + ' por otro',
+        onClick: () => setCambio({ de: f, ajuste: true }),
+        style: { border: '1px solid ' + cbColors.zinc200, background: cbColors.cardBg, borderRadius: 7, padding: '4px 6px', cursor: 'pointer', color: cbColors.zinc700, lineHeight: 0 }
+      }, cbE(CbIcon, { name: 'cambiar', size: 16 })), /*#__PURE__*/React.createElement("button", {
         onClick: () => removeRow(it.foodId),
         style: {
           border: 'none',
@@ -3413,7 +3729,7 @@ function PlanEditor({
       onChange: e => {
         if (e.target.value) addRow(e.target.value);
       },
-      options: [['', !catalogo.suyos ? catalogo.estado === 'error' ? 'Catálogo sin cargar' : 'Cargando catálogo…' : catalogQl && !catalogFiltered.length ? 'Sin resultados para "' + catalogFilter.q.trim() + '"' : '+ agregar cualquier alimento de tu catálogo…'], ...(catalogo.suyos ? catalogFiltered : []).map(f => [f.id, (CAT_LABELS[f.category] ? CAT_LABELS[f.category] + ' · ' : '') + f.name])],
+      options: [['', !catalogo.suyos ? catalogo.estado === 'error' ? 'Catálogo sin cargar' : 'Cargando catálogo…' : catalogQl && !catalogFiltered.length ? 'Sin resultados para "' + catalogFilter.q.trim() + '"' : '+ agregar cualquier alimento de tu catálogo…'], ...(catalogo.suyos ? catalogFiltered : []).map(f => [f.id, (CAT_LABELS[f.category] ? CAT_LABELS[f.category] + ' · ' : '') + f.name + (evitar.alimento(f.name) ? ' (' + CB_MOTIVO[evitar.alimento(f.name)].toLowerCase() + ')' : '')])],
       style: {
         fontSize: 13,
         width: '100%'
@@ -3468,7 +3784,7 @@ function PlanEditor({
         marginTop: 4
       }
     }, "Objetivo de ", mm2Meal.name, ": P ", Math.round(target.protein), " \xB7 C ", Math.round(target.carbs), " \xB7 G ", Math.round(target.fat)) : null));
-  })() : null, /*#__PURE__*/React.createElement(Card, {
+  })() : null, ventanaCambio, barraCambio, /*#__PURE__*/React.createElement(Card, {
     style: {
       marginTop: 14
     }
