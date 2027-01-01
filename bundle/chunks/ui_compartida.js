@@ -3287,12 +3287,14 @@ const avisosTecnica = ({ technique, fase, nivel, exerciseId, load }) => {
    encendió para esa persona. La base (peso, repeticiones, RIR, RPE, minutos, cuestionario, check-in,
    dolencias, tonelaje) es de todos y no pasa por aquí. */
 const CB_PERFILES = {
-  hipertrofia: { nombre: 'Hipertrofia y salud', que: 'Series por músculo, carga, RIR y RPE.', extras: [] },
+  hipertrofia: { nombre: 'Hipertrofia y salud', que: 'Series por músculo, carga, RIR y RPE. Sin nada de atletas.', extras: [], ocultos: ['competencias', 'atleta', 'velocidad'] },
   hibrido: { nombre: 'Híbrido', que: 'Lo de hipertrofia, más preparación física, velocidad de barra, pruebas y competencias.', extras: ['pruebas', 'competencias', 'velocidad'] },
   rendimiento: { nombre: 'Alto rendimiento', que: 'Preparación física todos los días, con todo lo anterior y el perfil del atleta.', extras: ['pruebas', 'competencias', 'velocidad', 'atleta'] }
 };
 const cbPerfil = goal => CB_PERFILES[goal] || CB_PERFILES.hipertrofia;
 const cbPerfilIncluye = (goal, extra) => cbPerfil(goal).extras.includes(extra);
+// En hipertrofia y salud lo de atletas no sale ni con datos guardados de antes: siguen en la base y se ven al encenderlo en "Perfil".
+const cbPerfilOculta = (goal, extra) => (cbPerfil(goal).ocultos || []).includes(extra);
 // Días con modelo de rendimiento (pilar y rol): todos en alto rendimiento; en híbrido, solo los de preparación física.
 const cbDiaRendimiento = (program, day) => program.goal === 'rendimiento' || (program.goal === 'hibrido' && !!day && day.sessionType === 'preparacion_fisica');
 // ¿Tiene al menos un dato guardado? Si no se puede saber (sin señal), contesta que sí: en duda no se esconde nada.

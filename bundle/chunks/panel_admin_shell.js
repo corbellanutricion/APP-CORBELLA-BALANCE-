@@ -1098,7 +1098,7 @@ function AdmClientes({
       return o;
     };
     window.CB_SUPA.from('nutrition_plans').select('patient_id, name, end_date').eq('coach_id', coachId).eq('status', 'active').then(({ data, error }) => { if (!error) setPlans(byPatient(data || [])); });
-    window.CB_SUPA.from('programs').select('patient_id, name, start_date, weeks_total, created_at').eq('coach_id', coachId).eq('status', 'active').order('created_at', { ascending: false }).then(({ data, error }) => { if (!error) setPrograms(byPatient(data || [])); });
+    window.CB_SUPA.from('programs').select('patient_id, name, goal, start_date, weeks_total, created_at').eq('coach_id', coachId).eq('status', 'active').order('created_at', { ascending: false }).then(({ data, error }) => { if (!error) setPrograms(byPatient(data || [])); });
   }, [coachId]);
   const groupOf = c => c.status === 'active' ? 'activos' : c.status === 'paused' ? 'pausa' : 'archivados';
   const countOf = g => (rows || []).filter(c => groupOf(c) === g).length;
@@ -1110,7 +1110,7 @@ function AdmClientes({
     const p = programs[c.id];
     if (!p) return none('Sin programa');
     const w = cbProgramWeek(p.start_date, p.weeks_total);
-    return cbE("div", null, cbE("div", { style: { fontWeight: 600 } }, p.name), w ? cbE("div", { style: { fontSize: 12.5, color: w.over ? cbColors.amber700 : cbColors.zinc500 } }, w.over ? 'Terminado' : 'Semana ' + w.week + ' de ' + p.weeks_total) : null);
+    return cbE("div", null, cbE("div", { style: { fontWeight: 600 } }, p.name), cbE("div", { style: { fontSize: 12.5, color: cbColors.zinc500 } }, cbPerfil(p.goal).nombre), w ? cbE("div", { style: { fontSize: 12.5, color: w.over ? cbColors.amber700 : cbColors.zinc500 } }, w.over ? 'Terminado' : 'Semana ' + w.week + ' de ' + p.weeks_total) : null);
   };
   const planCell = c => {
     if ((c.services || 'ambos') === 'entreno') return none('No aplica');
