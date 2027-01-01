@@ -164,9 +164,9 @@ const pruebas = {
 
   async 'coach: la porción que escribe en un importado se respeta'(abrir) {
     const { p } = await abrir({ coach: '#/clientes' });
-    await p.getByText('Catálogos', { exact: true }).locator('..').getByText('Nutrición', { exact: true }).click();
-    await p.getByText(/^Alimentos \(/).click();
-    await p.getByPlaceholder(/Buscar alimento/).fill('grano corto');
+    await p.getByRole('button', { name: 'Biblioteca', exact: true }).click();
+    await p.getByRole('tab', { name: /^Alimentos/ }).click();
+    await p.getByRole('searchbox').fill('grano corto');
     await p.getByRole('button', { name: 'Editar', exact: true }).first().click();
     await p.getByText('Viene de USDA: la app usa 50 g.').waitFor();
     const fila = () => p.evaluate(() => { const f = __T.foods.find(x => x.id === 'usda168930'); return [f.portion_g, f.household_measure, f.household_measure_g, JSON.stringify(cbCantidadEquivalente(f, 2))]; });

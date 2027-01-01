@@ -175,7 +175,7 @@ const pruebas = {
   async 'el menú y la pestaña de menús no esperan a los 8,000'(abrir) {
     const p = await abrir('#/catalogo');
     await p.evaluate(() => { __falla = q => q.tipo === 'pagina' ? 'colgar' : 0; CBS._foodsLimite = 1500; });
-    await p.getByRole('button', { name: 'Nutrición', exact: true }).first().click();
+    await p.getByRole('button', { name: 'Biblioteca', exact: true }).click();
     await p.getByText('Pollo con arroz').first().click();
     await p.getByText('Guardar menú').waitFor();
     await p.getByRole('button', { name: 'Cancelar' }).click();

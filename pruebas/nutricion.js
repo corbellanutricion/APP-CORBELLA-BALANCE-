@@ -516,9 +516,9 @@ Object.assign(pruebas, {
 
   async 'el editor de un alimento: cómo lo pesa su paciente y sus micronutrientes'(abrir) {
     const { p } = await abrir({ coach: '#/clientes', antes: () => { Object.assign(__T.foods.find(f => f.id === 'f0'), { name: 'Pechuga de pavo', kcal: 135, micros: { vitamin_a_mcg: 9, iron_mg: 1.04 } }); } });
-    await p.getByText('Catálogos', { exact: true }).locator('..').getByText('Nutrición', { exact: true }).click();
-    await p.getByText(/^Alimentos \(/).click();
-    await p.getByPlaceholder(/Buscar alimento/).fill('de pavo');
+    await p.getByRole('button', { name: 'Biblioteca', exact: true }).click();
+    await p.getByRole('tab', { name: /^Alimentos/ }).click();
+    await p.getByRole('searchbox').fill('de pavo');
     await p.getByRole('button', { name: 'Editar', exact: true }).first().click();
     await p.getByText('Tu paciente lee “Pésala ya cocida”. Para cambiarlo, escribe crudo o cocido en el nombre.').waitFor();
     await p.getByLabel('Nombre', { exact: true }).fill('Pechuga de pavo cruda');
