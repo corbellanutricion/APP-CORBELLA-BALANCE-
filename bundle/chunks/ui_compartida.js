@@ -358,6 +358,53 @@ const CB_SELF_MANAGED_COACH_ID = '29e3fed0-eb0d-4912-b6b2-9a9b6879d399';
 const SI_NO_OPTS = [['', '— Sin responder —'], ['si', 'Sí'], ['no', 'No']];
 const LESION_OPTS = [['', '— Sin responder —'], ['sin_lesion', 'Sin lesión'], ['resuelta', 'Resuelta'], ['activa', 'Activa']];
 const NIVEL_DEPORTIVO_OPTS = [['', '— Sin responder —'], ['amateur', 'Amateur'], ['semi_profesional', 'Semi-profesional'], ['profesional', 'Profesional']];
+
+/* ── Qué quiere trabajar la persona ──
+   Marca zonas con palabras de todos los días y se guarda tal cual en clinical_records.entrenamiento.musculos_interes:
+   { mas: [...], tambien: [...] } o { parejo: true }. Aquí no se guardan prioridades: las saca el panel al programar
+   (prioridadesDeInteres), así un cambio en la equivalencia no obliga a preguntar otra vez. */
+const ZONAS_CUERPO = { hombros: 'Hombros', brazos: 'Brazos', pecho: 'Pecho', espalda: 'Espalda', abdomen: 'Abdomen', gluteos: 'Glúteos', pierna_frente: 'Piernas (frente)', pierna_atras: 'Piernas (atrás)', entrepierna: 'Entrepierna', pantorrillas: 'Pantorrillas' };
+// Con 3 y 4 zonas nunca se pasan los límites por bloque del coach: 4 músculos en Primaria y 6 en Secundaria
+const TOPE_ZONAS = { mas: 3, tambien: 4 };
+const leerInteres = v => {
+  const o = v && typeof v === 'object' ? v : {};
+  const lista = (k, fuera) => Object.keys(ZONAS_CUERPO).filter(z => Array.isArray(o[k]) && o[k].includes(z) && !fuera.includes(z)).slice(0, TOPE_ZONAS[k]);
+  const mas = lista('mas', []);
+  const tambien = lista('tambien', mas);
+  return { mas, tambien, parejo: !!o.parejo && !mas.length && !tambien.length };
+};
+const enLista = l => l.length > 1 ? l.slice(0, -1).join(', ') + ' y ' + l[l.length - 1] : l[0] || '';
+// Lo que marcó, en una línea: "Lo que más quiere: Espalda y Glúteos. También: Hombros."
+const interesTexto = v => {
+  const { mas, tambien, parejo } = leerInteres(v);
+  const n = l => enLista(l.map(z => ZONAS_CUERPO[z]));
+  return parejo ? 'Todo parejo, sin preferencia.' : [mas.length ? 'Lo que más quiere: ' + n(mas) + '.' : '', tambien.length ? 'También: ' + n(tambien) + '.' : ''].filter(Boolean).join(' ');
+};
+function MusculosInteres({ value, onChange, texto, onTexto, coach, children }) {
+  const h = React.createElement;
+  const v = leerInteres(value);
+  const opcion = on => ({ minHeight: 48, padding: '6px 12px', borderRadius: 12, border: '2px solid ' + (on ? cbColors.sel : cbColors.zinc200), background: on ? cbColors.sel : 'transparent', color: on ? '#fff' : cbColors.zinc700, fontFamily: 'inherit', fontSize: 15, fontWeight: 600, lineHeight: 1.25, textAlign: 'left', cursor: 'pointer' });
+  const tocar = (k, z) => {
+    const sin = l => l.filter(x => x !== z);
+    onChange(v[k].includes(z) ? { mas: v.mas, tambien: v.tambien, [k]: sin(v[k]) } : { mas: sin(v.mas), tambien: sin(v.tambien), [k]: [...sin(v[k]), z] });
+  };
+  const grupo = (k, titulo, ayuda, zonas) => {
+    const lleno = v[k].length >= TOPE_ZONAS[k];
+    return h("div", { role: 'group', 'aria-label': titulo }, h("div", { style: { fontSize: 15, fontWeight: 700, lineHeight: 1.35, color: cbColors.zinc900 } }, titulo), h("div", { role: 'status', style: { fontSize: 13, lineHeight: 1.45, color: cbColors.zinc500, margin: '2px 0 8px' } }, lleno ? 'Ya elegiste ' + TOPE_ZONAS[k] + '. Toca una marcada para quitarla.' : ayuda), h("div", { style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(132px, 1fr))', gap: 8 } }, zonas.map(z => {
+      const on = v[k].includes(z), tope = !on && lleno;
+      return h("button", { key: z, type: 'button', 'aria-pressed': on, 'aria-disabled': tope || undefined, onClick: () => tope || tocar(k, z), style: { ...opcion(on), ...(tope ? { opacity: .45, cursor: 'default' } : null) } }, ZONAS_CUERPO[z]);
+    })));
+  };
+  const todas = Object.keys(ZONAS_CUERPO);
+  return h("div", { style: { display: 'flex', flexDirection: 'column', gap: 14, gridColumn: '1/-1', margin: '4px 0' } },
+    h("div", null, grupo('mas', coach ? 'Qué músculos quiere trabajar más' : '¿Qué parte del cuerpo quieres trabajar más?', 'Elige hasta ' + TOPE_ZONAS.mas + '.', todas), h("button", {
+      type: 'button', 'aria-pressed': v.parejo, onClick: () => onChange(v.parejo ? { mas: [], tambien: [] } : { parejo: true }), style: { ...opcion(v.parejo), width: coach ? 'auto' : '100%', marginTop: 8, textAlign: 'center' }
+    }, 'Todo parejo, sin preferencia')),
+    v.mas.length || v.tambien.length ? grupo('tambien', coach ? 'Qué más le gustaría mejorar' : '¿Y qué más te gustaría mejorar?', 'Elige hasta ' + TOPE_ZONAS.tambien + ', o déjalo así.', todas.filter(z => !v.mas.includes(z))) : null,
+    coach || !(v.mas.length || v.tambien.length) ? null : h("div", { style: { fontSize: 13, lineHeight: 1.45, color: cbColors.zinc500 } }, 'Lo demás también se entrena, con menos series. Tu coach lo revisa antes de armar tu plan.'),
+    children,
+    h(Field, { label: coach ? 'Con sus palabras' : 'Si quieres, cuéntale más a tu coach' }, h(TextArea, { value: texto, rows: 2, onChange: e => onTexto(e.target.value) })));
+}
 const PATIENT_EXPEDIENTE_SECTIONS = [{
   key: 'clinicos',
   title: 'Datos clínicos',
@@ -563,7 +610,8 @@ const PATIENT_EXPEDIENTE_SECTIONS = [{
     key: 'prioridad_muscular',
     label: '¿Qué grupos musculares te gustaría priorizar o desarrollar más?',
     textarea: true,
-    rows: 3
+    rows: 3,
+    musculos: true // botones de zonas (MusculosInteres) más este texto; solo texto si no entrena con el coach
   }, {
     key: 'lesiones_limitaciones',
     label: 'Lesiones o limitaciones físicas',
@@ -735,6 +783,13 @@ function SelfSignupOnboarding({
   };
   const renderExpField = (sectionKey, fld) => {
     const value = (exp[sectionKey] && exp[sectionKey][fld.key]) || '';
+    if (fld.musculos) return React.createElement(MusculosInteres, {
+      key: fld.key,
+      value: exp[sectionKey] && exp[sectionKey].musculos_interes,
+      onChange: v => setExpField(sectionKey, 'musculos_interes')({ target: { value: v } }),
+      texto: value,
+      onTexto: t => setExpField(sectionKey, fld.key)({ target: { value: t } })
+    });
     const input = fld.textarea ? React.createElement(TextArea, {
       value: value,
       rows: fld.rows || 2,
@@ -979,6 +1034,13 @@ function FillExpedienteGate({
   }));
   const renderExpField = (sectionKey, fld) => {
     const value = (exp[sectionKey] && exp[sectionKey][fld.key]) || '';
+    if (fld.musculos && client.services !== 'nutricion') return React.createElement(MusculosInteres, {
+      key: fld.key,
+      value: exp[sectionKey] && exp[sectionKey].musculos_interes,
+      onChange: v => setExpField(sectionKey, 'musculos_interes')({ target: { value: v } }),
+      texto: value,
+      onTexto: t => setExpField(sectionKey, fld.key)({ target: { value: t } })
+    });
     const input = fld.textarea ? React.createElement(TextArea, {
       value: value,
       rows: fld.rows || 2,

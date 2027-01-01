@@ -6865,8 +6865,12 @@ function DTDosificacionSupa({
   const [receta, setReceta] = React.useState(leerReceta);
   const toggleFrac = () => { const r = { ...leerReceta(), verFrac: !receta.verFrac }; setReceta(r); try { localStorage.setItem('cb_receta_sesion', JSON.stringify(r)); } catch (e) {} };
   const [passOpen, setPassOpen] = React.useState(false); // pasar las series del plan a los ejercicios
+  const [interes, setInteres] = React.useState(null); // qué quiere trabajar, según su expediente
   React.useEffect(() => {
-    window.CBS.getDosificacionData(program.id).then(setData);
+    Promise.all([window.CBS.getDosificacionData(program.id), cargarInteres(program.patient_id)]).then(([d, i]) => {
+      setInteres(i);
+      setData(d);
+    });
   }, [program.id]);
   if (!data) return /*#__PURE__*/React.createElement(Card, null, /*#__PURE__*/React.createElement("div", {
     style: {
@@ -7603,7 +7607,7 @@ function DTDosificacionSupa({
     }
   }, "\u2715")) : null, program.goal === 'rendimiento' ? /*#__PURE__*/React.createElement(React.Fragment, null, perfVolTable, perfSection) : /*#__PURE__*/React.createElement(React.Fragment, null, programTotal === 0 && groups.every(g => targetOf(g).priority === '—') ? React.createElement(Card, null, React.createElement("div", {
     style: { display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'center', justifyContent: 'space-between' }
-  }, React.createElement("div", { style: { flex: '1 1 260px', fontSize: 14, lineHeight: 1.5, color: cbColors.zinc600 } }, React.createElement("div", { style: { fontSize: 16, fontWeight: 700, color: cbColors.zinc900 } }, 'Empieza por las prioridades'), 'Eliges varios músculos a la vez y esta tabla se llena sola. Después ajustas aquí lo que quieras.'), React.createElement(Btn, { onClick: () => setFasesOpen(true), style: { minHeight: 44 } }, 'Elegir prioridades'))) : null, React.createElement(GuiaLimites, { contadores: true, cuenta: k => groups.filter(g => targetOf(g).priority === k).length }), /*#__PURE__*/React.createElement(Card, {
+  }, React.createElement("div", { style: { flex: '1 1 260px', fontSize: 14, lineHeight: 1.5, color: cbColors.zinc600 } }, React.createElement("div", { style: { fontSize: 16, fontWeight: 700, color: cbColors.zinc900 } }, 'Empieza por las prioridades'), interes && interes.prioridades ? 'Ya salen puestas según su expediente: revísalas, aplícalas y esta tabla se llena sola.' : 'Eliges varios músculos a la vez y esta tabla se llena sola. Después ajustas aquí lo que quieras.'), React.createElement(Btn, { onClick: () => setFasesOpen(true), style: { minHeight: 44 } }, interes && interes.prioridades ? 'Revisar prioridades' : 'Elegir prioridades'))) : null, React.createElement(GuiaLimites, { contadores: true, cuenta: k => groups.filter(g => targetOf(g).priority === k).length }), /*#__PURE__*/React.createElement(Card, {
     pad: 0
   }, /*#__PURE__*/React.createElement("div", {
     style: {
@@ -8074,7 +8078,7 @@ function DTDosificacionSupa({
     }
   }, "Vas a clonar el reparto de series de la Semana ", week, " (tal cual, incluyendo los grupos en 0) hacia todas las semanas siguientes. Esto reemplaza lo que ya tengan esas semanas. El incremento de volumen semana a semana lo haces despu\xE9s a mano, desde la vista “Por semana”.")) : null;
   return /*#__PURE__*/React.createElement(React.Fragment, null, program.goal === 'rendimiento' ? null : React.createElement(AvisoFase, { program, curWeek, onProponer: f => { setFasesIni(f); setFasesOpen(true); } }), mainContent, program.goal === 'rendimiento' ? null : React.createElement(PorcionesSemana, { week: program.weeks.find(w => w.week === week) || program.weeks[0] }), editCellModal, cloneConfirmModal, fasesOpen ? /*#__PURE__*/React.createElement(VolumenFasesModal, {
-    program, coachId, groups, curWeek, targetOf, dayVal: dayPlanValAtWeek, fasesIni, conDeporte: verCompetencias,
+    program, coachId, groups, curWeek, targetOf, dayVal: dayPlanValAtWeek, fasesIni, conDeporte: verCompetencias, interes,
     onClose: () => { setFasesOpen(false); setFasesIni(null); },
     onApplied: () => {
       setFasesOpen(false);
@@ -8191,8 +8195,10 @@ function SeriesNoTradicionales({ week }) {
 
 /* ── Propuesta de volumen por fases: calcula y enseña; solo escribe al tocar "Aplicar" y nunca toca
    ejercicios, registros ni semanas que ya pasaron. ── */
-function VolumenFasesModal({ program, coachId, groups, curWeek, targetOf, dayVal, onClose, onApplied, fasesIni, conDeporte }) {
+function VolumenFasesModal({ program, coachId, groups, curWeek, targetOf, dayVal, onClose, onApplied, fasesIni, conDeporte, interes }) {
   const h = React.createElement;
+  // Sin ninguna prioridad todavía, se empieza con lo que el cliente marcó en su expediente. Nada se guarda sin aplicar.
+  const delExpediente = program.goal !== 'rendimiento' && groups.every(g => targetOf(g).priority === '—') && interes && interes.prioridades;
   const names = program.weeks[0].days.map(d => d.name);
   const sport = program.weeks[0].days.map(d => d.sessionType === 'deporte');
   const [fases, setFases] = React.useState(() => {
@@ -8208,7 +8214,7 @@ function VolumenFasesModal({ program, coachId, groups, curWeek, targetOf, dayVal
     const out = {};
     groups.forEach(g => {
       const used = names.map((_, di) => di).filter(di => program.weeks.some(w => w.days[di] && dayVal(w.week, di, w.days[di], g) > 0));
-      out[g] = { ...rowFor(g, targetOf(g).priority), days: used.length ? used : diasSugeridos(g, names).filter(di => !sport[di]) };
+      out[g] = { ...rowFor(g, delExpediente ? delExpediente[g] : targetOf(g).priority), days: used.length ? used : diasSugeridos(g, names).filter(di => !sport[di]) };
     });
     return out;
   });
@@ -8329,7 +8335,7 @@ function VolumenFasesModal({ program, coachId, groups, curWeek, targetOf, dayVal
     footer: h(React.Fragment, null, h(Btn, { variant: 'outline', onClick: onlyPriorities, disabled: busy || !changed.length }, 'Solo prioridades'), h(Btn, {
       onClick: apply, disabled: busy || !active.length || !!noDays.length || !future.length
     }, busy ? 'Guardando…' : 'Aplicar al plan'))
-  }, h("div", { style: { fontSize: 13.5, color: cbColors.zinc600, marginBottom: 12, lineHeight: 1.5 } }, h("b", null, '1. '), 'Toca una prioridad. ', h("b", null, '2. '), 'Toca los músculos que van en ella. ', h("b", null, '3. '), 'Toca "Aplicar al plan". Las series son por semana y cuentan directas más indirectas.'), h(PrioridadesEnGrupo, {
+  }, h("div", { style: { fontSize: 13.5, color: cbColors.zinc600, marginBottom: 12, lineHeight: 1.5 } }, h("b", null, '1. '), 'Toca una prioridad. ', h("b", null, '2. '), 'Toca los músculos que van en ella. ', h("b", null, '3. '), 'Toca "Aplicar al plan". Las series son por semana y cuentan directas más indirectas.'), h(AvisoInteres, { interes, groups, rows, onAssign: assign }), h(PrioridadesEnGrupo, {
     groups, rows, plan, fases, weeks: program.weeks, coachId, program, onAssign: assign, onUndo: undo ? () => { setRows(undo.rows); setTypes(undo.types); setSplit(undo.split); setUndo(null); } : null
   }), h(RepartoPorDia, {
     groups, rows, plan, fases, names, types, split, rename, cap, weeks: program.weeks, onTypes: chooseTypes, onRename: setRename, onCap: setCap, onDays: setDays
@@ -14153,6 +14159,65 @@ Object.assign(window, {
    (7976e917), que carga antes que este -- no volver a declararlas aquí
    (rompe toda la app con "Identifier ... has already been declared", todos
    los chunks comparten el mismo scope global). */
+/* ── De lo que marcó el cliente a prioridades ──
+   PROPUESTA pendiente de validar por el coach: lo que más quiere = Primaria, lo que también le gustaría = Secundaria y lo demás
+   = Terciaria. Máxima nunca sale de aquí: es para bloques posteriores y la pone él. El número dice cuántos escalones abajo
+   va cada músculo de esa zona: en hombros, el lateral lleva la prioridad, el posterior uno menos y el anterior queda en
+   Terciaria porque ya trabaja en los empujes. Solo es el punto de partida de "Prioridades y volumen": nada se guarda sin él. */
+const ZONA_MUSCULOS = {
+  hombros: { 'Deltoide lateral': 0, 'Deltoide posterior': 1, 'Deltoide anterior': 2 }, brazos: { 'Bíceps': 0, 'Tríceps': 0 }, pecho: { 'Pecho': 0 }, espalda: { 'Espalda': 0 }, abdomen: { 'Abdomen': 0 },
+  gluteos: { 'Glúteo': 0 }, pierna_frente: { 'Cuádriceps': 0 }, pierna_atras: { 'Isquiotibiales': 0 }, entrepierna: { 'Aductores': 0 }, pantorrillas: { 'Pantorrilla': 0 }
+};
+const ESCALON_PRIORIDAD = ['Primaria', 'Secundaria', 'Terciaria'];
+const prioridadesDeInteres = v => {
+  const { mas, tambien } = leerInteres(v);
+  if (!mas.length && !tambien.length) return null;
+  const out = Object.fromEntries(VOL_GROUPS.map(g => [g, 'Terciaria']));
+  [mas, tambien].forEach((zonas, i) => zonas.forEach(z => Object.entries(ZONA_MUSCULOS[z]).forEach(([g, baja]) => { out[g] = ESCALON_PRIORIDAD[Math.min(2, i + baja)]; })));
+  return out;
+};
+// Quien llenó su expediente antes de los botones solo escribió texto: se buscan ahí las zonas, en el orden en que las puso.
+// Con un "no", un "menos" o una molestia no se interpreta nada. El texto siempre se enseña junto.
+const ZONA_PALABRAS = {
+  hombros: /\b(hombros?|deltoides?|tren superior)\b/, brazos: /\b(brazos?|biceps(?! femoral)|triceps)\b/, pecho: /\b(pechos?|pectoral(es)?|tren superior)\b/, espalda: /\b(espalda|dorsal(es)?|tren superior)\b/, abdomen: /\b(abdomen|abdominal(es)?|abs)\b/,
+  gluteos: /\b(gluteos?|pompas|pompis|nalgas?|tren inferior)\b/, pierna_frente: /\b(piernas?|cuadriceps|tren inferior)\b/, pierna_atras: /\b(piernas?|femoral(es)?|isquios?|isquiotibial(es)?|tren inferior)\b/, entrepierna: /\b(entrepierna|aductor(es)?)\b/, pantorrillas: /\b(pantorrillas?|chamorros?|gemelos?)\b/
+};
+const interesDeTexto = texto => {
+  const t = (texto || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  if (/\b(no|ni|sin|menos|excepto|salvo|evit\w*|tampoco|nada|lesion\w*|lastim\w*|dolor\w*|duele\w*|molest\w*)\b/.test(t)) return null;
+  const zonas = Object.keys(ZONA_PALABRAS).map(z => [z, t.search(ZONA_PALABRAS[z])]).filter(x => x[1] >= 0).sort((a, b) => a[1] - b[1]).map(x => x[0]);
+  return zonas.length ? { mas: zonas.slice(0, TOPE_ZONAS.mas), tambien: zonas.slice(TOPE_ZONAS.mas, TOPE_ZONAS.mas + TOPE_ZONAS.tambien) } : null;
+};
+// Todo lo que el panel necesita saber de la sección "Entrenamiento" del expediente
+const interesDelExpediente = entrenamiento => {
+  const e = entrenamiento || {}, texto = (e.prioridad_muscular || '').trim();
+  const contesto = !!interesTexto(e.musculos_interes);
+  const v = contesto ? e.musculos_interes : interesDeTexto(texto);
+  return { texto, dice: interesTexto(v), deTexto: !contesto && !!v, parejo: leerInteres(v).parejo, prioridades: prioridadesDeInteres(v) };
+};
+const cargarInteres = async patientId => {
+  try {
+    const { data, error } = await window.CB_SUPA.from('clinical_records').select('entrenamiento').eq('patient_id', patientId).maybeSingle();
+    return error ? { error: true } : interesDelExpediente(data && data.entrenamiento);
+  } catch (e) { return { error: true }; }
+};
+/* ── Arriba de "Prioridades y volumen": qué quiere el cliente y de dónde salió ── */
+function AvisoInteres({ interes, groups, rows, onAssign }) {
+  const h = React.createElement;
+  if (!interes) return null;
+  const { error, texto, dice, deTexto, parejo, prioridades } = interes;
+  const puestas = !!prioridades && groups.every(g => rows[g].priority === prioridades[g]);
+  const cita = texto ? '“' + texto + '”' : '';
+  const titulo = error ? 'No pude leer su expediente' : puestas ? 'Prioridades puestas según su expediente' : prioridades || parejo || texto ? 'Lo que dice su expediente' : 'Su expediente no dice qué quiere trabajar';
+  const cuerpo = error ? 'Revisa tu conexión y vuelve a abrir esta ventana, o elige tú las prioridades.'
+    : prioridades ? (deTexto ? 'Escribió: ' + cita + '. Lo entendí así. ' + dice : dice + (cita ? ' Con sus palabras: ' + cita + '.' : '')) + (puestas ? ' Lo demás quedó en Terciaria. Cambia lo que quieras: nada se guarda hasta que toques "Aplicar al plan".' : '')
+    : parejo ? dice + (cita ? ' Con sus palabras: ' + cita + '.' : '') + ' Elige tú las prioridades o usa una plantilla.'
+    : texto ? 'Escribió: ' + cita + '. Elige tú las prioridades.' : 'Si lo marcas en su pestaña Expediente, aquí salen puestas.';
+  return h("div", { role: 'status', style: { fontSize: 13.5, lineHeight: 1.5, color: cbColors.zinc600, background: cbColors.zinc50, border: '1px solid ' + cbColors.zinc200, borderRadius: 12, padding: '10px 14px', marginBottom: 12, overflowWrap: 'anywhere' } }, h("div", { style: { fontSize: 14.5, fontWeight: 700, color: cbColors.zinc900 } }, titulo), cuerpo, prioridades ? h("div", { style: { marginTop: 8 } }, h(Btn, {
+    size: 'sm', variant: 'outline', style: { minHeight: 44 }, onClick: () => onAssign(puestas ? Object.fromEntries(groups.map(g => [g, '—'])) : prioridades)
+  }, puestas ? 'Quitarlas y empezar de cero' : 'Poner estas prioridades')) : null);
+}
+const prioridadesTexto = map => ['Primaria', 'Secundaria'].map(k => [k, VOL_GROUPS.filter(g => map[g] === k)]).filter(x => x[1].length).map(([k, gs]) => k + ': ' + enLista(gs) + '.').join(' ') + ' Lo demás, en Terciaria.';
 const EXPEDIENTE_SECTIONS = [{
   key: 'bioquimicos',
   title: 'B · Bioquímicos',
@@ -14387,7 +14452,8 @@ const EXPEDIENTE_SECTIONS = [{
     key: 'prioridad_muscular',
     label: 'Grupos musculares que quiere priorizar / desarrollar más',
     textarea: true,
-    rows: 3
+    rows: 3,
+    musculos: true
   }, {
     key: 'lesiones_limitaciones',
     label: 'Lesiones o limitaciones físicas',
@@ -14451,7 +14517,8 @@ function DTExpediente({
   };
   const exportPDF = () => {
     const sectionHtml = s => {
-      const rows = s.fields.map(f => `<div class="row"><span class="lbl">${f.label}</span><span class="val">${(data[s.key] && data[s.key][f.key]) || '—'}</span></div>`).join('');
+      const val = f => [f.musculos ? interesTexto((data[s.key] || {}).musculos_interes) : '', (data[s.key] || {})[f.key]].filter(Boolean).join(' ') || '—';
+      const rows = s.fields.map(f => `<div class="row"><span class="lbl">${f.label}</span><span class="val">${val(f)}</span></div>`).join('');
       return `<h2>${s.title}</h2><div class="section">${rows}</div>`;
     };
     const html = `<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"><title>Expediente clínico · ${client.name}</title>
@@ -14484,6 +14551,12 @@ function DTExpediente({
   }
   const renderField = (sectionKey, f) => {
     const value = (data[sectionKey] && data[sectionKey][f.key]) || '';
+    if (f.musculos && client.services !== 'nutricion') {
+      const { prioridades, deTexto } = interesDelExpediente(data[sectionKey]);
+      return React.createElement(MusculosInteres, {
+        key: f.key, coach: true, value: data[sectionKey].musculos_interes, onChange: v => updateField(sectionKey, 'musculos_interes', v), texto: value, onTexto: t => updateField(sectionKey, f.key, t)
+      }, prioridades ? React.createElement("div", { role: 'status', style: { fontSize: 13, lineHeight: 1.5, color: cbColors.zinc600, background: cbColors.zinc50, borderRadius: 10, padding: '9px 12px' } }, React.createElement("b", null, deTexto ? 'Por lo que escribió, al programar salen puestas: ' : 'Al programar salen puestas: '), prioridadesTexto(prioridades)) : null);
+    }
     const input = f.textarea ? React.createElement(TextArea, {
       value: value,
       rows: f.rows || 2,
