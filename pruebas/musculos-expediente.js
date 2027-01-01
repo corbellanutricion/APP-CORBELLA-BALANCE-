@@ -34,8 +34,10 @@ const expediente = async p => { await p.getByRole('tab', { name: 'Expediente' })
 const entreno = async p => { await p.getByRole('tab', { name: /^Entren/ }).click(); await p.getByRole('tab', { name: 'Programa', exact: true }).waitFor(); };
 const ventana = p => p.getByRole('group', { name: 'Prioridad que vas a asignar' });
 const nuevo = async (p, modalidad = 'Hipertrofia y salud') => { await entreno(p); await irA(p, '+ Nuevo'); await p.locator('button[aria-pressed]').filter({ hasText: modalidad }).first().click(); await p.evaluate(() => { __writes.length = 0; }); await irA(p, 'Crear y armar'); await ventana(p).waitFor(); };
+const dosificacion = async p => { await entreno(p); await p.getByRole('tab', { name: 'Dosificación', exact: true }).click(); await p.getByRole('button', { name: 'Prioridades y volumen' }).first().click(); await ventana(p).waitFor(); };
 // { músculo: prioridad } como se ve en la ventana
 const puestas = p => p.evaluate(() => Object.fromEntries([...document.querySelectorAll('button[aria-label]')].map(b => b.getAttribute('aria-label').split(', ')).filter(x => x.length === 2 && VOL_GROUPS.includes(x[0]) && /^(Máxima|Primaria|Secundaria|Terciaria|Mantenimiento|sin prioridad)$/.test(x[1]))));
+const deshacer = p => p.getByRole('button', { name: 'Deshacer', exact: true }).last().click(); // el de la ventana; la tabla tiene el suyo
 const metas = (p, prog) => p.evaluate(g => { const id = g || __T.programs.find(x => x.patient_id === 'p2' && x.status === 'active').id; return __T.volume_targets.filter(x => x.program_id === id).length; }, prog);
 const ordenar = o => Object.fromEntries(Object.entries(o).sort());
 const conTerciaria = (mapa, p) => p.evaluate(m => Object.fromEntries(VOL_GROUPS.map(g => [g, Object.keys(m).find(k => m[k].includes(g)) || 'Terciaria'])), mapa);
@@ -57,7 +59,7 @@ const pruebas = {
     await p.getByRole('button', { name: /^(Enviar|Guardar)/ }).last().click();
     await p.waitForFunction(() => __T.clinical_records[0].updated_at);
     const { updated_at, coach_id, ...fila } = await ficha(p), { coach_id: _, ...antes } = LLENO;
-    igual(ordenar(fila), ordenar({ ...antes, entrenamiento: { ...antes.entrenamiento, prioridad_muscular: 'Espalda ancha y hombro redondo', musculos_interes: { mas: ['hombros', 'espalda', 'gluteos'], tambien: ['brazos'] } } }), 'expediente guardado');
+    igual(ordenar(fila), ordenar({ ...antes, entrenamiento: { ...antes.entrenamiento, prioridad_muscular: 'Espalda ancha y hombro redondo', musculos_interes: { mas: ['espalda', 'gluteos', 'hombros'], tambien: ['brazos'] } } }), 'expediente guardado');
   },
 
   async 'cliente: "todo parejo" quita lo marcado, y marcar algo quita "todo parejo"'(abrir) {
@@ -99,7 +101,7 @@ const pruebas = {
     await p.getByRole('button', { name: 'Pecho, Terciaria' }).click(); await p.getByText('Lo que dice su expediente').waitFor(); igual((await puestas(p)).Pecho, 'Primaria', 'su cambio manda');
     await irA(p, 'Poner estas prioridades'); igual(ordenar(await puestas(p)), ordenar(espero), 'otra vez las del expediente');
     await irA(p, 'Empezar de cero'); igual([...new Set(Object.values(await puestas(p)))], ['sin prioridad'], 'de cero');
-    await irA(p, 'Deshacer'); igual(ordenar(await puestas(p)), ordenar(espero), 'deshacer');
+    await deshacer(p); igual(ordenar(await puestas(p)), ordenar(espero), 'deshacer');
     await irA(p, 'Aplicar al plan'); await ventana(p).waitFor({ state: 'detached' });
     igual(ordenar(await p.evaluate(() => Object.fromEntries(__T.volume_targets.map(t => [t.group_name || t.muscle_group || t.muscle, t.priority])))), ordenar(espero), 'guardadas al aplicar');
   },
@@ -108,14 +110,14 @@ const pruebas = {
     const p = await comoCoach(abrir, 'Diego Ramírez', quiere({ mas: ['hombros'], tambien: [] })); await nuevo(p, 'Híbrido');
     igual(ordenar(await puestas(p)), ordenar(await conTerciaria({ Primaria: ['Deltoide lateral'], Secundaria: ['Deltoide posterior'] }, p)), 'hombros');
     await p.getByRole('button', { name: /^(Cerrar|✕)$/ }).last().click(); await ventana(p).waitFor({ state: 'detached' }); igual(await metas(p), 0, 'sin guardar');
-    await irA(p, 'Revisar prioridades'); await ventana(p).waitFor(); igual((await puestas(p))['Deltoide lateral'], 'Primaria', 'al volver siguen puestas');
+    await p.getByText('Ya salen puestas según su expediente: las revisas y las aplicas.', { exact: false }).waitFor();
+    await p.getByRole('button', { name: 'Prioridades y volumen' }).first().click(); await ventana(p).waitFor(); igual((await puestas(p))['Deltoide lateral'], 'Primaria', 'al volver siguen puestas');
   },
 
   async 'coach: si el programa ya tiene prioridades no cambia nada solo'(abrir) {
-    const p = await comoCoach(abrir, 'Diego Ramírez', quiere({ mas: ['abdomen'], tambien: [] })); await entreno(p); await p.getByRole('tab', { name: 'Dosificación', exact: true }).click();
-    await irA(p, 'Prioridades y volumen'); await ventana(p).waitFor(); await p.getByText('Lo que dice su expediente').waitFor();
+    const p = await comoCoach(abrir, 'Diego Ramírez', quiere({ mas: ['abdomen'], tambien: [] })); await dosificacion(p); await p.getByText('Lo que dice su expediente').waitFor();
     const antes = await puestas(p); igual(antes.Abdomen !== 'Primaria' && Object.values(antes).some(x => x !== 'sin prioridad'), true, 'se quedan las del programa');
-    await irA(p, 'Poner estas prioridades'); igual((await puestas(p)).Abdomen, 'Primaria', 'con un toque'); await irA(p, 'Deshacer'); igual(await puestas(p), antes, 'deshacer');
+    await irA(p, 'Poner estas prioridades'); igual((await puestas(p)).Abdomen, 'Primaria', 'con un toque'); await deshacer(p); igual(await puestas(p), antes, 'deshacer');
     igual(await metas(p, 'pr1'), 0, 'sin guardar');
   },
 
@@ -124,6 +126,11 @@ const pruebas = {
       const p = await comoCoach(abrir, 'Diego Ramírez', extra); await nuevo(p); await p.getByText(aviso).waitFor();
       igual([[...new Set(Object.values(await puestas(p)))], await p.getByRole('button', { name: 'Poner estas prioridades' }).count()], [['sin prioridad'], 0], aviso);
     }
+    // Con la señal de vuelta se lee ahí mismo, sin cerrar la ventana
+    const p = await comoCoach(abrir, 'Diego Ramírez', quiere({ mas: ['pecho'], tambien: [] }) + SIN_SENAL(1)); await nuevo(p); await irA(p, 'Reintentar'); await irA(p, 'Poner estas prioridades');
+    igual((await puestas(p)).Pecho, 'Primaria', 'al reintentar');
+    // En un programa que ya tiene prioridades, un expediente sin respuesta no estorba
+    const q = await comoCoach(abrir, 'Diego Ramírez'); await dosificacion(q); igual(await q.getByText(/Su expediente no dice/).count(), 0, 'sin aviso de más');
   },
 
   async 'coach: entiende lo que ya habían escrito, y con un "no" o una molestia no interpreta'(abrir) {
@@ -186,7 +193,7 @@ const pruebas = {
   await new Promise(r => srv.listen(0, r));
   const url = 'http://localhost:' + srv.address().port + '/';
   const nav = await chromium.launch(), solo = process.argv[2];
-  const res = await Promise.all(Object.entries(pruebas).filter(([n]) => !solo || n.includes(solo)).map(async ([nombre, f]) => {
+  const res = await Promise.all(Object.entries(pruebas).filter(([n]) => !solo || new RegExp(solo).test(n)).map(async ([nombre, f]) => {
     const ctx = await nav.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: 'block' }), errores = [];
     ctx.setDefaultTimeout(15000);
     const abrir = async (q, extra) => {

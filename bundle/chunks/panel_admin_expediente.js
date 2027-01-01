@@ -8016,7 +8016,7 @@ function DTDosificacionSupa({
     }
   }, "Vas a clonar el reparto de series de la Semana ", week, " (tal cual, incluyendo los grupos en 0) hacia todas las semanas siguientes. Esto reemplaza lo que ya tengan esas semanas. El incremento de volumen semana a semana lo haces despu\xE9s a mano, desde la vista “Por semana”.")) : null;
   return /*#__PURE__*/React.createElement(React.Fragment, null, program.goal === 'rendimiento' ? null : React.createElement(AvisoFase, { program, curWeek, onProponer: f => { setFasesIni(f); setFasesOpen(true); } }), mainContent, program.goal === 'rendimiento' ? null : React.createElement(PorcionesSemana, { week: program.weeks.find(w => w.week === week) || program.weeks[0] }), editCellModal, cloneConfirmModal, fasesOpen && interes ? /*#__PURE__*/React.createElement(VolumenFasesModal, {
-    program, coachId, groups, curWeek, week, targetOf, fasesIni, conDeporte: verCompetencias, antes: () => cbPlanCola, interes, delExpediente,
+    program, coachId, groups, curWeek, week, targetOf, fasesIni, conDeporte: verCompetencias, antes: () => cbPlanCola, interes, delExpediente, onLeerInteres: () => cargarInteres(program.patient_id).then(setInteres),
     planDe: g => planes[g], tienePlan: g => Object.values(data.dayPlan).some(x => x[g] != null),
     onClose: () => { setFasesOpen(false); setFasesIni(null); },
     onApplied: conSeries => {
@@ -8218,7 +8218,7 @@ function PasosPrograma({ delExpediente, prioridades, semana, series, puestos, co
 /* ── Prioridades y volumen. Abre con las MISMAS series que tiene la tabla de Dosificación y solo cambia lo que el coach
    mueve; lo demás se queda como está. Escribe al tocar "Aplicar al plan" y nunca toca ejercicios, registros ni semanas
    que ya pasaron. ── */
-function VolumenFasesModal({ program, coachId, groups, curWeek, week, targetOf, planDe, tienePlan, antes, onClose, onApplied, fasesIni, conDeporte, interes, delExpediente }) {
+function VolumenFasesModal({ program, coachId, groups, curWeek, week, targetOf, planDe, tienePlan, antes, onClose, onApplied, fasesIni, conDeporte, interes, delExpediente, onLeerInteres }) {
   const h = React.createElement;
   const [ses] = React.useState(() => sesionesDe(program));
   const [base] = React.useState(() => Object.fromEntries(groups.map(g => [g, planDe(g)]))); // lo que dice la tabla
@@ -8366,7 +8366,7 @@ function VolumenFasesModal({ program, coachId, groups, curWeek, week, targetOf, 
     footer: h(React.Fragment, null, h("div", { role: 'status', style: { flex: '1 1 220px', alignSelf: 'center', fontSize: 13, lineHeight: 1.4, color: cbColors.zinc600 } }, movidos.length ? 'Cambia ' + enLista(movidos) + '. Lo demás se queda como está en tu tabla.' : hayCambios ? 'Las series se quedan como están en tu tabla.' : 'Son las mismas series de tu tabla. Mueve algo para aplicarlo.'), h(Btn, { variant: 'outline', onClick: onlyPriorities, disabled: busy || !changed.length }, 'Solo prioridades'), h(Btn, {
       onClick: apply, disabled: busy || !hayCambios || !!noDays.length
     }, busy ? 'Guardando…' : 'Aplicar al plan'))
-  }, h("div", { style: { fontSize: 13.5, color: cbColors.zinc600, marginBottom: 12, lineHeight: 1.5 } }, h("b", null, '1. '), 'Elige una prioridad y con cuántas series arranca. ', h("b", null, '2. '), 'Toca los músculos que van en ella. ', h("b", null, '3. '), 'Toca "Aplicar al plan". Las series son por semana y cuentan directas más indirectas.'), h(AvisoInteres, { interes, groups, rows, onAssign: assign }), h(PrioridadesEnGrupo, {
+  }, h("div", { style: { fontSize: 13.5, color: cbColors.zinc600, marginBottom: 12, lineHeight: 1.5 } }, h("b", null, '1. '), 'Elige una prioridad y con cuántas series arranca. ', h("b", null, '2. '), 'Toca los músculos que van en ella. ', h("b", null, '3. '), 'Toca "Aplicar al plan". Las series son por semana y cuentan directas más indirectas.'), h(AvisoInteres, { interes, groups, rows, onAssign: assign, onRetry: onLeerInteres }), h(PrioridadesEnGrupo, {
     groups, rows, plan, fases, weeks: program.weeks, i0, coachId, program, arranqueDe: k => arranqueDe(b, k), onArranque: ponerArranque, onSeries: (g, v) => ponerFila(g, conInicio(b, g, v), 'start ' + g), onAssign: assign, onUndo: hist.length ? deshacer : null
   }), aMano.length ? note('No llevan la progresión de las fases, porque alguna semana se ajustó a mano: ' + enLista(aMano.map(g => {
     const otras = plan[g].filter((_, i) => i > i0 && !esSuave(fases[i]));
@@ -14459,20 +14459,20 @@ const cargarInteres = patientId => Promise.race([
   new Promise(r => setTimeout(r, 5000, { error: true }))
 ]);
 /* ── Arriba de "Prioridades y volumen": qué quiere el cliente y de dónde salió ── */
-function AvisoInteres({ interes, groups, rows, onAssign }) {
+function AvisoInteres({ interes, groups, rows, onAssign, onRetry }) {
   const h = React.createElement;
-  if (!interes) return null;
+  const [vacia] = React.useState(() => groups.every(g => rows[g].priority === '—')); // como abrió: así el aviso no aparece ni se quita a media tarea
   const { error, texto, dice, deTexto, parejo, prioridades } = interes;
+  if (!vacia && !prioridades && !parejo && !texto) return null;
   const puestas = !!prioridades && groups.every(g => rows[g].priority === prioridades[g]);
   const cita = texto ? '“' + texto + '”' : '';
   const titulo = error ? 'No pude leer su expediente' : puestas ? 'Prioridades puestas según su expediente' : prioridades || parejo || texto ? 'Lo que dice su expediente' : 'Su expediente no dice qué quiere trabajar';
-  const cuerpo = error ? 'Revisa tu conexión y vuelve a abrir esta ventana, o elige tú las prioridades.'
-    : prioridades ? (deTexto ? 'Escribió: ' + cita + '. Lo entendí así. ' + dice : dice + (cita ? ' Con sus palabras: ' + cita + '.' : '')) + ' Lo demás, en Terciaria. Nada se guarda hasta que toques "Aplicar al plan".'
+  const cuerpo = error ? 'Revisa tu conexión, o elige tú las prioridades.'
+    : prioridades ? (deTexto ? 'Escribió: ' + cita + '. Lo entendí así. ' + dice : dice + (cita ? ' Con sus palabras: ' + cita + '.' : '')) + ' Lo demás, en Terciaria.'
     : parejo ? dice + (cita ? ' Con sus palabras: ' + cita + '.' : '') + ' Elige tú las prioridades o usa una plantilla.'
     : texto ? 'Escribió: ' + cita + '. Elige tú las prioridades.' : 'Si lo marcas en su pestaña Expediente, aquí salen puestas.';
-  return h("div", { style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px 16px', fontSize: 13.5, lineHeight: 1.5, color: cbColors.zinc600, background: cbColors.zinc50, border: '1px solid ' + cbColors.zinc200, borderRadius: 12, padding: '10px 14px', marginBottom: 12 } }, h("div", { role: 'status', style: { flex: '1 1 260px', overflowWrap: 'anywhere' } }, h("div", { style: { fontSize: 14.5, fontWeight: 700, color: cbColors.zinc900 } }, titulo), cuerpo), prioridades ? h(Btn, {
-    size: 'sm', variant: 'outline', style: { minHeight: 44 }, onClick: () => onAssign(puestas ? Object.fromEntries(groups.map(g => [g, '—'])) : prioridades)
-  }, puestas ? 'Empezar de cero' : 'Poner estas prioridades') : null);
+  const boton = error ? ['Reintentar', onRetry] : puestas ? ['Empezar de cero', () => onAssign(Object.fromEntries(groups.map(g => [g, '—'])))] : prioridades ? ['Poner estas prioridades', () => onAssign(prioridades)] : null;
+  return h("div", { style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px 16px', fontSize: 13.5, lineHeight: 1.5, color: cbColors.zinc600, background: cbColors.zinc50, border: '1px solid ' + cbColors.zinc200, borderRadius: 12, padding: '10px 14px', marginBottom: 12 } }, h("div", { role: 'status', style: { flex: '1 1 260px', overflowWrap: 'anywhere' } }, h("div", { style: { fontSize: 14.5, fontWeight: 700, color: cbColors.zinc900 } }, titulo), cuerpo), boton ? h(Btn, { size: 'sm', variant: 'outline', style: { minHeight: 44 }, onClick: boton[1] }, boton[0]) : null);
 }
 const prioridadesTexto = map => ['Primaria', 'Secundaria'].map(k => [k, VOL_GROUPS.filter(g => map[g] === k)]).filter(x => x[1].length).map(([k, gs]) => k + ': ' + conY(gs) + '.').join(' ') + ' Lo demás, en Terciaria.';
 const EXPEDIENTE_SECTIONS = [{
