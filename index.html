@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <title>Corbella Balance</title>
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#10B981">
+  <meta name="theme-color" content="#141414">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -67,7 +67,7 @@
         const aviso = document.createElement('div');
         aviso.id = 'cb-version-nueva';
         aviso.setAttribute('role', 'status');
-        aviso.innerHTML = '<style>#cb-version-nueva{position:fixed;top:12px;left:50%;transform:translateX(-50%);z-index:99999;box-sizing:border-box;width:calc(100vw - 24px);max-width:600px;display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;padding:10px 12px 10px 16px;border-radius:14px;background:#064E3B;color:#fff;font:14px/1.4 \'DM Sans\',-apple-system,BlinkMacSystemFont,sans-serif;box-shadow:0 8px 24px rgba(0,0,0,.25)}#cb-version-nueva span{flex:1 1 240px}#cb-version-nueva button{font:inherit;font-weight:700;min-height:36px;padding:0 14px;border-radius:999px;border:0;cursor:pointer;background:#fff;color:#064E3B}#cb-version-nueva button+button{background:transparent;color:#fff;padding:0 6px}</style><span>Hay una versión nueva. Guarda lo que tengas abierto antes de actualizar.</span><button type="button">Actualizar</button><button type="button">Después</button>';
+        aviso.innerHTML = '<style>#cb-version-nueva{position:fixed;top:12px;left:50%;transform:translateX(-50%);z-index:99999;box-sizing:border-box;width:calc(100vw - 24px);max-width:600px;display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;padding:10px 12px 10px 16px;border-radius:14px;background:#18181B;color:#fff;font:14px/1.4 \'DM Sans\',-apple-system,BlinkMacSystemFont,sans-serif;box-shadow:0 8px 24px rgba(0,0,0,.25)}#cb-version-nueva span{flex:1 1 240px}#cb-version-nueva button{font:inherit;font-weight:700;min-height:36px;padding:0 14px;border-radius:999px;border:0;cursor:pointer;background:#fff;color:#18181B}#cb-version-nueva button+button{background:transparent;color:#fff;padding:0 6px}</style><span>Hay una versión nueva. Guarda lo que tengas abierto antes de actualizar.</span><button type="button">Actualizar</button><button type="button">Después</button>';
         const botones = aviso.querySelectorAll('button');
         botones[0].onclick = () => location.reload();
         botones[1].onclick = () => aviso.remove(); // vuelve a salir al regresar a la app
@@ -105,14 +105,14 @@
      Todo va aquí adentro (sin imágenes ni letras de fuera) para que salga desde el primer instante.
      data-c="B" = difuminada con brillo; data-c="A" = solo líneas. Con cambiar esa letra basta. -->
 <style>
-  .cb-splash { min-height: 100vh; min-height: 100dvh; box-sizing: border-box; padding: 24px; display: flex; flex-direction: column; align-items: center; justify-content: center; background: #064E3B; color: #fff; text-align: center; font-family: 'DM Sans', -apple-system, BlinkMacSystemFont, sans-serif; }
+  .cb-splash { min-height: 100vh; min-height: 100dvh; box-sizing: border-box; padding: 24px; display: flex; flex-direction: column; align-items: center; justify-content: center; background: #141414; color: #fff; text-align: center; font-family: 'DM Sans', -apple-system, BlinkMacSystemFont, sans-serif; }
   .cb-splash b { font-size: 32px; line-height: 1.1; font-weight: 800; letter-spacing: -0.03em; }
-  .cb-splash i { font-style: normal; font-size: 15px; line-height: 1.4; color: #A7F3D0; margin-top: 8px; }
-  .cb-splash .cb-aviso { min-height: 20px; margin-top: 22px; font-size: 14px; color: #A7F3D0; }
+  .cb-splash i { font-style: normal; font-size: 15px; line-height: 1.4; color: #C6C6CC; margin-top: 8px; }
+  .cb-splash .cb-aviso { min-height: 20px; margin-top: 22px; font-size: 14px; color: #C6C6CC; }
   .cb-c { width: 260px; height: 260px; max-width: 70vw; display: block; }
   .cb-splash .cb-c { animation: cbLatido 2.4s ease-in-out infinite; }
   .cb-c[data-c="A"] .cb-brillo { display: none; }
-  .cb-c[data-c="A"] .cb-lineas { stroke: #D1FAE5; }
+  .cb-c[data-c="A"] .cb-lineas { stroke: #C6C6CC; }
   .cb-c-chica .cb-c { width: 100%; height: 100%; }
   .cb-entrada { flex: 1; width: 100%; max-width: 480px; display: flex; flex-direction: column; }
   .cb-entrada-marca { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; }
@@ -124,14 +124,22 @@
   @keyframes cbLatido { 50% { opacity: .62; } }
   @media (prefers-reduced-motion: reduce) { .cb-splash .cb-c { animation: none; } }
 </style>
-<div id="root"><div class="boot cb-splash" role="status" aria-label="Cargando Corbella Balance"><svg class="cb-c" data-c="B" viewBox="-20 -20 140 140" fill="none" stroke-linecap="round" aria-hidden="true"><defs><linearGradient id="cbCg" gradientUnits="userSpaceOnUse" x1="0" y1="20" x2="100" y2="80"><stop stop-color="#ECFDF5"/><stop offset=".5" stop-color="#6EE7B7"/><stop offset="1" stop-color="#6EE7B7" stop-opacity=".12"/></linearGradient><filter id="cbCf" x="-40%" y="-40%" width="180%" height="180%"><feGaussianBlur stdDeviation="6"/></filter></defs><path class="cb-brillo" d="M28.2 5H67.4M20 10H74M14.3 15H78.6M10 20H82M6.7 25H33.4M66.6 25H93.3M4.2 30H27.6M72.4 30H94M2.3 35H24M76 35H94M1 40H21.7M0.3 45H20.4M0 50H20M0.3 55H20.4M1 60H21.7M2.3 65H24M76 65H94M4.2 70H27.6M72.4 70H94M6.7 75H33.4M66.6 75H93.3M10 80H82M14.3 85H78.6M20 90H74M28.2 95H67.4" stroke="#10B981" stroke-width="5" filter="url(#cbCf)" opacity=".85"/><path class="cb-lineas" d="M28.2 5H67.4M20 10H74M14.3 15H78.6M10 20H82M6.7 25H33.4M66.6 25H93.3M4.2 30H27.6M72.4 30H94M2.3 35H24M76 35H94M1 40H21.7M0.3 45H20.4M0 50H20M0.3 55H20.4M1 60H21.7M2.3 65H24M76 65H94M4.2 70H27.6M72.4 70H94M6.7 75H33.4M66.6 75H93.3M10 80H82M14.3 85H78.6M20 90H74M28.2 95H67.4" stroke="url(#cbCg)" stroke-width="2.6"/></svg><b>Corbella Balance</b><i>Coaching de nutrición y entrenamiento</i><div class="cb-aviso"></div></div></div>
+<div id="root"><div class="boot cb-splash" role="status" aria-label="Cargando Corbella Balance"><svg class="cb-c" data-c="B" viewBox="-20 -20 140 140" fill="none" stroke-linecap="round" aria-hidden="true"><defs><linearGradient id="cbCg" gradientUnits="userSpaceOnUse" x1="0" y1="20" x2="100" y2="80"><stop stop-color="#FFFFFF"/><stop offset=".5" stop-color="#FF5A6E"/><stop offset="1" stop-color="#FF5A6E" stop-opacity=".14"/></linearGradient><filter id="cbCf" x="-40%" y="-40%" width="180%" height="180%"><feGaussianBlur stdDeviation="6"/></filter></defs><path class="cb-brillo" d="M28.2 5H67.4M20 10H74M14.3 15H78.6M10 20H82M6.7 25H33.4M66.6 25H93.3M4.2 30H27.6M72.4 30H94M2.3 35H24M76 35H94M1 40H21.7M0.3 45H20.4M0 50H20M0.3 55H20.4M1 60H21.7M2.3 65H24M76 65H94M4.2 70H27.6M72.4 70H94M6.7 75H33.4M66.6 75H93.3M10 80H82M14.3 85H78.6M20 90H74M28.2 95H67.4" stroke="#E01234" stroke-width="5" filter="url(#cbCf)" opacity=".85"/><path class="cb-lineas" d="M28.2 5H67.4M20 10H74M14.3 15H78.6M10 20H82M6.7 25H33.4M66.6 25H93.3M4.2 30H27.6M72.4 30H94M2.3 35H24M76 35H94M1 40H21.7M0.3 45H20.4M0 50H20M0.3 55H20.4M1 60H21.7M2.3 65H24M76 65H94M4.2 70H27.6M72.4 70H94M6.7 75H33.4M66.6 75H93.3M10 80H82M14.3 85H78.6M20 90H74M28.2 95H67.4" stroke="url(#cbCg)" stroke-width="2.6"/></svg><b>Corbella Balance</b><i>Coaching de nutrición y entrenamiento</i><div class="cb-aviso"></div></div></div>
   <script>
     // La misma C se usa después en "Cargando tu perfil…" y en el inicio de sesión (login_enrutamiento.js).
     window.CB_C_SVG = document.querySelector('#root .cb-c').outerHTML;
-    // Entrar con un código al correo, sin contraseña. APAGADO: antes de poner true, la plantilla
-    // "Magic link or OTP" de Supabase debe incluir {{ .Token }} y el envío no debe ser el de prueba
-    // (2 correos por hora). Para probarlo sin encenderlo a todos: abrir la app con ?codigo=1
+    // "¿Olvidaste tu contraseña?" manda un correo con un ENLACE para entrar. En true, además pide un
+    // código de 6 números (mejor en iPhone: el enlace abre Safari y no la app instalada). Antes de poner
+    // true, la plantilla "Magic link or OTP" de Supabase debe incluir {{ .Token }}, sin quitar el enlace.
+    // Para probarlo sin encenderlo a todos: abrir la app con ?codigo=1
     window.CB_ENTRAR_CON_CODIGO = false || /[?&]codigo=1(&|$)/.test(location.search);
+    // Inicio de sesión limpio: muestra "¿Olvidaste tu contraseña?" y ya no ofrece el registro. APAGADO
+    // hasta que Azael confirme que los correos de acceso sí llegan. Para verlo sin encenderlo: ?limpio=1
+    window.CB_INICIO_LIMPIO = false || /[?&]limpio=1(&|$)/.test(location.search);
+    // Con el inicio limpio, a quien deba registrarse se le manda la app con ?registro=1 al final.
+    window.CB_REGISTRO_VISIBLE = !window.CB_INICIO_LIMPIO || /[?&]registro=1(&|$)/.test(location.search);
+    // Se abrió un enlace de correo que ya venció o ya se usó (se lee antes de que supabase.js limpie la dirección).
+    window.CB_ENLACE_VENCIDO = window.CB_INICIO_LIMPIO && /[#&]error(_code|_description)?=/.test(location.hash);
     // Si un archivo se queda COLGADO (no falla, solo nunca termina de llegar), el navegador lo
     // espera sin límite y la app se quedaba en "Cargando" para siempre. A los 20 segundos se
     // muestra un aviso con botón. No cancela nada: si el archivo llega después, la app abre sola.
@@ -143,7 +151,7 @@
       d.textContent = text;
       var b = document.createElement('button');
       b.textContent = 'Reintentar';
-      b.style.cssText = 'display:block;margin:20px auto 0;background:#10B981;color:#fff;border:none;border-radius:8px;padding:10px 22px;font-size:15px;font-weight:600;';
+      b.style.cssText = 'display:block;margin:20px auto 0;background:#C8102E;color:#fff;border:none;border-radius:8px;padding:10px 22px;font-size:15px;font-weight:600;';
       b.onclick = function() { location.reload(); };
       d.appendChild(b);
       boot.textContent = '';
@@ -1917,10 +1925,10 @@
           caja.id = 'cb-mudanza';
           caja.setAttribute('role', 'region');
           caja.setAttribute('aria-label', 'La app cambió de dirección');
-          caja.style.cssText = 'position:fixed;left:12px;right:12px;bottom:calc(84px + env(safe-area-inset-bottom));z-index:9000;max-width:406px;margin:0 auto;background:#064E3B;color:#fff;border-radius:16px;padding:16px;box-shadow:0 10px 30px rgba(0,0,0,.3);font:15px/1.4 "DM Sans",-apple-system,sans-serif';
+          caja.style.cssText = 'position:fixed;left:12px;right:12px;bottom:calc(84px + env(safe-area-inset-bottom));z-index:9000;max-width:406px;margin:0 auto;background:#18181B;color:#fff;border-radius:16px;padding:16px;box-shadow:0 10px 30px rgba(0,0,0,.3);font:15px/1.4 "DM Sans",-apple-system,sans-serif';
           caja.innerHTML = '<b style="font-size:16px">La app tiene dirección nueva</b>' +
             '<div id="cb-mud-txt" aria-live="polite" style="margin:4px 0 12px">Es la misma app, con tus datos de siempre. Entra con tu mismo correo y contraseña.</div>' +
-            '<div style="display:flex;gap:8px"><button id="cb-mud-ir" style="flex:1;min-height:44px;border:0;border-radius:10px;background:#fff;color:#064E3B;font:inherit;font-weight:700">Ir a la nueva</button>' +
+            '<div style="display:flex;gap:8px"><button id="cb-mud-ir" style="flex:1;min-height:44px;border:0;border-radius:10px;background:#fff;color:#18181B;font:inherit;font-weight:700">Ir a la nueva</button>' +
             '<button id="cb-mud-no" style="min-height:44px;padding:0 14px;border:0;border-radius:10px;background:transparent;color:#fff;font:inherit">Después</button></div>';
           document.body.appendChild(caja);
           var txt = caja.querySelector('#cb-mud-txt'), ir = caja.querySelector('#cb-mud-ir');
@@ -2068,7 +2076,7 @@
   }
   .cb-sin-flechas { -moz-appearance: textfield; appearance: textfield; }
   .cb-sin-flechas::-webkit-inner-spin-button, .cb-sin-flechas::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
-  input:focus, select:focus, textarea:focus { border-color: #10B981 !important; box-shadow: 0 0 0 3px rgba(16,185,129,0.13); }
+  input:focus, select:focus, textarea:focus { border-color: #71717A !important; box-shadow: 0 0 0 3px rgba(113,113,122,0.22); }
   ::-webkit-scrollbar { width: 10px; height: 10px; }
   ::-webkit-scrollbar-thumb { background: #D4D4D8; border-radius: 9999px; border: 2px solid #FAFAFA; }
   #root { min-height: 100vh; }
@@ -2077,8 +2085,8 @@
      elige desde el botón junto al de modo claro/oscuro. Solo tienen efecto
      visible en modo oscuro; cbColors ya se encarga de eso (ver applyCbStyle),
      aquí solo van los detalles que no son color: brillo, tipografía y forma. */
-  body[data-cb-style="pulso"] .cb-card { box-shadow: 0 0 28px -14px rgba(47,232,166,.35) !important; -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); }
-  body[data-cb-style="pulso"] .cb-btn { box-shadow: 0 4px 16px -6px rgba(47,232,166,.45); }
+  body[data-cb-style="pulso"] .cb-card { box-shadow: 0 0 30px -14px rgba(226,48,76,.42) !important; -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); }
+  body[data-cb-style="pulso"] .cb-btn { box-shadow: 0 4px 16px -7px rgba(226,48,76,.5); }
   body[data-cb-style="constelacion"] * { font-family: 'Rajdhani', -apple-system, sans-serif !important; }
   body[data-cb-style="constelacion"] .cb-card {
     border-radius: 4px !important; position: relative;
@@ -2086,8 +2094,8 @@
   }
   body[data-cb-style="constelacion"] .cb-card::before,
   body[data-cb-style="constelacion"] .cb-card::after { content: ''; position: absolute; width: 10px; height: 10px; pointer-events: none; }
-  body[data-cb-style="constelacion"] .cb-card::before { top: -1px; left: -1px; border-top: 2px solid #4CE0D4; border-left: 2px solid #4CE0D4; }
-  body[data-cb-style="constelacion"] .cb-card::after { bottom: -1px; right: -1px; border-bottom: 2px solid #4CE0D4; border-right: 2px solid #4CE0D4; }
+  body[data-cb-style="constelacion"] .cb-card::before { top: -1px; left: -1px; border-top: 2px solid #D9DCE4; border-left: 2px solid #D9DCE4; }
+  body[data-cb-style="constelacion"] .cb-card::after { bottom: -1px; right: -1px; border-bottom: 2px solid #E0405A; border-right: 2px solid #E0405A; }
 
   /* Diagrama orbital de Constelación: el anillo de kcal se vuelve un núcleo
      con tres satélites (proteína/carbo/grasa) girando -- solo decorativo el
@@ -2095,9 +2103,9 @@
      clásico que reemplaza, para no mover el layout de CNutrition/CHome. */
   .morbit-wrap { position: relative; width: 92px; height: 92px; flex-shrink: 0; }
   .morbit-guide { position: absolute; top: 50%; left: 50%; border-radius: 50%; border: 1px dashed; transform: translate(-50%,-50%); }
-  .morbit-guide.r1 { width: 40px; height: 40px; border-color: rgba(76,224,212,.35); }
-  .morbit-guide.r2 { width: 62px; height: 62px; border-color: rgba(255,180,84,.3); }
-  .morbit-guide.r3 { width: 84px; height: 84px; border-color: rgba(185,140,255,.28); }
+  .morbit-guide.r1 { width: 40px; height: 40px; border-color: rgba(16,185,129,.45); }
+  .morbit-guide.r2 { width: 62px; height: 62px; border-color: rgba(245,158,11,.4); }
+  .morbit-guide.r3 { width: 84px; height: 84px; border-color: rgba(139,92,246,.45); }
   .morbit-ring { position: absolute; top: 50%; left: 50%; transform: translate(-50%,-50%); }
   .morbit-ring.r1 { width: 40px; height: 40px; }
   .morbit-ring.r2 { width: 62px; height: 62px; }
@@ -2109,16 +2117,16 @@
   }
   @keyframes cbmspin { from { transform: translate(-50%,-50%) rotate(0deg); } to { transform: translate(-50%,-50%) rotate(360deg); } }
   .morbit-ring .sat { position: absolute; top: -2.5px; left: 50%; transform: translate(-50%,0); width: 5px; height: 5px; border-radius: 50%; }
-  .morbit-ring.r1 .sat { background: #4CE0D4; box-shadow: 0 0 5px #4CE0D4; }
-  .morbit-ring.r2 .sat { background: #FFB454; box-shadow: 0 0 5px #FFB454; }
-  .morbit-ring.r3 .sat { background: #B98CFF; box-shadow: 0 0 5px #B98CFF; }
+  .morbit-ring.r1 .sat { background: #10B981; box-shadow: 0 0 5px #10B981; }
+  .morbit-ring.r2 .sat { background: #F59E0B; box-shadow: 0 0 5px #F59E0B; }
+  .morbit-ring.r3 .sat { background: #A78BFA; box-shadow: 0 0 5px #A78BFA; }
   .morbit-nucleus {
     position: absolute; top: 50%; left: 50%; transform: translate(-50%,-50%); width: 62px; height: 62px; border-radius: 50%;
-    background: rgba(13,22,32,.85); border: 1.5px solid #4CE0D4; display: flex; flex-direction: column;
-    align-items: center; justify-content: center; z-index: 2; box-shadow: 0 0 14px rgba(76,224,212,.3) inset;
+    background: rgba(13,14,17,.9); border: 1.5px solid #D9DCE4; display: flex; flex-direction: column;
+    align-items: center; justify-content: center; z-index: 2; box-shadow: 0 0 14px rgba(220,224,235,.2) inset;
   }
-  .morbit-nucleus .n { font-family: 'Share Tech Mono', monospace !important; font-weight: 700; font-size: 15px; color: #4CE0D4; line-height: 1; text-shadow: 0 0 6px rgba(76,224,212,.6); }
-  .morbit-nucleus .u { font-size: 8px; color: #6E8E96; letter-spacing: .05em; margin-top: 2px; }
+  .morbit-nucleus .n { font-family: 'Share Tech Mono', monospace !important; font-weight: 700; font-size: 15px; color: #F4F5F7; line-height: 1; text-shadow: 0 0 6px rgba(220,224,235,.45); }
+  .morbit-nucleus .u { font-size: 10px; color: #A7AAB4; letter-spacing: .05em; margin-top: 2px; }
 </style>
 <script>
   // Con señal débil, un solo <script> que falla puede disparar este evento

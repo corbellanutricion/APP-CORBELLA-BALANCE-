@@ -329,7 +329,7 @@ function AdminApp({
     type: 'button', onClick: () => go('dashboard'), title: 'Ir a Inicio',
     style: { display: 'flex', alignItems: 'center', gap: 10, padding: '0 10px 14px', border: 'none', background: 'none', cursor: 'pointer', fontFamily: 'inherit', textAlign: 'left', color: cbColors.zinc900 }
   }, cbE("div", {
-    style: { width: 34, height: 34, borderRadius: 11, background: cbColors.emerald500, color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 800, fontSize: 16, flexShrink: 0 }
+    style: { width: 34, height: 34, borderRadius: 11, background: cbColors.marca, color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 800, fontSize: 16, flexShrink: 0 }
   }, "C"), cbE("div", null, cbE("div", { style: { fontWeight: 800, fontSize: 14, letterSpacing: '-0.01em' } }, "Corbella Balance"), cbE("div", { style: { fontSize: 11.5, color: cbColors.zinc500 } }, "Panel del coach"))), NAV.map((g, gi) => cbE("div", {
     key: gi, style: { marginTop: gi ? 16 : 0 }
   }, g.title ? cbE("div", { style: { fontSize: 11.5, fontWeight: 600, color: cbColors.zinc500, padding: '0 12px 6px' } }, g.title) : null, g.items.map(([id, label, icon]) => {
@@ -544,7 +544,7 @@ function AdmDashboard({
   const rowBtn = { display: 'flex', width: '100%', alignItems: 'center', gap: 12, padding: '11px 0', border: 'none', background: 'none', cursor: 'pointer', fontFamily: 'inherit', textAlign: 'left', color: cbColors.zinc900 };
   const todoCard = cbE(Card, { style: { marginBottom: 16 } }, cbE(SectionTitle, {
     style: { marginBottom: 4 }, right: todo.length ? cbE("span", { style: { fontSize: 13, color: cbColors.zinc500 } }, todo.length === 1 ? '1 pendiente' : todo.length + ' pendientes') : null
-  }, "Por atender"), !todo.length ? cbE("div", { style: { display: 'flex', alignItems: 'center', gap: 10, padding: '12px 0 4px', color: cbColors.zinc600, fontSize: 14 } }, cbE(CbIcon, { name: 'ok', color: cbColors.emerald600 }), "Todo al día. Nadie espera algo de ti.") : shown.map((t, i) => cbE("button", {
+  }, "Por atender"), !todo.length ? cbE("div", { style: { display: 'flex', alignItems: 'center', gap: 10, padding: '12px 0 4px', color: cbColors.zinc600, fontSize: 14 } }, cbE(CbIcon, { name: 'ok', color: cbColors.ok600 }), "Todo al día. Nadie espera algo de ti.") : shown.map((t, i) => cbE("button", {
     key: t.key, type: 'button', onClick: t.onClick, style: { ...rowBtn, borderTop: i ? '1px solid ' + cbColors.zinc100 : 'none' }
   }, cbE("span", { style: { width: 36, height: 36, borderRadius: 11, flexShrink: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', background: tones[t.tone][0], color: tones[t.tone][1] } }, cbE(CbIcon, { name: t.icon, size: 18 })), cbE("span", { style: { flex: 1, minWidth: 0 } }, cbE("span", { style: { display: 'block', fontWeight: 700, fontSize: 14 } }, t.name), cbE("span", { style: { display: 'block', fontSize: 13, lineHeight: 1.4, color: cbColors.zinc600 } }, t.text)), cbE(CbIcon, { name: 'ir', size: 17, color: cbColors.zinc400 }))), todo.length > LIMIT ? cbE(Btn, { variant: 'ghost', size: 'sm', onClick: () => setShowAll(v => !v), style: { marginTop: 4, color: cbColors.emerald700 } }, showAll ? 'Ver menos' : 'Ver los ' + todo.length + ' pendientes') : null);
   const kpi = (value, label, onClick) => cbE("button", {
@@ -556,7 +556,7 @@ function AdmDashboard({
   // Una sola lista de clientes: antes eran dos (la tabla de 7 días y las tarjetas).
   const mark = (ok, applies, what) => cbE("span", {
     title: !applies ? what + ': no es parte de su servicio' : what + (ok ? ': sí' : ': sin registro'), role: 'img', 'aria-label': !applies ? what + ': no aplica' : what + (ok ? ': sí' : ': sin registro'),
-    style: { width: 26, height: 26, borderRadius: 9999, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', boxSizing: 'border-box', background: ok ? cbColors.emerald100 : 'transparent', border: ok || !applies ? 'none' : '1.5px solid ' + cbColors.zinc300, color: ok ? cbColors.emerald700 : cbColors.zinc400 }
+    style: { width: 26, height: 26, borderRadius: 9999, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', boxSizing: 'border-box', background: ok ? cbColors.ok100 : 'transparent', border: ok || !applies ? 'none' : '1.5px solid ' + cbColors.zinc300, color: ok ? cbColors.ok700 : cbColors.zinc400 }
   }, ok ? cbE(CbIcon, { name: 'ok', size: 15, width: 2.4 }) : applies ? null : '–');
   const cols = narrow ? 'minmax(0,1fr) 44px 44px 44px' : 'minmax(0,1fr) 90px 90px 90px 110px';
   const rank = { active: 0, paused: 1 };
@@ -1009,7 +1009,7 @@ function ClientForm({
   }), "Pedir que llene su expediente la próxima vez que abra la app"), initial.clinical_record_submitted_at ? /*#__PURE__*/React.createElement("div", {
     style: {
       fontSize: 12,
-      color: cbColors.emerald700,
+      color: cbColors.ok700,
       marginTop: 6
     }
   }, "Ya lo llenó el ", CB.fmtDate(initial.clinical_record_submitted_at.slice(0, 10))) : f.pedirExpediente ? /*#__PURE__*/React.createElement("div", {
@@ -1280,7 +1280,7 @@ function MenuBuilder({
     carbohidrato: ['Carbohidrato', cbColors.amber700],
     proteina: ['Proteína', '#2563EB'],
     lacteo: ['Lácteo', cbColors.violet600],
-    grasa: ['Grasa', cbColors.emerald600],
+    grasa: ['Grasa', cbColors.ok600],
     verdura: ['Verdura', '#16A34A'],
     fruta: ['Fruta', '#EA580C'],
     azucar: ['Azúcar', '#DB2777']
@@ -1876,8 +1876,8 @@ function BulkMenuGenerator({
         fontSize: 12.5,
         padding: '7px 10px',
         borderRadius: 8,
-        background: r.ok ? cbColors.emerald50 : cbColors.red100,
-        color: r.ok ? cbColors.emerald900 : cbColors.red700,
+        background: r.ok ? cbColors.ok50 : cbColors.red100,
+        color: r.ok ? cbColors.ok700 : cbColors.red700,
         display: 'flex',
         justifyContent: 'space-between',
         gap: 8
@@ -3276,7 +3276,7 @@ function CoachWeek({ patients, alerts, alertsFailed, go }) {
     return { ...w, reasons, patterns, signals: reasons.length + nPat, level: Math.max(reasons.length ? reasons[0].level : 0, nPat ? 1 : 0) };
   }).sort((a, b) => b.level - a.level || b.signals - a.signals || a.patient.name.localeCompare(b.patient.name, 'es'));
   const LV = [
-    { label: 'En orden', tone: 'success', color: cbColors.emerald700, border: cbColors.zinc200 },
+    { label: 'En orden', tone: 'success', color: cbColors.ok700, border: cbColors.zinc200 },
     { label: 'Revisar', tone: 'warning', color: cbColors.amber700, border: cbColors.amber300 },
     { label: 'Primero', tone: 'error', color: cbColors.red700, border: cbColors.red }
   ];
@@ -3481,7 +3481,7 @@ function AdmSeguimiento({
   const renderMealStatus = (ms, i) => React.createElement("span", {
     key: i,
     style: {
-      color: ms.done ? cbColors.emerald600 : cbColors.zinc400
+      color: ms.done ? cbColors.ok600 : cbColors.zinc400
     }
   }, ms.done ? '✓' : '—', " ", ms.name, ms.done ? '' : ' (sin llenar)');
 
@@ -3550,7 +3550,7 @@ function AdmSeguimiento({
       style: {
         fontSize: 16,
         fontWeight: 800,
-        color: a.pct >= 80 ? cbColors.emerald600 : a.pct >= 50 ? cbColors.amber700 : cbColors.red700
+        color: a.pct >= 80 ? cbColors.ok600 : a.pct >= 50 ? cbColors.amber700 : cbColors.red700
       }
     }, a.pct, "%") : null;
     const row = React.createElement("div", {
@@ -3819,7 +3819,7 @@ function AdmSeguimiento({
     style: {
       marginTop: 12,
       fontSize: 12.5,
-      color: broadcastResult.startsWith('Error') ? cbColors.red700 : cbColors.emerald600
+      color: broadcastResult.startsWith('Error') ? cbColors.red700 : cbColors.ok600
     }
   }, broadcastResult) : null) : null;
 
@@ -4006,7 +4006,7 @@ const BILLING_EVENT_LABEL = {
 };
 const BILLING_EVENT_COLOR = {
   freeze: cbColors.red700,
-  unfreeze: cbColors.emerald600,
+  unfreeze: cbColors.ok600,
   payment: cbColors.amber,
   plan_updated: cbColors.zinc400
 };

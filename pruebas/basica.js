@@ -99,28 +99,54 @@ const pruebas = {
     await p.getByText('Corbella Balance').first().waitFor();
   },
 
-  async 'entrar con código: apagado de fábrica, no revela correos y entra'({ s, ctx }) {
-    const p = await ctx.newPage(), boton = p.getByRole('button', { name: 'Entrar con un código a mi correo' });
-    await p.goto(s.url + '?login=1');
-    await p.getByRole('button', { name: 'Iniciar sesión' }).waitFor();
-    igual(await boton.count(), 0, 'botón sin encender');
-    const pedir = async correo => {
-      await p.goto(s.url + '?login=1&codigo=1');
-      await boton.click();
+  async '¿Olvidaste tu contraseña?: no revela correos, con enlace y con código'({ s, ctx }) {
+    const p = await ctx.newPage(), olvide = p.getByRole('button', { name: '¿Olvidaste tu contraseña?' });
+    const pedir = async (extra, correo, boton) => {
+      await p.goto(s.url + '?login=1&limpio=1' + extra);
+      await olvide.click();
       await p.getByPlaceholder('tu@correo.com').fill(correo);
-      await p.getByRole('button', { name: 'Enviarme el código' }).click();
-      await p.getByPlaceholder('000000').waitFor();
+      await p.getByRole('button', { name: boton }).click();
+      await p.getByText('tiene cuenta').waitFor();
       igual(await p.evaluate(() => __otp.at(-1).options.shouldCreateUser), false, 'no crear cuentas');
       return (await p.locator('.cb-entrada-hoja').innerText()).replace(correo, '').replace(/\d+ s/, '');
     };
-    const sinCuenta = await pedir('nadie@ejemplo.com');
-    igual(await pedir('jorge@ejemplo.com'), sinCuenta, 'se ve igual con y sin cuenta');
+    igual(await pedir('', 'nadie@ejemplo.com', 'Enviarme el correo'), await pedir('', 'jorge@ejemplo.com', 'Enviarme el correo'), 'enlace: se ve igual con y sin cuenta');
+    igual(await p.getByPlaceholder('000000').count(), 0, 'sin código mientras esté apagado');
+    igual(await pedir('&codigo=1', 'nadie@ejemplo.com', 'Enviarme el código'), await pedir('&codigo=1', 'jorge@ejemplo.com', 'Enviarme el código'), 'código: se ve igual con y sin cuenta');
     await p.getByPlaceholder('000000').fill('111111');
     await p.getByRole('button', { name: 'Entrar', exact: true }).click();
     await p.getByText('El código no es correcto o ya venció').waitFor();
     await p.getByPlaceholder('000000').fill('123 456');
     await p.getByRole('button', { name: 'Entrar', exact: true }).click();
     await inicio(p);
+  },
+
+  async 'con el inicio limpio el registro no se ofrece, pero sigue con ?registro=1 y con enlaces vencidos'({ s, ctx }) {
+    const p = await ctx.newPage(), registro = p.getByText('Regístrate aquí');
+    const enviar = async () => {
+      await p.getByPlaceholder('tu@correo.com').fill('nueva@ejemplo.com');
+      await p.getByRole('button', { name: 'Enviarme mi enlace de acceso' }).click();
+      await p.getByText('Revisa tu correo').waitFor();
+      const o = await p.evaluate(() => __otp.at(-1).options);
+      igual(o.shouldCreateUser + ' ' + o.emailRedirectTo.split('?')[1], 'true signup=coached', 'registro con coach');
+    };
+    await p.goto(s.url + '?login=1');
+    await p.getByRole('button', { name: 'Iniciar sesión' }).waitFor();
+    igual(await registro.count(), 2, 'de fábrica, las dos opciones de registro');
+    igual(await p.getByText('¿Olvidaste tu contraseña?').count(), 0, 'de fábrica, sin botón de contraseña olvidada');
+    await p.goto(s.url + '?login=1&limpio=1');
+    await p.getByRole('button', { name: 'Iniciar sesión' }).waitFor();
+    igual(await registro.count(), 0, 'registro a la vista');
+    await p.goto(s.url + '?login=1&limpio=1&registro=1');
+    await p.getByText('coaching personalizado? Regístrate').click();
+    await enviar();
+    await p.goto(s.url + '?login=1&limpio=1&signup=coached#error=access_denied&error_code=otp_expired');
+    await p.getByText('Ese enlace ya venció').waitFor();
+    await enviar();
+    await p.goto('about:blank');
+    await p.goto(s.url + '?login=1&limpio=1#error=access_denied&error_code=otp_expired');
+    await p.getByText('Ese enlace ya venció').waitFor();
+    await p.getByRole('button', { name: 'Enviarme el correo' }).waitFor();
   },
 
   async 'el panel de coach abre'({ s, ctx }) {

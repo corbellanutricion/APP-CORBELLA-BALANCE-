@@ -19,11 +19,15 @@ const CbMarca = React.memo(function CbMarca({
 function LoginScreen({
   onLogin
 }) {
-  const [mode, setMode] = React.useState('login'); // 'login' | 'signup' | 'signup_sent' | 'codigo' | 'codigo_enviado'
-  const [signupIntent, setSignupIntent] = React.useState('self_managed'); // 'self_managed' | 'coached_pending'
+  // Con un enlace vencido se abre directo donde se pide otro: el de registro o invitación conserva
+  // su tipo (?signup=...), y cualquier otro va a "¿Olvidaste tu contraseña?".
+  const vencido = window.CB_ENLACE_VENCIDO;
+  const tipoEnlace = vencido ? new URLSearchParams(window.location.search).get('signup') : null;
+  const [mode, setMode] = React.useState(!vencido ? 'login' : tipoEnlace ? 'signup' : 'codigo'); // 'login' | 'signup' | 'signup_sent' | 'codigo' | 'codigo_enviado'
+  const [signupIntent, setSignupIntent] = React.useState(tipoEnlace === 'coached' ? 'coached_pending' : 'self_managed'); // 'self_managed' | 'coached_pending'
   const [email, setEmail] = React.useState('');
   const [pass, setPass] = React.useState('');
-  const [err, setErr] = React.useState('');
+  const [err, setErr] = React.useState(vencido ? 'Ese enlace ya venció o ya se usó. Pide otro aquí.' : '');
   const [loading, setLoading] = React.useState(false);
   const tryLogin = async () => {
     setErr('');
@@ -130,6 +134,7 @@ function LoginScreen({
       opacity: apagado ? 0.7 : 1
     }
   }, texto);
+  const conCodigo = window.CB_ENTRAR_CON_CODIGO;
   const pantallaCodigo = () => mode === 'codigo' ? React.createElement(React.Fragment, {
     key: "codigo"
   }, React.createElement("p", {
@@ -138,7 +143,7 @@ function LoginScreen({
       fontSize: 15,
       lineHeight: 1.45
     }
-  }, "Te mandamos un código para entrar sin contraseña. Tu contraseña no cambia."), React.createElement(Field, {
+  }, conCodigo ? "Te mandamos un código para entrar sin contraseña. Tu contraseña no cambia." : "Te mandamos un correo con un enlace para entrar sin contraseña. Tu contraseña no cambia."), React.createElement(Field, {
     label: "Correo electrónico"
   }, React.createElement(TextInput, {
     type: "email",
@@ -147,7 +152,7 @@ function LoginScreen({
     placeholder: "tu@correo.com",
     autoComplete: "username",
     onKeyDown: e => e.key === 'Enter' && !loading && pedirCodigo()
-  })), avisoError(), botonAncho(pedirCodigo, loading || espera > 0, loading ? 'Enviando…' : espera > 0 ? `Espera ${espera} s` : 'Enviarme el código')) : React.createElement(React.Fragment, {
+  })), avisoError(), botonAncho(pedirCodigo, loading || espera > 0, loading ? 'Enviando…' : espera > 0 ? `Espera ${espera} s` : conCodigo ? 'Enviarme el código' : 'Enviarme el correo')) : React.createElement(React.Fragment, {
     key: "codigo_enviado"
   }, React.createElement("p", {
     style: {
@@ -156,7 +161,7 @@ function LoginScreen({
       lineHeight: 1.45,
       overflowWrap: 'anywhere'
     }
-  }, "Si ", React.createElement("b", null, email.trim()), " tiene cuenta, el código te llega en un momento. Revisa también tu correo no deseado."), React.createElement(Field, {
+  }, "Si ", React.createElement("b", null, email.trim()), conCodigo ? " tiene cuenta, el código te llega en un momento. Revisa también tu correo no deseado." : " tiene cuenta, te llega un correo en un momento. Ábrelo en este celular y toca el enlace para entrar. Revisa también tu correo no deseado."), conCodigo ? React.createElement(Field, {
     label: "Código"
   }, React.createElement(TextInput, {
     value: codigo,
@@ -170,7 +175,7 @@ function LoginScreen({
       letterSpacing: '0.2em',
       textAlign: 'center'
     }
-  })), avisoError(), botonAncho(entrarConCodigo, loading, loading ? 'Entrando…' : 'Entrar'), React.createElement("button", {
+  })) : null, avisoError(), conCodigo ? botonAncho(entrarConCodigo, loading, loading ? 'Entrando…' : 'Entrar') : null, React.createElement("button", {
     onClick: pedirCodigo,
     disabled: loading || espera > 0,
     style: {
@@ -182,9 +187,9 @@ function LoginScreen({
       fontFamily: 'inherit',
       fontSize: 14,
       fontWeight: 600,
-      color: espera > 0 ? '#56605B' : '#04603F'
+      color: espera > 0 ? '#52525B' : '#18181B'
     }
-  }, espera > 0 ? `Pedir otro en ${espera} s` : 'Pedir otro código'));
+  }, espera > 0 ? `Pedir otro en ${espera} s` : conCodigo ? 'Pedir otro código' : 'Pedir otro correo'));
   if (mode === 'signup_sent') {
     return /*#__PURE__*/React.createElement("div", {
       "data-screen-label": "Registro enviado",
@@ -227,7 +232,7 @@ function LoginScreen({
       flexDirection: 'column',
       alignItems: 'center',
       justifyContent: 'center',
-      background: '#064E3B'
+      background: '#141414'
     }
   }, /*#__PURE__*/React.createElement("div", {
     className: "cb-entrada"
@@ -249,7 +254,7 @@ function LoginScreen({
     }
   }, "Corbella Balance"), /*#__PURE__*/React.createElement("div", {
     style: {
-      color: '#A7F3D0',
+      color: '#C6C6CC',
       fontSize: 15,
       marginTop: 6
     }
@@ -295,21 +300,27 @@ function LoginScreen({
     style: {
       width: '100%',
       justifyContent: 'center',
+      background: cbColors.marca,
       opacity: loading ? 0.7 : 1
     }
-  }, loading ? 'Entrando…' : 'Iniciar sesión')), window.CB_ENTRAR_CON_CODIGO ? /*#__PURE__*/React.createElement(Btn, {
-    size: "lg",
-    variant: "secondary",
+  }, loading ? 'Entrando…' : 'Iniciar sesión')), window.CB_INICIO_LIMPIO || window.CB_ENTRAR_CON_CODIGO ? /*#__PURE__*/React.createElement("button", {
     onClick: () => {
       setMode('codigo');
       setErr('');
     },
     style: {
-      width: '100%',
-      justifyContent: 'center',
-      marginTop: 10
+      display: 'block',
+      margin: '12px auto 0',
+      padding: '10px 14px',
+      background: 'none',
+      border: 'none',
+      color: '#18181B',
+      cursor: 'pointer',
+      fontSize: 15,
+      fontWeight: 600,
+      fontFamily: 'inherit'
     }
-  }, "Entrar con un código a mi correo") : null) : /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement(Field, {
+  }, "¿Olvidaste tu contraseña?") : null) : /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement(Field, {
     label: "Correo electr\xF3nico"
   }, /*#__PURE__*/React.createElement(TextInput, {
     value: email,
@@ -344,9 +355,10 @@ function LoginScreen({
       textAlign: 'center',
       marginTop: 18,
       fontSize: 14,
-      color: '#04603F'
+      color: '#18181B',
+      display: mode === 'login' && !window.CB_REGISTRO_VISIBLE ? 'none' : 'block'
     }
-  }, mode === 'login' ? /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("div", {
+  }, mode === 'login' ? !window.CB_REGISTRO_VISIBLE ? null : /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("div", {
     style: {
       marginBottom: 8
     }
@@ -414,7 +426,7 @@ function LoadingScreen({
     className: "cb-aviso"
   }, tarda ? 'Está tardando más de lo normal. Puedes esperar o intentar de nuevo.' : label || ''), tarda ? /*#__PURE__*/React.createElement("button", {
     onClick: () => window.location.reload(),
-    style: { marginTop: 14, padding: '12px 22px', borderRadius: 12, border: 'none', background: '#047857', color: '#fff', fontSize: 15, fontWeight: 600, fontFamily: 'inherit', cursor: 'pointer' }
+    style: { marginTop: 14, padding: '12px 22px', borderRadius: 12, border: 'none', background: cbColors.marca, color: '#fff', fontSize: 15, fontWeight: 600, fontFamily: 'inherit', cursor: 'pointer' }
   }, "Reintentar") : null);
 }
 // ¿El error de una consulta vino de la SESIÓN (token vencido/inválido) o de la RED?
@@ -469,7 +481,7 @@ class CbErrorBoundary extends React.Component {
         window.location.reload();
       },
       style: {
-        background: '#10B981',
+        background: cbColors.marca,
         color: '#fff',
         border: 'none',
         borderRadius: 12,
@@ -640,7 +652,7 @@ function App() {
       padding: '12px 22px',
       borderRadius: 12,
       border: 'none',
-      background: '#12b57c',
+      background: cbColors.marca,
       color: '#fff',
       fontSize: 15,
       fontWeight: 600
@@ -650,7 +662,7 @@ function App() {
     style: {
       background: 'none',
       border: 'none',
-      color: '#9fe3c8',
+      color: '#C6C6CC',
       textDecoration: 'underline',
       fontSize: 13
     }

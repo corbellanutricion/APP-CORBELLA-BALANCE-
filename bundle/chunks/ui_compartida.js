@@ -1,14 +1,20 @@
 function _extends() { return _extends = Object.assign ? Object.assign.bind() : function (n) { for (var e = 1; e < arguments.length; e++) { var t = arguments[e]; for (var r in t) ({}).hasOwnProperty.call(t, r) && (n[r] = t[r]); } return n; }, _extends.apply(null, arguments); }
 /* CORBELLA BALANCE — UI compartida (componentes + gráficas SVG) */
 
+/* Cómo se reparten los colores de la marca (rojo, negro y blanco):
+   marca = rojo lleno: la C, el botón principal y la pestaña activa. Nunca en letra chica sobre negro.
+   sel = negro: los demás botones y lo seleccionado. Los "emerald" son hoy los negros y grises de acento.
+   ok* = verde: hecho o va bien. red* = alerta, siempre con icono o palabra. */
 const CB_LIGHT_COLORS = {
-  emerald50: '#ECFDF5',
-  emerald100: '#D1FAE5',
-  emerald300: '#6EE7B7',
-  emerald500: '#10B981',
-  emerald600: '#059669',
-  emerald700: '#047857',
-  emerald900: '#064E3B',
+  marca: '#C8102E', sel: '#27272A',
+  ok50: '#ECFDF5', ok100: '#D1FAE5', ok200: '#A7F3D0', ok300: '#6EE7B7', ok500: '#10B981', ok600: '#047857', ok700: '#047857',
+  emerald50: '#F4F4F5',
+  emerald100: '#E4E4E7',
+  emerald300: '#A1A1AA',
+  emerald500: '#27272A',
+  emerald600: '#27272A',
+  emerald700: '#18181B',
+  emerald900: '#18181B',
   violet100: '#EDE9FE',
   violet500: '#8B5CF6',
   violet600: '#7C3AED',
@@ -16,9 +22,9 @@ const CB_LIGHT_COLORS = {
   zinc100: '#F4F4F5',
   zinc200: '#E4E4E7',
   zinc300: '#D4D4D8',
-  zinc400: '#A1A1AA',
-  zinc500: '#71717A',
-  zinc600: '#52525B',
+  zinc400: '#73737B',
+  zinc500: '#606068',
+  zinc600: '#4C4C54',
   zinc700: '#3F3F46',
   zinc900: '#18181B',
   amber: '#F59E0B',
@@ -42,25 +48,27 @@ const CB_LIGHT_COLORS = {
   modalBg: '#fff' // siempre sólido: cardBg es translúcido en Pulso/Constelación
 };
 const CB_DARK_COLORS = {
-  emerald50: '#173C2D',
-  emerald100: '#1F4A38',
-  emerald300: '#4FBE86',
-  emerald500: '#22C98D',
-  emerald600: '#1BA878',
-  emerald700: '#6EE7B7',
-  emerald900: '#0F2A20',
+  marca: '#C8102E', sel: '#55555D', fondo: '#121214', cta: '#29292E',
+  ok50: '#173C2D', ok100: '#1F4A38', ok200: '#2C6B50', ok300: '#4FBE86', ok500: '#22C98D', ok600: '#4ADE9F', ok700: '#6EE7B7',
+  emerald50: '#29292E',
+  emerald100: '#36363C',
+  emerald300: '#8E8E96',
+  emerald500: '#D4D4D8',
+  emerald600: '#E4E4E7',
+  emerald700: '#F1F1F3',
+  emerald900: '#29292E',
   violet100: '#2E2350',
   violet500: '#A78BFA',
   violet600: '#C4B5FD',
-  zinc50: '#15201A',
-  zinc100: '#1C2A23',
-  zinc200: '#26362D',
-  zinc300: '#3A4B42',
-  zinc400: '#6B7D74',
-  zinc500: '#8FA69C',
-  zinc600: '#A9C3B6',
-  zinc700: '#C7DBD1',
-  zinc900: '#F3FBF7',
+  zinc50: '#17171A',
+  zinc100: '#26262A',
+  zinc200: '#333339',
+  zinc300: '#48484F',
+  zinc400: '#96969F',
+  zinc500: '#ACACB4',
+  zinc600: '#BDBDC4',
+  zinc700: '#D6D6DB',
+  zinc900: '#F4F4F5',
   amber: '#F5B942',
   amber100: '#4A3510',
   amber300: '#8A6416',
@@ -75,44 +83,47 @@ const CB_DARK_COLORS = {
   red700: '#FCA5A5',
   violet300: '#5B4B9E',
   orange: '#FB923C',
-  cardBg: '#132720',
+  cardBg: '#1D1D21',
   cardBorder: '1px solid rgba(255,255,255,0.08)',
   cardShadow: 'none',
-  inputBg: '#132720',
-  modalBg: '#132720'
+  inputBg: '#1D1D21',
+  modalBg: '#1D1D21'
 };
 // Identidades visuales opcionales (independientes del tema claro/oscuro) — el
 // paciente las elige en el switch junto al botón de tema. Ambas son de fondo
 // oscuro a propósito: el efecto de brillo que las define no se lee sobre
 // blanco, así que si el paciente tiene modo claro activo simplemente no
 // aplican (ver applyCbStyle) y sigue viendo CB_LIGHT_COLORS de siempre.
+// Pulso: negro cálido, tarjetas de vidrio y un resplandor rojo suave. El acento
+// de letra y gráficas es rosado claro: no se confunde con el rojo de alerta.
 const CB_STYLE_PULSO = {
-  emerald50: '#12261F', emerald100: '#173C2D', emerald300: '#5FE8B4',
-  emerald500: '#2FE8A6', emerald600: '#22B87F', emerald700: '#8FF0C8', emerald900: '#04140F',
-  violet100: '#241A3D', violet500: '#B98CFF', violet600: '#D2B8FF', violet300: '#8A6FE0',
-  zinc50: '#071310', zinc100: '#0E1D18', zinc200: '#16281F', zinc300: '#22392E',
-  zinc400: '#4E6B5D', zinc500: '#7FA096', zinc600: '#9BC0B2', zinc700: '#C4E4D8', zinc900: '#E7F5EF',
-  amber: '#FFB454', amber100: '#3D2A10', amber300: '#C98F2E', amber700: '#FFD199',
-  blue: '#2FE8A6', blue100: '#12261F', blue300: '#22B87F', blue700: '#8FF0C8',
-  red: '#FF6B6B', red100: '#3D1616', red300: '#8A3535', red700: '#FFADAD',
-  orange: '#FFB454',
-  cardBg: 'rgba(18,38,31,.72)', cardBorder: '1px solid rgba(180,255,220,.16)',
-  cardShadow: 'none', inputBg: 'rgba(18,38,31,.6)',
-  modalBg: '#0E1D18'
+  marca: '#C8102E', sel: '#6E2B36', fondo: '#120D0F', cta: 'linear-gradient(135deg, #4A1420 0%, #22151A 78%)',
+  ok50: '#173C2D', ok100: '#1F4A38', ok200: '#2C6B50', ok300: '#4FBE86', ok500: '#22C98D', ok600: '#4ADE9F', ok700: '#6EE7B7',
+  emerald50: '#2C1B20', emerald100: '#3C232A', emerald300: '#B56A76',
+  emerald500: '#F2B3BC', emerald600: '#F2C4CB', emerald700: '#FBDDE1', emerald900: '#2C1B20',
+  zinc50: '#171113', zinc100: '#271D20', zinc200: '#35282C', zinc300: '#4D3B40',
+  zinc400: '#A08F94', zinc500: '#B3A3A8', zinc600: '#C6B8BC', zinc700: '#DDD2D5', zinc900: '#F7F1F2',
+  amber: '#F5B942', amber100: '#4A3510', amber300: '#8A6416', amber700: '#FCD34D',
+  blue: '#60A5FA', blue100: '#1E3A5F', blue300: '#3B6EA8', blue700: '#93C5FD',
+  orange: '#FB923C',
+  cardBg: 'rgba(38,27,31,.78)', cardBorder: '1px solid rgba(255,190,200,.13)',
+  cardShadow: 'none', inputBg: 'rgba(24,17,19,.75)',
+  modalBg: '#1E1619'
 };
+// Constelación: negro puro de noche, líneas finas plateadas y esquinas marcadas.
 const CB_STYLE_CONSTELACION = {
-  emerald50: '#0E2229', emerald100: '#123540', emerald300: '#6FE8DC',
-  emerald500: '#4CE0D4', emerald600: '#33B0A6', emerald700: '#A0F0E8', emerald900: '#03100F',
-  violet100: '#241A3D', violet500: '#B98CFF', violet600: '#D2B8FF', violet300: '#8A6FE0',
-  zinc50: '#060A10', zinc100: '#0D1620', zinc200: '#132433', zinc300: '#1C3444',
-  zinc400: '#4A6674', zinc500: '#6E8E96', zinc600: '#93B4BC', zinc700: '#BFE0E6', zinc900: '#D7F3F1',
-  amber: '#FFB454', amber100: '#3D2A10', amber300: '#C98F2E', amber700: '#FFD199',
-  blue: '#4CE0D4', blue100: '#0E2229', blue300: '#33B0A6', blue700: '#A0F0E8',
-  red: '#FF6B6B', red100: '#3D1616', red300: '#8A3535', red700: '#FFADAD',
-  orange: '#FFB454',
-  cardBg: 'rgba(13,22,32,.72)', cardBorder: '1px solid rgba(76,224,212,.22)',
-  cardShadow: 'none', inputBg: 'rgba(13,22,32,.6)',
-  modalBg: '#0D1620'
+  marca: '#C8102E', sel: '#4B4E57', fondo: '#08080A', cta: '#17181C',
+  ok50: '#173C2D', ok100: '#1F4A38', ok200: '#2C6B50', ok300: '#4FBE86', ok500: '#22C98D', ok600: '#4ADE9F', ok700: '#6EE7B7',
+  emerald50: '#1B1C21', emerald100: '#2A2C33', emerald300: '#8B8F9B',
+  emerald500: '#DCDEE5', emerald600: '#E3E5EA', emerald700: '#F3F4F7', emerald900: '#1B1C21',
+  zinc50: '#0D0E11', zinc100: '#1C1D22', zinc200: '#2A2C32', zinc300: '#43464F',
+  zinc400: '#9295A0', zinc500: '#A7AAB4', zinc600: '#BBBEC7', zinc700: '#D5D7DD', zinc900: '#F4F5F7',
+  amber: '#F5B942', amber100: '#4A3510', amber300: '#8A6416', amber700: '#FCD34D',
+  blue: '#60A5FA', blue100: '#1E3A5F', blue300: '#3B6EA8', blue700: '#93C5FD',
+  orange: '#FB923C',
+  cardBg: 'rgba(18,19,23,.86)', cardBorder: '1px solid rgba(220,224,235,.16)',
+  cardShadow: 'none', inputBg: 'rgba(11,12,15,.8)',
+  modalBg: '#131418'
 };
 const CB_STYLES = { pulso: CB_STYLE_PULSO, constelacion: CB_STYLE_CONSTELACION };
 // Objeto mutable: Card/Btn/inputs y todo lo demás leen cbColors.X en cada render,
@@ -152,7 +163,7 @@ function Btn({
 }) {
   const pal = {
     primary: {
-      background: cbColors.emerald500,
+      background: cbColors.sel,
       color: '#fff',
       border: '1px solid transparent'
     },
@@ -229,7 +240,7 @@ function Badge({
   dot
 }) {
   const pal = {
-    success: [cbColors.emerald100, cbColors.emerald700],
+    success: [cbColors.ok100, cbColors.ok700],
     warning: [cbColors.amber100, cbColors.amber700],
     error: [cbColors.red100, cbColors.red700],
     info: [cbColors.blue100, cbColors.blue700],
@@ -882,7 +893,7 @@ function SelfSignupOnboarding({
       width: 52,
       height: 52,
       borderRadius: 16,
-      background: cbColors.emerald500,
+      background: cbColors.marca,
       color: '#fff',
       display: 'inline-flex',
       alignItems: 'center',
@@ -1133,7 +1144,7 @@ function FillExpedienteGate({
       width: 52,
       height: 52,
       borderRadius: 16,
-      background: cbColors.emerald500,
+      background: cbColors.marca,
       color: '#fff',
       display: 'inline-flex',
       alignItems: 'center',
@@ -1227,8 +1238,8 @@ function PushBell({
     disabled: status === 'denied' || busy,
     style: {
       border: '1px solid ' + cbColors.zinc200,
-      background: status === 'granted' ? cbColors.emerald50 : 'transparent',
-      color: status === 'granted' ? cbColors.emerald700 : cbColors.zinc600,
+      background: status === 'granted' ? cbColors.ok50 : 'transparent',
+      color: status === 'granted' ? cbColors.ok700 : cbColors.zinc600,
       borderRadius: 9999,
       width: 36,
       height: 36,
@@ -1380,7 +1391,7 @@ function Stat({
     style: {
       fontSize: 12,
       fontWeight: 700,
-      color: delta.startsWith('-') ? cbColors.emerald600 : delta.startsWith('+') ? cbColors.red : cbColors.zinc400
+      color: delta.startsWith('-') ? cbColors.ok600 : delta.startsWith('+') ? cbColors.red : cbColors.zinc400
     }
   }, delta) : null), /*#__PURE__*/React.createElement("div", {
     style: {
@@ -1727,7 +1738,7 @@ function LineChart({
     x: pad.l - 7,
     y: Y(t) + 4,
     textAnchor: "end",
-    fontSize: "10.5",
+    fontSize: "13",
     fill: cbColors.zinc400
   }, fmt(t)))), goal != null ? /*#__PURE__*/React.createElement("line", {
     x1: pad.l,
@@ -1747,12 +1758,12 @@ function LineChart({
     stroke: color,
     strokeWidth: "2.5",
     strokeLinecap: "round"
-  }), data.map((d, i) => i % lblEvery === 0 || i === data.length - 1 ? /*#__PURE__*/React.createElement("text", {
+  }), data.map((d, i) => i % lblEvery === 0 && data.length - 1 - i >= lblEvery * 0.7 || i === data.length - 1 ? /*#__PURE__*/React.createElement("text", {
     key: i,
-    x: X(i),
+    x: i === data.length - 1 ? width - 2 : X(i),
     y: height - 7,
-    textAnchor: "middle",
-    fontSize: "10.5",
+    textAnchor: i === data.length - 1 ? "end" : "middle",
+    fontSize: "13",
     fill: cbColors.zinc400
   }, d.x) : null), /*#__PURE__*/React.createElement("circle", {
     cx: X(xs.length - 1),
@@ -1803,7 +1814,7 @@ function BarChart({
     x: pad.l - 7,
     y: Y(t) + 4,
     textAnchor: "end",
-    fontSize: "10.5",
+    fontSize: "13",
     fill: cbColors.zinc400
   }, fmt(t)))), data.map((d, i) => {
     const last = i === data.length - 1;
@@ -1815,19 +1826,19 @@ function BarChart({
       y: Y(d.y),
       height: Math.max(2, height - pad.b - Y(d.y)),
       rx: "5",
-      fill: d.color || (highlightLast && last ? cbColors.violet500 : color),
+      fill: d.color || (highlightLast ? last ? color : cbColors.zinc300 : color),
       opacity: d.dim ? 0.35 : 1
     }), /*#__PURE__*/React.createElement("text", {
       x: pad.l + i * bw + bw / 2,
       y: height - 7,
       textAnchor: "middle",
-      fontSize: "10.5",
+      fontSize: "13",
       fill: cbColors.zinc400
     }, d.x), /*#__PURE__*/React.createElement("text", {
       x: pad.l + i * bw + bw / 2,
       y: Y(d.y) - 5,
       textAnchor: "middle",
-      fontSize: "10",
+      fontSize: "12.5",
       fontWeight: "700",
       fill: cbColors.zinc600
     }, fmt(d.y)));
@@ -1923,7 +1934,7 @@ function RadarChart({
       x: lx,
       y: ly + 4,
       textAnchor: "middle",
-      fontSize: "10.5",
+      fontSize: "13",
       fontWeight: "700",
       fill: cbColors.zinc600
     }, a.label);
@@ -1934,7 +1945,7 @@ function RadarChart({
       x: px,
       y: py - 8,
       textAnchor: "middle",
-      fontSize: "10",
+      fontSize: "12.5",
       fontWeight: "800",
       fill: color
     }, a.value);
@@ -2007,7 +2018,7 @@ function Delta({
   const good = invert ? d < 0 : d > 0;
   return /*#__PURE__*/React.createElement("span", {
     style: {
-      color: good ? cbColors.emerald600 : cbColors.red,
+      color: good ? cbColors.ok600 : cbColors.red,
       fontSize: 12,
       fontWeight: 700
     }
@@ -2160,8 +2171,8 @@ function MicroPanel({
     const pct = t != null && v != null ? Math.round(v / t * 100) : null;
     let valueColor = cbColors.zinc900;
     if (pct != null) {
-      if (isCap) valueColor = pct > 100 ? cbColors.red : cbColors.emerald600;
-      else valueColor = pct >= 100 ? cbColors.emerald600 : pct >= 70 ? (cbColors.amber600 || cbColors.amber700) : cbColors.red;
+      if (isCap) valueColor = pct > 100 ? cbColors.red : cbColors.ok600;
+      else valueColor = pct >= 100 ? cbColors.ok600 : pct >= 70 ? (cbColors.amber600 || cbColors.amber700) : cbColors.red;
     }
     return /*#__PURE__*/React.createElement("div", {
       key: key,
@@ -2266,7 +2277,7 @@ function MicroAlert({
   }));
   if (!deficient.length) {
     return /*#__PURE__*/React.createElement("div", {
-      style: { marginTop: 12, fontSize: 12.5, color: cbColors.emerald600, fontWeight: 600 }
+      style: { marginTop: 12, fontSize: 12.5, color: cbColors.ok600, fontWeight: 600 }
     }, "✅ Cubre las metas de vitaminas y minerales para este cliente");
   }
   deficient.sort((a, b) => a.pct - b.pct);
@@ -2325,7 +2336,7 @@ function MuscleMap({
 }) {
   const ON = '#10B981',
     OFF = '#E4E4E7',
-    ALL = cbColors.emerald300;
+    ALL = '#6EE7B7';
   const full = group === 'Cuerpo completo' || group === 'Pliometría';
   const none = group === 'Balance' || group === 'Movilidad' || group === 'Estiramiento';
   const on = keys => full ? ALL : none ? OFF : keys.includes(group) ? ON : OFF;
