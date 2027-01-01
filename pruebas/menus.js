@@ -77,7 +77,7 @@ const abrirPlan = async p => {
   await p.getByRole('tab', { name: 'Nutrición', exact: true }).first().click();
   await boton(p, '+ Nuevo plan nutricional').waitFor();
   await boton(p, 'Editar').nth(1).click();
-  await boton(p, '+ Opción').first().waitFor();
+  await p.getByTitle('Ajustar este menú').nth(2).waitFor(); // los platillos salen cuando ya cargaron los menús
 };
 // Los platillos de cada comida del plan abierto, como se leen: [['Huevo con jamón', …], …]
 const opciones = p => p.evaluate(() => {
