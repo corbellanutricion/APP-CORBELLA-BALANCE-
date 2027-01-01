@@ -2106,6 +2106,7 @@ function MenusMexicanos({ menus, catalogo, onVolver, onAgregados, onEditarAlimen
     try { localStorage.setItem('cb_menus_mx_quitados', JSON.stringify([...q])); } catch (e) {}
   };
   const agregar = async () => {
+    poner([], true); // se queda escrito lo que eligió: si se corta a la mitad, los que faltan siguen elegidos
     setFalla('');
     setHecho(null);
     setAvance({ van: 0, son: elegidos.length });
@@ -2129,7 +2130,7 @@ function MenusMexicanos({ menus, catalogo, onVolver, onAgregados, onEditarAlimen
   };
   const caja = { border: '1px solid ' + cbColors.zinc200, borderRadius: 14, padding: '12px 16px', fontSize: 13.5, lineHeight: 1.5, marginBottom: 14, background: cbColors.cardBg };
   const cabeza = cbE(PageHead, {
-    title: 'Menús mexicanos', sub: 'Platillos habituales en México, con los alimentos de tu catálogo. Agregarlos no cambia el plan de ningún paciente.',
+    title: 'Menús mexicanos', sub: 'Quita los que no quieras y agrega los demás a tu base. No cambia el plan de nadie. Ojo: la app no tiene botón para borrar un menú.',
     right: cbE(Btn, { variant: 'outline', onClick: onVolver }, cbE(CbIcon, { name: 'volver', size: 16 }), 'Volver a Biblioteca')
   });
   const error = falla ? cbE("div", { role: 'alert', style: { ...caja, border: 'none', background: cbColors.red100, color: cbColors.red700 } }, falla, !mx ? cbE(Btn, { size: 'sm', variant: 'outline', onClick: cargar, style: { marginLeft: 10 } }, 'Reintentar') : null) : null;
@@ -2156,7 +2157,7 @@ function MenusMexicanos({ menus, catalogo, onVolver, onAgregados, onEditarAlimen
 // Siempre a la vista mientras revisa la lista. En el celular va arriba del menú de abajo.
 function PieAgregar({ elegidos, total, avance, onAgregar }) {
   const narrow = useCoachNarrow();
-  return cbE("div", { style: { position: 'sticky', bottom: narrow ? 'calc(64px + env(safe-area-inset-bottom))' : 12, zIndex: 5, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', background: cbColors.cardBg, border: '1px solid ' + cbColors.zinc200, borderRadius: 16, boxShadow: '0 8px 28px rgba(0,0,0,.14)', padding: '12px 16px' } }, avance ? cbE("div", { role: 'status', style: { flex: 1 } }, cbE("div", { style: { fontSize: 13.5, fontWeight: 600, marginBottom: 6 } }, `Agregando ${avance.van} de ${avance.son}. No cierres la app.`), cbE(PBar, { value: avance.van, max: avance.son || 1 })) : cbE(React.Fragment, null, cbE("span", { style: { flex: '1 1 260px', fontSize: 13.5, lineHeight: 1.45, color: cbColors.zinc600 } }, cbE("b", { style: { color: cbColors.zinc900 } }, `${elegidos} de ${total} elegidos.`), ' La app no tiene botón para borrar un menú: quita antes los que no quieras.'), cbE(Btn, { onClick: onAgregar, disabled: !elegidos }, elegidos === 1 ? 'Agregar 1 menú a mi base' : `Agregar ${elegidos} menús a mi base`)));
+  return cbE("div", { style: { position: 'sticky', bottom: narrow ? 'calc(64px + env(safe-area-inset-bottom))' : 12, zIndex: 5, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', background: cbColors.cardBg, border: '1px solid ' + cbColors.zinc200, borderRadius: 16, boxShadow: '0 8px 28px rgba(0,0,0,.14)', padding: '12px 16px' } }, avance ? cbE("div", { role: 'status', style: { flex: 1 } }, cbE("div", { style: { fontSize: 13.5, fontWeight: 600, marginBottom: 6 } }, `Agregando ${avance.van} de ${avance.son}. No cierres la app.`), cbE(PBar, { value: avance.van, max: avance.son || 1 })) : cbE(React.Fragment, null, cbE("b", { style: { fontSize: 13.5 } }, `${elegidos} de ${total} elegidos`), cbE(Btn, { onClick: onAgregar, disabled: !elegidos }, elegidos === 1 ? 'Agregar 1 menú' : `Agregar ${elegidos} menús`)));
 }
 
 /* ── Catálogo: Nutrición (Supabase) ── */
@@ -2187,7 +2188,7 @@ function CbFiltro({ label, value, onChange, options }) {
   return cbE("div", { ref: fila, role: 'group', 'aria-label': label, style: { display: 'flex', gap: 6, flexWrap: narrow ? 'nowrap' : 'wrap', overflowX: narrow ? 'auto' : 'visible', scrollbarWidth: 'none', alignItems: 'center', flexBasis: '100%', minWidth: 0 } }, narrow ? null : cbE("span", { style: { fontSize: 12.5, color: cbColors.zinc500, width: 118 } }, label), options.map(([id, l, cuantos]) => cbE("button", {
     key: id, type: 'button', 'aria-pressed': value === id, onClick: () => onChange(id),
     style: { border: '1px solid ' + (value === id ? cbColors.sel : cbColors.zinc200), background: value === id ? cbColors.sel : cbColors.cardBg, color: value === id ? '#fff' : cbColors.zinc700, borderRadius: 9999, padding: '8px 13px', fontSize: 13, fontWeight: 600, fontFamily: 'inherit', cursor: 'pointer', flexShrink: 0, whiteSpace: 'nowrap' }
-  }, l, cuantos == null ? null : cbE("span", { style: { fontWeight: 500, opacity: .7, marginLeft: 5 } }, cuantos))));
+  }, l, cuantos == null ? null : cbE("span", { style: { fontWeight: 500, opacity: .7 } }, ' ', cuantos))));
 }
 function AdmBiblioteca({ tab, onTabChange, refresh }) {
   const [buscar, setBuscar] = React.useState('');
