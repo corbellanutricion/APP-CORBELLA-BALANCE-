@@ -3142,13 +3142,8 @@ function PlanEditor({
       // Calcular una cantidad sensata según las porciones asignadas a su grupo,
       // en vez de siempre poner 100g fijos sin relación con el objetivo.
       const f = byId[foodId];
-      let qty = 100;
-      if (f && f.portion_g > 0 && hasEqMeal) {
-        const portions = parseFloat(eqOfMeal[f.category]) || 1;
-        qty = Math.max(5, Math.round(f.portion_g * portions / 5) * 5);
-      } else if (f && f.portion_g > 0) {
-        qty = Math.round(f.portion_g / 5) * 5 || f.portion_g; // 1 porción como default razonable
-      }
+      const gramos = f ? cbGramosParaPorciones(f, hasEqMeal && parseFloat(eqOfMeal[f.category]) || 1) || +f.portion_g : 0;
+      const qty = gramos > 0 ? Math.round(gramos / 5) * 5 || Math.round(gramos) || 5 : 100;
       setAdjustOpt({
         ...adjustOpt,
         customItems: [...items, {
