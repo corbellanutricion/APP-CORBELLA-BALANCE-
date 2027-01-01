@@ -2130,7 +2130,7 @@ function MenusMexicanos({ menus, catalogo, onVolver, onAgregados, onEditarAlimen
   };
   const caja = { border: '1px solid ' + cbColors.zinc200, borderRadius: 14, padding: '12px 16px', fontSize: 13.5, lineHeight: 1.5, marginBottom: 14, background: cbColors.cardBg };
   const cabeza = cbE(PageHead, {
-    title: 'Menús mexicanos', sub: 'Quita los que no quieras y agrega los demás a tu base. No cambia el plan de nadie. Ojo: la app no tiene botón para borrar un menú.',
+    title: 'Menús mexicanos', sub: 'Quita los que no quieras: la app no tiene botón para borrar un menú. Agregarlos no cambia el plan de nadie.',
     right: cbE(Btn, { variant: 'outline', onClick: onVolver }, cbE(CbIcon, { name: 'volver', size: 16 }), 'Volver a Biblioteca')
   });
   const error = falla ? cbE("div", { role: 'alert', style: { ...caja, border: 'none', background: cbColors.red100, color: cbColors.red700 } }, falla, !mx ? cbE(Btn, { size: 'sm', variant: 'outline', onClick: cargar, style: { marginLeft: 10 } }, 'Reintentar') : null) : null;
