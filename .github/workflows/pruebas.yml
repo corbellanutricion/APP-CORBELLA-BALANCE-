@@ -45,6 +45,8 @@ jobs:
         run: node pruebas/dosificacion.js
       - name: Lo que el cliente quiere trabajar llega a las prioridades y el expediente no pierde nada
         run: node pruebas/musculos-expediente.js
+      - name: Recomienda movimientos que no se repiten en la semana
+        run: node pruebas/movimientos.js
       - name: Abrir la app y probarla
         run: |
           APP="index.html sw.js supabase.js manifest.json bundle"

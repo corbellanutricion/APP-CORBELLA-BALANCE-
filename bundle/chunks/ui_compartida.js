@@ -3316,16 +3316,17 @@ const EJ_PORCION = {}; // id -> [{ musculo, porcion, respaldo }]
 PORCIONES.forEach(([musculo, porcion, ids, respaldo]) => rangoIds(ids).forEach(id => { (EJ_PORCION[id] = EJ_PORCION[id] || []).push({ musculo, porcion, respaldo }); }));
 
 /* Patrón de movimiento de cada ejercicio (PROPUESTA, la corrige Azael). En una misma sesión no se
-   propone dos veces el mismo: abducción en máquina y en polea, o sentadilla Smith y hack, son lo mismo. */
+   propone dos veces el mismo: abducción en máquina y en polea, o sentadilla Smith y hack, son lo mismo.
+   Dentro de cada movimiento van en el orden en que se proponen: primero los más usados. */
 const PATRONES = {
-  'Sentadilla': '1-7,20', 'Zancada o subida al banco': '8,10-16,21,25,26,37,38', 'Prensa': '9,17', 'Bisagra de cadera': '18,19,33,50-59,137',
-  'Extensión de rodilla': '22-24', 'Empuje de cadera': '27-32', 'Abducción de cadera': '34,35,39-41', 'Patada de glúteo': '36,42',
-  'Curl femoral acostado o de pie': '43-45,48,49', 'Curl femoral sentado': '46,47', 'Talones de pie': '61-66', 'Talones sentado': '60', 'Aducción de cadera': '67-70',
-  'Press horizontal': '71,75,76,81-84,86-88', 'Press inclinado': '72-74,85,92', 'Aperturas de pecho': '77-80', 'Fondos': '90,91',
-  'Press vertical': '93-97,102', 'Elevación frontal': '98-101,103', 'Elevación lateral': '104-109', 'Jalón al mentón': '112', 'Apertura posterior': '110,111,113-117',
-  'Jalón o dominada': '118-120,127-130', 'Remo': '121-126,131-134,138,139,143-145', 'Pull over': '135,136', 'Encogimiento de hombros': '140-142',
-  'Curl de bíceps': '146,147,149,151,159,161', 'Curl martillo o prono': '148,150,152,160', 'Curl predicador': '154-158,164', 'Curl con brazo atrás': '153,162,163',
-  'Extensión sobre la cabeza': '168,169,173,176', 'Extensión acostado': '165-167', 'Extensión en polea': '172,174', 'Press cerrado': '170,171,175',
+  'Sentadilla': '1-3,7,5,4,20,6', 'Zancada o subida al banco': '10,13,15,12,26,11,16,14,38,37,25,21,8', 'Prensa': '9,17', 'Bisagra de cadera': '52,55,57,53,54,56,58,59,50,51,18,19,33,137',
+  'Extensión de rodilla': '22-24', 'Empuje de cadera': '31,30,32,27-29', 'Abducción de cadera': '34,35,39-41', 'Patada de glúteo': '36,42',
+  'Curl femoral acostado o de pie': '44,45,48,49,43', 'Curl femoral sentado': '46,47', 'Talones de pie': '61-66', 'Talones sentado': '60', 'Aducción de cadera': '67-70',
+  'Press horizontal': '71,76,75,81,82,87,84,83,86,88', 'Press inclinado': '72,74,73,85,92', 'Aperturas de pecho': '77-80', 'Fondos': '90,91',
+  'Press vertical': '93-97,102', 'Elevación frontal': '100,99,103,101,98', 'Elevación lateral': '105-109,104', 'Jalón al mentón': '112', 'Apertura posterior': '110,111,113-117',
+  'Jalón o dominada': '127,129,128,130,118-120', 'Remo': '121-126,131-134,138,139,143-145', 'Pull over': '135,136', 'Encogimiento de hombros': '140-142',
+  'Curl de bíceps': '146,147,149,151,159,161', 'Curl martillo o prono': '150,152,160,148', 'Curl predicador': '154-158,164', 'Curl con brazo atrás': '162,163,153',
+  'Extensión sobre la cabeza': '168,169,173,176', 'Extensión acostado': '165-167', 'Extensión en polea': '172,174', 'Press cerrado': '175,170,171',
   'Crunch': '177-179,181,182', 'Oblicuos': '186,187,191', 'Elevación de piernas': '180,185', 'Plancha o rueda': '183,184,188-190'
 };
 const EJ_PATRON = {};
@@ -3350,7 +3351,7 @@ const patronDe = x => {
 };
 // Saltos, lanzamientos y levantamientos de potencia: nunca se proponen para sumar series de hipertrofia
 const PILAR_POTENCIA = ['pliometria', 'balisticos', 'potencia', 'velocidad', 'agilidad'];
-const esPotencia = x => PILAR_POTENCIA.includes(x.pillar) || /salto|saltar|explosiv|pliom|lanzamiento|aterrizaje|cargada|arranque|envi[oó]n/i.test(x.name || '');
+const esPotencia = x => PILAR_POTENCIA.includes(x.pillar) || /salto|saltar|explosiv|pliom|lanzamiento|aterrizaje|\bcargada|arranque|envi[oó]n/i.test(x.name || ''); // \b: "recargada en el rack" no es una cargada
 
 /* Piezas de cada músculo: movimientos distintos que se complementan en la semana. Criterio práctico tomado del
    material de Azael, no un mínimo probado. El generador prefiere completar piezas y el panel dice cuáles faltan. */
