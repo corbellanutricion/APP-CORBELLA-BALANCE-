@@ -803,16 +803,17 @@
         return error ? [] : (data || []);
       },
       async listFoodsWithPortions(category) {
-        // Mismo tope de 1000 filas de PostgREST que listFoods() -- categorías
-        // grandes tras la importación USDA (proteína: 3,046; carbohidrato: 1,133;
-        // otro: 1,077) ya lo pasaban de largo. Se pagina para traer todas.
+        // Solo los capturados por el coach. En los importados de USDA, portion_g es el peso de la
+        // medida casera (1 taza, 3 onzas…), no el de 1 equivalente: "8 × taza" de arroz cocido eran
+        // como 24 porciones. Siguen en la base y en el catálogo del coach; la lista del paciente no
+        // los enseña mientras no tengan su porción corregida.
         const pageSize = 1000;
         let all = [];
         let from = 0;
         while (true) {
           let q = window.CB_SUPA.from('foods')
             .select('id, name, kcal, protein, carbs, fat, portion_g, category, base_unit, household_measure, household_measure_g')
-            .not('portion_g', 'is', null).order('name').order('id').range(from, from + pageSize - 1);
+            .is('usda_fdc_id', null).not('portion_g', 'is', null).order('name').order('id').range(from, from + pageSize - 1);
           if (category) q = q.eq('category', category);
           const { data, error } = await q;
           if (error) return all.length ? all : [];

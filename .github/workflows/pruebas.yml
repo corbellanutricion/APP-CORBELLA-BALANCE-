@@ -29,6 +29,8 @@ jobs:
         run: node pruebas/sesion.js
       - name: El catálogo de alimentos nunca se queda cargando
         run: node pruebas/catalogo.js
+      - name: Los equivalentes del paciente salen con su porción correcta
+        run: node pruebas/equivalentes.js
       - name: Abrir la app y probarla
         run: |
           APP="index.html sw.js supabase.js manifest.json bundle"
