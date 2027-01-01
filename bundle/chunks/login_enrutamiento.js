@@ -254,7 +254,7 @@ function LoginScreen({
     }
   }, "Corbella Balance"), /*#__PURE__*/React.createElement("div", {
     style: {
-      color: '#A7F3D0',
+      color: '#C6C6CC',
       fontSize: 15,
       marginTop: 6
     }
@@ -300,6 +300,7 @@ function LoginScreen({
     style: {
       width: '100%',
       justifyContent: 'center',
+      background: cbColors.marca,
       opacity: loading ? 0.7 : 1
     }
   }, loading ? 'Entrando…' : 'Iniciar sesión')), /*#__PURE__*/React.createElement("button", {
