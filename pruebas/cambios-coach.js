@@ -8,8 +8,8 @@ const igual = (a, b, que) => { if (JSON.stringify(a) !== JSON.stringify(b)) thro
 // Verduras, camarón y seis menús más. El plan de Mariana (p1): jitomate en 4 platillos, pepino en 1.
 const preparar = (p, dieteticos) => p.evaluate(dieteticos => {
   const f = (id, name, category, kcal, protein, carbs, fat, portion_g, mas) => __T.foods.push({ id, name, category, kcal, protein, carbs, fat, base_unit: 'g', portion_g, household_measure: null, household_measure_g: null, usda_fdc_id: null, ...mas });
-  f('v1', 'Jitomate (tomate Rojo)', 'verdura', 18, .9, 3.9, .2, 110); f('v2', 'Pepino', 'verdura', 16, .7, 3.6, .1, 110); f('v3', 'Calabacita (zucchini)', 'verdura', 17, 1.2, 3.1, .3, 90); f('v4', 'Zanahoria', 'verdura', 41, .9, 9.6, .2, 40);
-  f('v5', 'Ajo', 'verdura', 149, 6.4, 33, .5, 12); f('q1', 'Atún en Agua', 'proteina', 116, 26, 0, 1, 30); f('q2', 'Camarón Crudo', 'proteina', 99, 24, 0, .3, 40); f('q3', 'Carnitas', 'proteina', 280, 24, 0, 20, 20);
+  f('v1', 'Jitomate (tomate Rojo)', 'verdura', 18, .9, 3.9, .2, 110); f('v2', 'Pepino', 'verdura', 16, .7, 3.6, .1, 110); f('v3', 'Calabacita (zucchini)', 'verdura', 17, 1.2, 3.1, .3, 90, { household_measure: '1 pieza', household_measure_g: 90 }); f('v4', 'Zanahoria', 'verdura', 41, .9, 9.6, .2, 40);
+  f('v5', 'Ajo', 'verdura', 149, 6.4, 33, .5, 12); f('q1', 'Atún en Agua', 'proteina', 116, 26, 0, 1, 30); f('q2', 'Camarón Crudo', 'proteina', 99, 24, 0, .3, 40, { household_measure: '1 taza', household_measure_g: 40 }); f('q3', 'Carnitas', 'proteina', 280, 24, 0, 20, 20);
   f('usda1', 'Jitomates, rojos, maduros, crudos', 'verdura', 18, .9, 3.9, .2, 180, { household_measure: 'taza', household_measure_g: 180, usda_fdc_id: 1 });
   const m = (id, name, slot, items) => { __T.menus.push({ id, name, slot, image_url: null, dish_type: null }); items.forEach(([food_id, qty], j) => __T.menu_items.push({ id: id + j, menu_id: id, food_id, qty, sort: j })); };
   m('n1', 'Ensalada de Atún con Jitomate', 'Cena', [['q1', 100], ['v1', 60], ['v2', 50], ['f4', 30]]); m('n2', 'Pollo con Arroz, Jitomate y Aguacate', 'Comida', [['f0', 120], ['f2', 150], ['v1', 100], ['f4', 50]]);
@@ -52,11 +52,11 @@ const pruebas = {
     igual(await p.evaluate(() => ['', 'Ninguno', 'N/A', 'como de todo', 'las verduras en general'].map(t => cbEvitar('', t).hayGustos)), [false, false, false, false, true], 'cuándo hay algo que avisar');
   },
 
-  async 'cuánto poner del nuevo: mismas porciones; en verdura, mismos gramos'(abrir) {
+  async 'cuánto poner del nuevo: las mismas porciones, también en verdura'(abrir) {
     const p = await abrir('#/clientes/p1/seguimiento');
     const r = await p.evaluate(() => { const f = id => __T.foods.find(x => x.id === id), g = (de, n, por) => cbGramosDeCambio(f(de), n, f(por));
-      return { jitomatePorZanahoria: g('v1', 60, 'v4'), jitomatePorAjo: g('v1', 60, 'v5'), atunPorCamaron: g('q1', 90, 'q2'), jitomatePorAguacate: g('v1', 60, 'f4'), arrozPorTortilla: g('f2', 120, 'f3') }; });
-    igual(r, { jitomatePorZanahoria: 60, jitomatePorAjo: 7, atunPorCamaron: 120, jitomatePorAguacate: 30, arrozPorTortilla: 120 }, 'gramos');
+      return { jitomatePorZanahoria: g('v1', 50, 'v4'), zanahoriaPorJitomate: g('v4', 50, 'v1'), jitomatePorAjo: g('v1', 60, 'v5'), jitomatePorImportado: g('v1', 110, 'usda1'), jitomatePorUnoSinPorcion: cbGramosDeCambio(f('v1'), 50, { ...f('f5'), portion_g: null }), atunPorCamaron: g('q1', 90, 'q2'), jitomatePorAguacate: g('v1', 60, 'f4'), arrozPorTortilla: g('f2', 120, 'f3') }; });
+    igual(r, { jitomatePorZanahoria: 20, zanahoriaPorJitomate: 140, jitomatePorAjo: 7, jitomatePorImportado: 105, jitomatePorUnoSinPorcion: 55, atunPorCamaron: 120, jitomatePorAguacate: 30, arrozPorTortilla: 120 }, 'gramos');
   },
 
   async 'el nombre del platillo cambia solo cuando lo dice completo'(abrir) {
@@ -74,17 +74,18 @@ const pruebas = {
     await p.getByText('No le gusta, según su expediente:').waitFor();
     igual((await platillos(p))['Huevos a la Mexicana'], ['Huevo 100 g', '! Jitomate 50 g', 'Tortilla de maíz 60 g'], 'ingredientes a la vista');
     await p.getByRole('button', { name: 'Cambiar Jitomate en 4 platillos' }).click();
+    igual((await sugeridos(p)).filter(t => /^(Cala|Zana)/.test(t)).sort(), ['Calabacita (zucchini) | ½ a 1¾ piezas | 40 a 165 g', 'Zanahoria | 20 a 75 g'], 'medida casera, si la tiene, y gramos');
     await elegir(p, /^Calabacita/);
     await p.getByText('Cambié Jitomate por Calabacita en 4 platillos. Falta guardar el plan.').waitFor();
     await p.getByText('Ningún platillo de este plan lo lleva').waitFor();
     const ahora = await platillos(p);
     igual(Object.values(ahora).flat().filter(t => /Jitomate/.test(t)), [], 'ya nadie lleva jitomate');
-    igual(ahora['Ensalada de Atún con Calabacita · personalizado'], ['Atún en Agua 90 g', 'Calabacita 60 g', 'Pepino 50 g', 'Nopales 15 g'], 'lo demás del platillo queda igual');
+    igual(ahora['Ensalada de Atún con Calabacita · personalizado'], ['Atún en Agua 90 g', 'Calabacita 50 g', 'Pepino 50 g', 'Nopales 15 g'], 'lo demás del platillo queda igual');
     await p.getByRole('button', { name: 'Guardar y activar' }).click();
     await p.getByRole('button', { name: '+ Nuevo plan nutricional' }).waitFor();
-    igual(await guardado(p, 'n1'), { scale: 1, items: [{ foodId: 'q1', qty: 90, customName: 'Ensalada de Atún con Calabacita' }, { foodId: 'v3', qty: 60 }, { foodId: 'v2', qty: 50 }, { foodId: 'f5', qty: 15 }] }, 'platillo que ya estaba ajustado');
-    igual(await guardado(p, 'n2'), { scale: 1, items: [{ foodId: 'f0', qty: 130, customName: 'Pollo con Arroz, Calabacita y Aguacate' }, { foodId: 'f2', qty: 165 }, { foodId: 'v3', qty: 110 }, { foodId: 'f4', qty: 55 }] }, 'platillo con escala');
-    igual(await guardado(p, 'n3'), { scale: 1, items: [{ foodId: 'f1', qty: 100 }, { foodId: 'v3', qty: 50 }, { foodId: 'f3', qty: 60 }] }, 'nombre que no lo dice');
+    igual(await guardado(p, 'n1'), { scale: 1, items: [{ foodId: 'q1', qty: 90, customName: 'Ensalada de Atún con Calabacita' }, { foodId: 'v3', qty: 50 }, { foodId: 'v2', qty: 50 }, { foodId: 'f5', qty: 15 }] }, 'platillo que ya estaba ajustado');
+    igual(await guardado(p, 'n2'), { scale: 1, items: [{ foodId: 'f0', qty: 130, customName: 'Pollo con Arroz, Calabacita y Aguacate' }, { foodId: 'f2', qty: 165 }, { foodId: 'v3', qty: 90 }, { foodId: 'f4', qty: 55 }] }, 'platillo con escala');
+    igual(await guardado(p, 'n3'), { scale: 1, items: [{ foodId: 'f1', qty: 100 }, { foodId: 'v3', qty: 40 }, { foodId: 'f3', qty: 60 }] }, 'nombre que no lo dice');
     igual(await guardado(p, 'n4'), { scale: 1, items: null }, 'platillo que no lo lleva');
     igual(await p.evaluate(() => __T.menu_items.filter(i => i.food_id === 'v1').length), 4, 'los menús del catálogo no cambian');
   },
@@ -120,12 +121,12 @@ const pruebas = {
     await buscar.fill('pepi');
     igual(await sugeridos(p), ['Pepino | No le gusta | 50 g'], 'pepino buscado');
     await buscar.fill('cama');
-    igual(await sugeridos(p), ['Camarón Crudo | Alergia · Proteína | 25 g'], 'camarón buscado');
+    igual(await sugeridos(p), ['Camarón Crudo | Alergia · Proteína | ⅔ taza | 25 g'], 'camarón buscado');
     await buscar.fill('jito'); // el importado de USDA también se encuentra
-    igual(await sugeridos(p), ['Jitomates, rojos, maduros, crudos | ¼ taza | 50 g'], 'importado');
+    igual(await sugeridos(p), ['Jitomates, rojos, maduros, crudos | ¼ taza | 45 g'], 'importado');
     await buscar.fill('zzz'); await ventana(p).getByText('No encontré "zzz"').waitFor();
     await buscar.fill('zana'); await p.keyboard.press('Enter');
-    igual((await platillos(p))['Huevos a la Mexicana · personalizado'], ['Huevo 100 g', 'Zanahoria 50 g', 'Tortilla de maíz 60 g'], 'Enter elige el primero');
+    igual((await platillos(p))['Huevos a la Mexicana · personalizado'], ['Huevo 100 g', 'Zanahoria 20 g', 'Tortilla de maíz 60 g'], 'Enter elige el primero');
     await p.getByRole('button', { name: 'Huevo 100 g' }).click(); await p.keyboard.press('Escape');
     igual(await p.getByText('Cambiar Huevo', { exact: false }).count(), 0, 'Escape cierra');
   },
@@ -172,6 +173,7 @@ const pruebas = {
     const aviso = p.getByRole('status').filter({ hasText: 'Alergias o intolerancias' });
     await aviso.getByText('• Cena · Opción 3 "Tacos de Camarón": Camarón Crudo').waitFor();
     await aviso.getByRole('button', { name: 'Cambiar Camarón en 1 platillo' }).click();
+    await ventana(p).getByText('Tacos de Camarón, lleva 3 tazas, 120 g.').waitFor();
     await elegir(p, /^Atún/);
     await p.waitForFunction(() => !/Tacos de Camarón/.test(document.body.innerText));
     await aviso.getByRole('button', { name: 'Cambiar Huevo en 2 platillos' }).click();
@@ -194,7 +196,7 @@ const pruebas = {
     igual((await p.locator('option').allInnerTexts()).filter(t => /no le gusta/.test(t)), [], 'el aguacate ya está puesto');
     p.once('dialog', d => d.accept());
     await p.getByText('Aplicar a esta comida').click();
-    igual((await platillos(p))['Pollo con Arroz, Zanahoria y Aguacate · personalizado'], ['Pechuga de pollo 130 g', 'Arroz 165 g', 'Zanahoria 110 g', '! Aguacate 55 g'], 'aplicado');
+    igual((await platillos(p))['Pollo con Arroz, Zanahoria y Aguacate · personalizado'], ['Pechuga de pollo 130 g', 'Arroz 165 g', 'Zanahoria 40 g', '! Aguacate 55 g'], 'aplicado');
   },
 
   async 'al generar menús, lo que no va con la persona queda al final'(abrir) {
