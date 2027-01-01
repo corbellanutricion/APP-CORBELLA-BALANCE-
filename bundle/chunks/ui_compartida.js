@@ -1595,6 +1595,7 @@ function Modal({
       padding: '14px 24px',
       borderTop: '1px solid ' + cbColors.zinc100,
       display: 'flex',
+      flexWrap: 'wrap', // en el celular, con tres botones, el primero se salía de la ventana
       justifyContent: 'flex-end',
       gap: 10
     }
@@ -3168,3 +3169,20 @@ const avisosTecnica = ({ technique, fase, nivel, exerciseId, load }) => {
     load && !t.cargas.includes(load) ? 'Va mejor con carga ' + t.cargas.join(' o ') + '.' : ''
   ].filter(Boolean);
 };
+
+/* ── Perfil del cliente: qué secciones especiales se VEN ──
+   Es la modalidad de su programa, que el coach ya elige al crearlo. Solo muestra u oculta: nunca borra
+   ni cambia un dato. Una sección se ve si el perfil la incluye, si ya tiene datos o si el coach la
+   encendió para esa persona. La base (peso, repeticiones, RIR, RPE, minutos, cuestionario, check-in,
+   dolencias, tonelaje) es de todos y no pasa por aquí. */
+const CB_PERFILES = {
+  hipertrofia: { nombre: 'Hipertrofia y salud', que: 'Series por músculo, carga, RIR y RPE.', extras: [] },
+  hibrido: { nombre: 'Híbrido', que: 'Lo de hipertrofia, más preparación física, velocidad de barra, pruebas y competencias.', extras: ['pruebas', 'competencias', 'velocidad'] },
+  rendimiento: { nombre: 'Alto rendimiento', que: 'Preparación física todos los días, con todo lo anterior y el perfil del atleta.', extras: ['pruebas', 'competencias', 'velocidad', 'atleta'] }
+};
+const cbPerfil = goal => CB_PERFILES[goal] || CB_PERFILES.hipertrofia;
+const cbPerfilIncluye = (goal, extra) => cbPerfil(goal).extras.includes(extra);
+// Días con modelo de rendimiento (pilar y rol): todos en alto rendimiento; en híbrido, solo los de preparación física.
+const cbDiaRendimiento = (program, day) => program.goal === 'rendimiento' || (program.goal === 'hibrido' && !!day && day.sessionType === 'preparacion_fisica');
+// ¿Tiene al menos un dato guardado? Si no se puede saber (sin señal), contesta que sí: en duda no se esconde nada.
+const cbTieneDatos = (tabla, patientId) => Promise.resolve(window.CB_SUPA.from(tabla).select('patient_id').eq('patient_id', patientId).limit(1)).then(({ data, error }) => !!error || !!(data && data.length)).catch(() => true);
