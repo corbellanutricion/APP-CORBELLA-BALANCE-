@@ -1275,7 +1275,7 @@ function MenuBuilder({
     fat: 0
   });
 
-  // ── Porciones por grupo de los alimentos del menú (exacto: qty / portion_g) ──
+  // ── Porciones por grupo de los alimentos del menú (gramos entre lo que pesa 1 equivalente) ──
   const EQ_LABELS = {
     carbohidrato: ['Carbohidrato', cbColors.amber700],
     proteina: ['Proteína', '#2563EB'],
@@ -1289,8 +1289,9 @@ function MenuBuilder({
   const groupPortions = {};
   m.items.forEach(it => {
     const f = CB.byId(safefoods, it.foodId);
-    if (f && f.portion_g && f.category && EQ_LABELS[f.category]) {
-      groupPortions[f.category] = (groupPortions[f.category] || 0) + (parseFloat(it.qty) || 0) / f.portion_g;
+    const uno = cbGramosEquivalente(f);
+    if (uno && EQ_LABELS[f.category]) {
+      groupPortions[f.category] = (groupPortions[f.category] || 0) + (parseFloat(it.qty) || 0) / uno;
     }
   });
   const targetEq = planEq ? planEq[m.slot] || null : null;
@@ -1993,7 +1994,7 @@ function AdmCatalogNutricion({
     if (!foodForm.name || !foodForm.name.trim()) return setErr('Falta el nombre');
     setErr('');
     setBusy(true);
-    const res = await window.CBS.saveFood(foodForm);
+    const res = await window.CBS.saveFood(cbImportadoPorGuardar(foodForm, CB.byId(foods || [], foodForm.id)));
     setBusy(false);
     if (res.error) {
       setErr(res.error);
@@ -2310,7 +2311,8 @@ function AdmCatalogNutricion({
   }, /*#__PURE__*/React.createElement(Btn, {
     size: "sm",
     variant: "ghost",
-    onClick: () => setFoodForm(f)
+    // Importado sin corregir: la porción sale vacía, porque lo guardado es el peso de su medida, no 1 porción
+    onClick: () => setFoodForm(cbPorcionSinCorregir(f) && cbGramosEquivalente(f) ? { ...f, portion_g: '', porcionCalculada: cbRedondearG(cbGramosEquivalente(f)) } : f)
   }, "Editar")))), !foodsFiltered.length ? /*#__PURE__*/React.createElement("tr", null, /*#__PURE__*/React.createElement("td", {
     colSpan: 9,
     style: {
@@ -2398,6 +2400,7 @@ function AdmCatalogNutricion({
     }
   }, /*#__PURE__*/React.createElement(NumInput, {
     value: foodForm.portion_g ?? '',
+    placeholder: foodForm.porcionCalculada,
     onChange: e => setFoodForm({
       ...foodForm,
       portion_g: e.target.value
@@ -2410,7 +2413,7 @@ function AdmCatalogNutricion({
       fontSize: 12,
       color: cbColors.zinc400
     }
-  }, "gramos que equivalen a 1 porci\xF3n del grupo (para intercambios)")))), /*#__PURE__*/React.createElement(MicroPanel, {
+  }, foodForm.porcionCalculada ? `Viene de USDA: la app usa ${foodForm.porcionCalculada} g. Escribe otro número solo si quieres cambiarlo.` : "gramos que equivalen a 1 porci\xF3n del grupo (para intercambios)")))), /*#__PURE__*/React.createElement(MicroPanel, {
     micros: foodForm.micros,
     title: "Micronutrientes (por 100 g)"
   }), err ? /*#__PURE__*/React.createElement("div", {

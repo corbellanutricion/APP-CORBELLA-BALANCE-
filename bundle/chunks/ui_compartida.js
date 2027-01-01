@@ -2698,64 +2698,143 @@ function DishIcon({
   }, dt.emoji));
 }
 
-// Traduce gramos a medida casera (ej. "150g" -> "3 tortillas") cuando el alimento la tiene.
-// Multiplica el número que YA trae la medida (sea entero o fracción) directamente en el resultado
-// final, en vez de anteponer un "N ×" aparte — así "3 × ⅓ taza" se ve como "1 taza", no como una fracción compuesta.
-//
-// IMPORTANTE: usa household_measure_g (peso REAL del objeto — ej. 1 lata de atún ≈ 100g) y NO
-// portion_g (que representa 1 "equivalente" nutricional, ej. 30g de atún = 1 equivalente SMAE).
-// Antes esta función usaba portion_g para ambas cosas, lo que hacía que 175g de atún se mostraran
-// como "≈6 latas" (175÷30) en vez de "≈1¾ latas" (175÷100) — matemáticamente cierto pero absurdo
-// para el paciente. Si un alimento todavía no tiene household_measure_g cargado, cae de vuelta a
-// portion_g para no dejar de mostrar nada (mejor una medida aproximada que ninguna).
-function foodMeasureText(food, qty) {
-  const baseG = food && food.household_measure_g > 0 ? food.household_measure_g : food && food.portion_g;
-  if (!food || !food.household_measure || !baseG || baseG <= 0) return null;
-  const raw = (parseFloat(qty) || 0) / baseG;
-  const roundNice = v => v < 5 ? Math.round(v * 4) / 4 : Math.round(v * 2) / 2; // cuartos si es poco, medios si es mucho
-  const fmt = n => {
-    const whole = Math.floor(n);
-    const frac = Math.round((n - whole) * 4) / 4;
-    const fracStr = {
-      0.25: '¼',
-      0.5: '½',
-      0.75: '¾'
-    }[frac] || '';
-    return whole === 0 ? fracStr || '0' : String(whole) + fracStr;
-  };
-  const pluralize = phrase => phrase.split(' ').map(w => /[aeiouáéíóú]$/i.test(w) ? w + 's' : w // vocal final -> +s (pieza->piezas, pequeña->pequeñas); consonante se deja igual (más seguro que adivinar mal)
-  ).join(' ');
-  // El primer "token" de la medida puede ser un número (3), una fracción (⅓, ½) o ambos (1½)
-  const GLYPH = {
-    '¼': 0.25,
-    '½': 0.5,
-    '¾': 0.75,
-    '⅓': 1 / 3,
-    '⅔': 2 / 3,
-    '⅛': 0.125,
-    '⅜': 0.375,
-    '⅝': 0.625,
-    '⅞': 0.875
-  };
-  const parseToken = tok => {
-    if (/^\d+$/.test(tok)) return parseInt(tok, 10);
-    const gm = tok.match(/^(\d+)?([¼½¾⅓⅔⅛⅜⅝⅞])$/);
-    if (gm) return (gm[1] ? parseInt(gm[1], 10) : 0) + GLYPH[gm[2]];
-    return null;
-  };
-  const m = food.household_measure.match(/^(\S+)\s+(.+)$/);
-  const baseCount = m ? parseToken(m[1]) : null;
-  if (m && baseCount != null) {
-    const combined = roundNice(baseCount * raw);
-    if (combined <= 0) return null;
-    const noun = combined <= 1 ? m[2] : pluralize(m[2]);
-    return fmt(combined) + ' ' + noun;
+/* ── Porción equivalente ──
+   En los alimentos importados de USDA, portion_g es lo que pesa su medida casera (1 taza de arroz = 158 g), no 1
+   equivalente (53 g). Para esos, 1 equivalente se calcula con el macro principal de su grupo. En los que capturó el
+   coach, y en un importado al que él ya le cambió la porción, se respeta lo que escribió. */
+const CB_EQ = { // macro principal del grupo, gramos de ese macro y kcal en 1 equivalente
+  carbohidrato: ['carbs', 15, 70],
+  proteina: ['protein', 7, 55],
+  lacteo: ['protein', 9, 95],
+  grasa: ['fat', 5, 45],
+  verdura: ['carbs', 4, 25],
+  fruta: ['carbs', 15, 60],
+  azucar: ['carbs', 10, 40]
+};
+const cbSinAcentos = t => String(t || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+const cbEsImportado = f => /^usda\d/.test(f && f.id || '');
+// Un importado que el coach no ha corregido tiene el mismo número en las dos columnas (así lo dejó la importación).
+function cbPorcionSinCorregir(f) {
+  const porcion = +f.portion_g || 0, medida = +f.household_measure_g || 0;
+  return cbEsImportado(f) && !(porcion > 0 && medida > 0 && Math.abs(porcion - medida) > 0.005);
+}
+// Gramos de 1 equivalente, sin redondear. null = no se puede saber.
+function cbGramosEquivalente(f) {
+  if (!f) return null;
+  const medida = +f.household_measure_g || 0;
+  if (!cbPorcionSinCorregir(f)) return +f.portion_g || null;
+  const eq = CB_EQ[cbSinAcentos(f.category)];
+  const macro = eq ? +f[eq[0]] || 0 : 0;
+  if (!(macro > 0)) return null;
+  const g = eq[1] / macro * 100;
+  // Si una pieza entera queda a menos de 12% de la cuenta, se usa la pieza: 1 huevo (50 g) y no 56 g de huevo.
+  return Math.abs(medida - g) <= g * 0.12 && cbMedidaConfiable(f) ? medida : g;
+}
+// ¿Sirve como equivalente de su grupo? Con la porción calculada no debe pasar por más de 25 kcal a la del grupo (fuera
+// frituras, tocino, pan dulce) ni pedir más de 400 g. Lo que capturó el coach siempre sirve: él ya lo decidió.
+function cbEquivale(f) {
+  const g = cbGramosEquivalente(f);
+  if (!g || !cbEsImportado(f)) return !!g;
+  const eq = CB_EQ[cbSinAcentos(f.category)];
+  return !!eq && g <= 400 && f.kcal * g / 100 <= eq[2] + 25;
+}
+// Gramos que se le proponen al coach para n porciones. Si el alimento no equivale a su grupo se va por calorías: 3
+// porciones de proteína en tocino serían 320 kcal; por calorías son 30 g.
+function cbGramosParaPorciones(f, n) {
+  const uno = cbGramosEquivalente(f), eq = CB_EQ[cbSinAcentos(f && f.category)];
+  return uno && eq && !cbEquivale(f) && f.kcal > 0 ? n * eq[2] / f.kcal * 100 : uno ? uno * n : null;
+}
+// Gramos para pesar en casa: de 5 en 5, y de 1 en 1 si es muy poco (8 g de nuez no son 10).
+const cbRedondearG = g => g < 20 ? Math.round(g) : Math.round(g / 5) * 5;
+
+// USDA guardó la medida sin su número ("3 onzas = 85 g" quedó como "onza"), así que solo se enseña cuando el peso
+// confirma que es 1: una taza pesa 150 g o más y una cucharada de 12 a 22 g. Lo demás se enseña en gramos.
+function cbMedidaConfiable(f) {
+  if (!cbEsImportado(f)) return true;
+  const g = +f.household_measure_g || 0;
+  const unidad = cbSinAcentos(f.household_measure).replace(/^1 /, '').split(/[\s,(]/)[0];
+  if (unidad === 'taza') return g >= 150;
+  if (unidad === 'cucharada') return g >= 12 && g <= 22;
+  return ['rebanada', 'pieza', 'tortilla'].includes(unidad);
+}
+const CB_FRACCION = { '¼': 0.25, '½': 0.5, '¾': 0.75, '⅓': 1 / 3, '⅔': 2 / 3, '⅛': 0.125, '⅜': 0.375, '⅝': 0.625, '⅞': 0.875 };
+const CB_NUMERO = { un: 1, una: 1, medio: 0.5, media: 0.5, dos: 2, tres: 3, cuatro: 4 };
+// "⅓ taza" -> [0.333, "taza"]; "1 1/2 tazas" -> [1.5, "tazas"]; "taza" -> [1, "taza"]; "al gusto" o "2-3 piezas" -> null
+function cbLeerMedida(texto) {
+  const t = String(texto || '').trim();
+  const m = t.match(/^(?:(\d+(?:[.,]\d+)?)(?![\d\/]))?\s*(?:([¼½¾⅓⅔⅛⅜⅝⅞])|(\d+)\/(\d+))?\s*(.*)$/);
+  let n = (m[1] ? parseFloat(m[1].replace(',', '.')) : 0) + (m[2] ? CB_FRACCION[m[2]] : 0) + (m[3] && +m[4] ? m[3] / m[4] : 0);
+  let cosa = m[5];
+  if (!n) {
+    const p = cosa.match(/^(\S+)\s+(.+)$/);
+    const escrito = p && CB_NUMERO[cbSinAcentos(p[1])];
+    if (escrito) { n = escrito; cosa = p[2]; } else n = 1;
   }
-  // No se pudo leer un número al inicio de la medida — usar el multiplicador aparte como respaldo
-  const n = roundNice(raw);
-  if (n <= 0) return null;
-  if (n === 1) return food.household_measure;
-  return fmt(n) + ' × ' + food.household_measure;
+  return !cosa || !/^[a-záéíóúñü]/i.test(cosa) || /^(al|a|lo|libre|cantidad|sin)\b/i.test(cosa) ? null : [n, cosa];
+}
+// Plural o singular de la medida, sin tocar lo que va después de "de", "con", una coma o un paréntesis
+function cbNumeroMedida(cosa, plural) {
+  const corte = cosa.search(/\s(?:de|del|con|sin|en|para|por)\s|\s*[,(]/i);
+  const frente = corte < 0 ? cosa : cosa.slice(0, corte), resto = corte < 0 ? '' : cosa.slice(corte);
+  const una = w => w.length < 3 ? w
+    : plural ? /[aeiouáéó]$/i.test(w) ? w + 's' : /ón$/i.test(w) ? w.slice(0, -2) + 'ones' : /z$/i.test(w) ? w.slice(0, -1) + 'ces' : /[dlnr]$/i.test(w) ? w + 'es' : /p$/i.test(w) ? w + 's' : w
+    : /(iones|ones)$/i.test(w) ? w.replace(/ones$/i, 'ón') : /(dades|panes)$/i.test(w) ? w.slice(0, -2) : /nueces$/i.test(w) ? w.slice(0, -3) + 'z' : /[aeiou]s$/i.test(w) ? w.slice(0, -1) : w;
+  return frente.split(' ').map(una).join(' ') + resto;
+}
+// La medida casera multiplicada: ("⅓ taza", 8) -> "2⅔ tazas". Da null si al redondear quedaría muy lejos de la cantidad.
+function cbMultiplicarMedida(texto, veces) {
+  const leida = cbLeerMedida(texto);
+  if (!leida) return Math.abs(veces - 1) < 0.05 ? texto : null;
+  const real = leida[0] * veces;
+  if (Math.abs(veces - 1) < 0.02) return texto.trim().match(/^[a-z]/i) && !/^(un|una|medi[oa]|dos|tres|cuatro)\s/i.test(texto.trim()) ? '1 ' + texto.trim() : texto.trim();
+  const cerca = pasos => Math.floor(real) + pasos.reduce((a, b) => Math.abs(b - real % 1) <= Math.abs(a - real % 1) + 1e-9 ? b : a);
+  const tercios = [0, 1 / 4, 1 / 3, 1 / 2, 2 / 3, 3 / 4, 1];
+  // Hay tazas de ⅓; una pieza o una lata se parten en cuartos, y en tercios solo si el cuarto queda lejos.
+  let n = cerca(real >= 5 ? [0, 1 / 2, 1] : /^tazas?\b/i.test(leida[1]) ? tercios : [0, 1 / 4, 1 / 2, 3 / 4, 1]);
+  if (real < 5 && Math.abs(n - real) > real * 0.1) n = cerca(tercios);
+  if (n <= 0 || Math.abs(n - real) > real * 0.25) return null;
+  const entero = Math.floor(n + 0.001), glifo = Object.keys(CB_FRACCION).find(k => Math.abs(CB_FRACCION[k] - (n - entero)) < 0.001) || '';
+  const cosa = cbNumeroMedida(leida[1].replace(/\s*\([^)]*\d[^)]*\)/g, ''), n > 1);
+  return (entero || '') + glifo + ' ' + cosa;
+}
+// Traduce gramos a medida casera ("150 g" -> "3 tortillas") cuando el alimento la tiene.
+// Usa household_measure_g (peso REAL del objeto: 1 lata de atún = 100 g) y NO portion_g (1 equivalente = 30 g de atún);
+// si no, 175 g de atún salían como "6 latas". Sin household_measure_g cae a portion_g.
+function foodMeasureText(food, qty) {
+  if (!food || !food.household_measure) return null;
+  const importado = cbEsImportado(food), suya = importado && cbMedidaEsPorcion(food);
+  const baseG = !suya && +food.household_measure_g > 0 ? +food.household_measure_g : +food.portion_g;
+  if (!(baseG > 0) || !suya && !cbMedidaConfiable(food)) return null;
+  const medida = importado && !suya ? food.household_measure.split(/[,(]/)[0].trim() : food.household_measure;
+  return cbMultiplicarMedida(medida, (parseFloat(qty) || 0) / baseG);
+}
+// ¿La medida describe 1 porción ("⅓ taza" = 50 g = 1 equivalente) o un objeto de otro peso (1 lata de atún = 100 g)?
+// En un importado ya corregido, la medida que escribió el coach empieza con número; la de USDA, no.
+function cbMedidaEsPorcion(f) {
+  const porcion = +f.portion_g || 0, casa = +f.household_measure_g || 0;
+  if (!f.household_measure || !porcion) return false;
+  if (cbEsImportado(f)) return !cbPorcionSinCorregir(f) && /^[\d¼½¾⅓⅔⅛⅜⅝⅞]/.test(f.household_measure.trim());
+  return !casa || Math.abs(casa - porcion) <= porcion * 0.1;
+}
+// Cantidad de n equivalentes: { g, unidad, medida }. medida = null cuando solo hay gramos.
+function cbCantidadEquivalente(f, n) {
+  const uno = cbGramosEquivalente(f);
+  if (!uno || !(n > 0)) return null;
+  const g = cbRedondearG(uno * n);
+  return { g, unidad: f.base_unit === 'ml' ? 'ml' : 'g', medida: cbMedidaEsPorcion(f) ? cbMultiplicarMedida(f.household_measure, n) : foodMeasureText(f, g) };
+}
+// Lo que se guarda al editar un importado desde Catálogos. Sin porción escrita, la app la sigue calculando; si el coach
+// escribe la suya, se guarda de modo que cbPorcionSinCorregir y cbMedidaEsPorcion la reconozcan.
+function cbImportadoPorGuardar(f, antes) {
+  if (!antes || !cbEsImportado(f) || !cbPorcionSinCorregir(antes)) return f;
+  const escrita = +f.portion_g || 0, casa = +antes.household_measure_g || 0;
+  if (!escrita) return { ...f, portion_g: antes.portion_g };
+  const texto = (f.household_measure || '').trim(), cambio = texto !== (antes.household_measure || '').trim();
+  return {
+    ...f,
+    portion_g: Math.abs(escrita - casa) <= 0.005 ? casa + 0.01 : escrita,
+    household_measure: !cambio ? texto.replace(/^1 /, '') : texto && !/^[\d¼½¾⅓⅔⅛⅜⅝⅞]/.test(texto) ? '1 ' + texto : texto
+  };
 }
 function MenuThumb({
   menu,
@@ -3021,6 +3100,16 @@ Object.assign(window, {
   dishTypeGuess,
   MenuThumb,
   foodMeasureText,
+  CB_ORDEN_ES,
+  cbSinAcentos,
+  cbEsImportado,
+  cbPorcionSinCorregir,
+  cbGramosEquivalente,
+  cbGramosParaPorciones,
+  cbRedondearG,
+  cbImportadoPorGuardar,
+  cbEquivale,
+  cbCantidadEquivalente,
   cbSemanaCompleta,
   cbSemanasComparables,
   cbCargaSemanas

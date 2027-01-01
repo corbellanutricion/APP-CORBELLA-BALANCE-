@@ -543,9 +543,9 @@
       // La lista completa ya bajada se reutiliza 5 minutos, para no pedirla en cada plan que se abre.
       foodsEnMemoria() { return Date.now() - this._foods.at < 5 * 60 * 1000 ? this._foods.all : null; },
       // Al crear o cambiar un alimento, lo guardado aquí deja de valer.
-      forgetFoods() { this._foods = { all: null, at: 0, pending: null }; },
+      forgetFoods() { this._foods = { all: null, at: 0, pending: null }; this._importados = {}; },
       // Una consulta con límite de tiempo y un segundo intento. Siempre termina.
-      async _foodsQuery(build, limite) {
+      async _foodsQuery(build, limite, campos) {
         let error = '';
         for (let i = 0; i < 2; i++) {
           const ctrl = new AbortController();
@@ -554,7 +554,7 @@
             reloj = setTimeout(() => { r({ error: { message: 'Tardó demasiado en responder' } }); ctrl.abort(); }, limite || this._foodsLimite);
           });
           let res;
-          try { res = await Promise.race([build(window.CB_SUPA.from('foods').select('*')).abortSignal(ctrl.signal), vencida]); }
+          try { res = await Promise.race([build(window.CB_SUPA.from('foods').select(campos || '*')).abortSignal(ctrl.signal), vencida]); }
           catch (e) { res = { error: { message: (e && e.message) || 'Error de conexión' } }; }
           clearTimeout(reloj);
           if (!res.error) return { data: res.data || [], error: null };
@@ -609,7 +609,7 @@
         return { error: error ? error.message : null };
       },
       async listMenus() {
-        const { data, error } = await window.CB_SUPA.from('menus').select('id, name, slot, dish_type, image_url, menu_items(food_id, qty, foods(name, kcal, protein, carbs, fat, micros, base_unit, category, household_measure, household_measure_g, portion_g))').order('name');
+        const { data, error } = await window.CB_SUPA.from('menus').select('id, name, slot, dish_type, image_url, menu_items(food_id, qty, foods(id, name, kcal, protein, carbs, fat, micros, base_unit, category, household_measure, household_measure_g, portion_g))').order('name');
         if (error) return [];
         return data.map(m => ({ ...m, items: (m.menu_items || []).map(it => ({ foodId: it.food_id, qty: it.qty, food: it.foods })) }));
       },
@@ -803,10 +803,8 @@
         return error ? [] : (data || []);
       },
       async listFoodsWithPortions(category) {
-        // Solo los capturados por el coach. En los importados de USDA, portion_g es el peso de la
-        // medida casera (1 taza, 3 onzas…), no el de 1 equivalente: "8 × taza" de arroz cocido eran
-        // como 24 porciones. Siguen en la base y en el catálogo del coach; la lista del paciente no
-        // los enseña mientras no tengan su porción corregida.
+        // Solo los capturados por el coach: son los primeros que ve el paciente. Los importados de USDA
+        // se piden aparte (listFoodsImportados), cuando toca "Ver más alimentos".
         const pageSize = 1000;
         let all = [];
         let from = 0;
@@ -822,6 +820,27 @@
           from += pageSize;
         }
         return all;
+      },
+      // Los importados de USDA de un grupo, sin micronutrientes. Se guardan mientras la app está abierta.
+      // Regresa { data, error } y siempre termina.
+      _importados: {},
+      listFoodsImportados(category) {
+        const c = this._importados;
+        if (!c[category]) c[category] = (async () => {
+          const campos = 'id, name, kcal, protein, carbs, fat, portion_g, category, base_unit, household_measure, household_measure_g';
+          let data = [], error = null;
+          for (let pag = 0, faltan = true; faltan && !error; pag += 2) {
+            const partes = await Promise.all([0, 1].map(i => this._foodsQuery(q => q.eq('category', category).not('usda_fdc_id', 'is', null).order('id').range((pag + i) * 1000, (pag + i) * 1000 + 999), null, campos)));
+            partes.forEach(r => {
+              if (r.error) error = r.error;
+              else if (r.data.length < 1000) faltan = false;
+              data = data.concat(r.data);
+            });
+          }
+          if (error) delete c[category];
+          return { data, error };
+        })();
+        return c[category];
       },
       async listWeights(patientId, limitDays) {
         let q = window.CB_SUPA.from('body_metrics').select('id, date, value').eq('patient_id', patientId).eq('type', 'weight').order('date', { ascending: true });

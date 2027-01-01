@@ -2560,6 +2560,81 @@ function CHabits({
   }))) : null);
 }
 
+/* ── Alimentos equivalentes de un grupo, con la cantidad ya multiplicada por sus porciones ──
+   Primero hasta 30 del coach (los que más usa en sus menús). "Ver más alimentos" despliega los demás y los importados
+   de USDA que sí equivalen a su grupo, con buscador. Con `elegir`, cada renglón es un botón. */
+const EQ_PRIMEROS = 30;
+function ListaEquivalentes({ grupo, porciones, propios, menus, elegir, elegido }) {
+  const [mas, setMas] = React.useState(false);
+  const [importados, setImportados] = React.useState(null); // null = todavía no llegan
+  const [busca, setBusca] = React.useState('');
+  const [tope, setTope] = React.useState(60);
+  const fin = React.useRef(null);
+  const abierto = mas || !!propios && !propios.length; // sin alimentos del coach, se enseñan de una vez los demás
+  const pedir = () => {
+    setImportados(null);
+    window.CBS.listFoodsImportados(grupo).then(setImportados);
+  };
+  React.useEffect(() => {
+    if (abierto) pedir();
+  }, [abierto]);
+  const { primeros, demas } = React.useMemo(() => {
+    const usos = {}, abc = (a, b) => CB_ORDEN_ES.compare(a.name || '', b.name || '');
+    (menus || []).forEach(m => (m.items || []).forEach(it => { usos[it.foodId] = (usos[it.foodId] || 0) + 1; }));
+    const delCoach = (propios || []).filter(cbGramosEquivalente);
+    const primeros = delCoach.slice().sort((a, b) => (usos[b.id] || 0) - (usos[a.id] || 0) || abc(a, b)).slice(0, EQ_PRIMEROS).sort(abc);
+    const nombres = new Set(delCoach.map(f => cbSinAcentos(f.name)));
+    const otros = (importados && importados.data || []).filter(f => {
+      const n = cbSinAcentos(f.name);
+      if (nombres.has(n) || /\b(bebes?|infantil(es)?|lactantes?)\b/.test(n) || !cbEquivale(f)) return false;
+      nombres.add(n); // USDA repite nombres; con uno basta
+      return true;
+    });
+    return { primeros, demas: [...delCoach.filter(f => !primeros.includes(f)), ...otros].sort(abc) };
+  }, [propios, menus, importados]);
+  // Se pintan por partes conforme baja: en proteína son más de mil.
+  React.useEffect(() => {
+    if (!fin.current) return;
+    const ojo = new IntersectionObserver(v => { if (v.some(x => x.isIntersecting)) setTope(t => t + 60); }, { rootMargin: '600px' });
+    ojo.observe(fin.current);
+    return () => ojo.disconnect();
+  });
+  const palabras = cbSinAcentos(busca).split(/\s+/).filter(Boolean);
+  const lista = palabras.length ? [...primeros, ...demas].filter(f => palabras.every(w => cbSinAcentos(f.name).includes(w))) : demas;
+  const fila = f => {
+    const c = cbCantidadEquivalente(f, porciones);
+    const marcado = !!elegir && f.id === elegido;
+    return React.createElement(elegir ? "button" : "div", {
+      key: f.id,
+      ...(elegir ? { type: 'button', onClick: () => elegir(f), 'aria-pressed': marcado } : {}),
+      style: { display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 12, width: '100%', boxSizing: 'border-box', fontFamily: 'inherit', fontSize: 15, lineHeight: 1.35, color: cbColors.zinc700, padding: '9px 0', minHeight: 44, textAlign: 'left', background: 'none', border: 'none', borderTop: '1px solid ' + cbColors.zinc100, cursor: elegir ? 'pointer' : undefined, fontWeight: marcado ? 700 : 400 }
+    }, React.createElement("span", { style: { minWidth: 0, overflowWrap: 'anywhere' } }, f.name), React.createElement("span", { style: { textAlign: 'right', flexShrink: 0, maxWidth: '50%' } }, React.createElement("span", {
+      style: { fontWeight: 700, color: cbColors.zinc900 }
+    }, c.medida || c.g + ' ' + c.unidad), c.medida ? React.createElement("span", {
+      style: { display: 'block', fontSize: 13, fontWeight: 400, color: cbColors.zinc600 }
+    }, c.g, " ", c.unidad) : null));
+  };
+  const aviso = (texto, extra) => React.createElement("div", { role: 'status', style: { padding: '12px 0', borderTop: '1px solid ' + cbColors.zinc100, fontSize: 14, color: cbColors.zinc600 } }, texto, extra);
+  if (!propios) return aviso('Cargando…');
+  return React.createElement("div", null, React.createElement("div", {
+    style: { fontSize: 13.5, color: cbColors.zinc600, padding: '2px 0 10px' }
+  }, porciones === 1 ? 'Elige una. La cantidad ya es para tu porción.' : `Elige una. La cantidad ya es para tus ${porciones} porciones.`), primeros.map(fila), !abierto ? React.createElement(Btn, {
+    variant: 'outline',
+    onClick: () => setMas(true),
+    style: { width: '100%', minHeight: 44, justifyContent: 'center', marginTop: 10 }
+  }, "Ver más alimentos") : React.createElement(React.Fragment, null, primeros.length || importados && demas.length ? React.createElement(TextInput, {
+    type: 'search',
+    value: busca,
+    onChange: e => setBusca(e.target.value),
+    placeholder: 'Buscar alimento',
+    'aria-label': 'Buscar alimento',
+    style: { margin: '12px 0', minHeight: 44, fontSize: 16 }
+  }) : null, lista.slice(0, tope).map(fila), !importados ? aviso('Cargando más alimentos…') : importados.error ? aviso('No se pudieron cargar más alimentos. ', React.createElement(Btn, {
+    size: 'sm',
+    variant: 'outline',
+    onClick: pedir
+  }, "Reintentar")) : !lista.length ? aviso(palabras.length ? 'No hay alimentos con ese nombre en este grupo.' : primeros.length ? 'No hay más alimentos en este grupo.' : 'Pregúntale a tu coach qué opciones usar en este grupo.') : lista.length > tope ? React.createElement("div", { ref: fin, style: { height: 1 } }) : null));
+}
 /* ── Nutrición ── */
 function CNutrition({
   client
@@ -2609,6 +2684,8 @@ function CNutrition({
   // Alimentos que el coach puso al personalizar un menú y que no vienen en la receta. null = todavía no
   // llegan. Antes se bajaba el catálogo entero (más de 8,000) en cada apertura solo para estos.
   const [allFoods, setAllFoods] = React.useState(null);
+  const [eqElegidos, setEqElegidos] = React.useState({}); // importados que eligió ahora en "Arma tu menú"
+  const [eligiendo, setEligiendo] = React.useState(null); // renglón de "Arma tu menú" que está eligiendo alimento
   const agregados = React.useRef({ vivo: true });
   React.useEffect(() => {
     agregados.current.vivo = true;
@@ -2618,6 +2695,11 @@ function CNutrition({
     const a = agregados.current;
     clearTimeout(a.reloj);
     const ids = (p.meals || []).flatMap(m => (m.options || []).flatMap(o => (o && o.customItems || []).map(ci => ci.foodId)));
+    // También los importados que ya había elegido en "Arma tu menú": no vienen entre los del coach.
+    Object.keys(eqSel).forEach(k => {
+      const elegidos = k.endsWith('_rows') ? (eqSel[k] || []).map(r => r.f) : k.endsWith('_pick') ? [eqSel[k]] : [];
+      ids.push(...elegidos.filter(id => cbEsImportado({ id })));
+    });
     window.CBS.loadFoodsByIds(ids).then(r => {
       if (!a.vivo) return;
       if (!r.error) return setAllFoods(r.data);
@@ -2877,15 +2959,6 @@ function CNutrition({
     }
     window.CBS.getNutritionLogs(client.id, CB.TODAY).then(setLogs);
     setLogging(null);
-  };
-  // Cantidad de n equivalentes. "n × medida" solo vale si la medida pesa lo mismo que 1 equivalente
-  // (⅓ taza de arroz = 50 g). Si no (1 lata de atún = 100 g y 1 equivalente = 30 g), se pasan los
-  // gramos a medidas; antes salían latas de más.
-  const medidaEquivalente = (f, n) => {
-    const g = Math.round(f.portion_g * n / 5) * 5;
-    if (!f.household_measure) return g + 'g';
-    if (f.household_measure_g > 0 && Math.abs(f.household_measure_g - f.portion_g) > f.portion_g * 0.1) return foodMeasureText(f, g) || g + 'g';
-    return n === 1 ? f.household_measure : n + ' × ' + f.household_measure;
   };
   const CATEGORY_LABELS = {
     carbohidrato: 'Carbohidratos',
@@ -3180,7 +3253,6 @@ function CNutrition({
       }
     }, eqData[m.id].filter(eq => parseFloat(eq.portions) > 0).map(eq => {
       const group = EQ_GROUPS.find(g => g.key === eq.group_name);
-      const foods = eqFoods[eq.group_name] || [];
       const portions = parseFloat(eq.portions) || 1;
       const groupKey = m.id + '_' + eq.group_name;
       const expanded = eqSel[groupKey + '_open'];
@@ -3188,65 +3260,28 @@ function CNutrition({
         key: eq.group_name,
         style: {
           background: cbColors.zinc50,
-          borderRadius: 10,
-          overflow: 'hidden'
+          borderRadius: 12
         }
-      }, /*#__PURE__*/React.createElement("div", {
+      }, /*#__PURE__*/React.createElement("button", {
+        type: 'button',
+        'aria-expanded': !!expanded,
         onClick: () => setEqSel(prev => ({
           ...prev,
           [groupKey + '_open']: !expanded
         })),
-        style: {
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'center',
-          padding: '10px 12px',
-          cursor: 'pointer'
-        }
-      }, /*#__PURE__*/React.createElement("div", {
-        style: {
-          fontWeight: 700,
-          fontSize: 13,
-          color: group ? group.color : cbColors.zinc700
-        }
-      }, group ? group.label : eq.group_name, " \xB7 ", /*#__PURE__*/React.createElement("span", {
-        style: {
-          fontWeight: 400,
-          color: cbColors.zinc500
-        }
-      }, portions, portions !== 1 ? " porciones" : " porci\xF3n")), /*#__PURE__*/React.createElement("span", {
-        style: {
-          color: cbColors.zinc400,
-          fontSize: 12
-        }
-      }, /*#__PURE__*/React.createElement(CbIcon, { name: expanded ? 'arriba' : 'abajo', size: 18, style: { display: 'inline-block', verticalAlign: '-4px', marginRight: 4 } }), foods.length, foods.length === 1 ? " opci\xF3n" : " opciones")), expanded && foods.length > 0 ? /*#__PURE__*/React.createElement("div", {
-        style: {
-          borderTop: '1px solid ' + cbColors.zinc100,
-          padding: '8px 12px',
-          display: 'flex',
-          flexDirection: 'column',
-          gap: 6
-        }
-      }, foods.map(f => {
-        const measure = medidaEquivalente(f, portions);
-        return /*#__PURE__*/React.createElement("div", {
-          key: f.id,
-          style: {
-            display: 'flex',
-            justifyContent: 'space-between',
-            fontSize: 13,
-            color: cbColors.zinc700,
-            padding: '4px 0',
-            borderBottom: '1px solid ' + cbColors.zinc100
-          }
-        }, /*#__PURE__*/React.createElement("span", null, f.name), /*#__PURE__*/React.createElement("b", {
-          style: {
-            color: cbColors.zinc900
-          }
-        }, measure));
-      })) : expanded && eqFoods[eq.group_name] ? /*#__PURE__*/React.createElement("div", {
-        style: { borderTop: '1px solid ' + cbColors.zinc100, padding: '10px 12px', fontSize: 13, color: cbColors.zinc600 }
-      }, "Pregúntale a tu coach qué opciones usar en este grupo.") : null);
+        style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, width: '100%', minHeight: 48, padding: '8px 12px', border: 'none', background: 'none', fontFamily: 'inherit', fontSize: 15, textAlign: 'left', color: cbColors.zinc600, cursor: 'pointer' }
+      }, /*#__PURE__*/React.createElement("span", null, /*#__PURE__*/React.createElement("b", {
+        style: { color: group ? group.color : cbColors.zinc700 }
+      }, group ? group.label : eq.group_name), " \xB7 ", portions, portions !== 1 ? " porciones" : " porci\xF3n"), /*#__PURE__*/React.createElement("span", {
+        style: { display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0, fontSize: 13.5 }
+      }, expanded ? "Cerrar" : "Ver", /*#__PURE__*/React.createElement(CbIcon, { name: expanded ? 'arriba' : 'abajo', size: 18 }))), expanded ? /*#__PURE__*/React.createElement("div", {
+        style: { padding: '0 12px 12px' }
+      }, /*#__PURE__*/React.createElement(ListaEquivalentes, {
+        grupo: eq.group_name,
+        porciones: portions,
+        propios: eqFoods[eq.group_name],
+        menus: menus
+      })) : null);
     }))) : null, eqData[m.id] && eqData[m.id].filter(eq => parseFloat(eq.portions) > 0).length > 0 ? (() => {
       const eqs = eqData[m.id].filter(eq => parseFloat(eq.portions) > 0);
       const open = eqSel[m.id + '_build_open'];
@@ -3266,10 +3301,9 @@ function CNutrition({
         c: 0,
         f: 0
       });
-      const round5g = v => Math.round(v / 5) * 5;
       const groups = eqs.map(eq => {
         const group = EQ_GROUPS.find(x => x.key === eq.group_name);
-        const foods = eqFoods[eq.group_name] || [];
+        const propios = eqFoods[eq.group_name];
         const portions = parseFloat(eq.portions) || 1;
         const rowsKey = m.id + '_' + eq.group_name + '_rows';
         const pickKey = m.id + '_' + eq.group_name + '_pick';
@@ -3281,28 +3315,31 @@ function CNutrition({
           f: '',
           p: portions
         }];
-        // Si el alimento que eligió antes ya no está en la lista, esa porción vuelve a quedar por repartir.
-        const assigned = rows.filter(r => r.f && (!eqFoods[eq.group_name] || foods.some(f => f.id === r.f))).reduce((a, r) => a + (parseFloat(r.p) || 0), 0);
+        const de = id => (propios || []).find(f => f.id === id) || eqElegidos[id] || cbEsImportado({ id }) && (allFoods || []).find(f => f.id === id) || null;
+        const cargando = id => !!id && !de(id) && !(cbEsImportado({ id }) ? allFoods : propios);
+        // Si el alimento que eligió antes ya no existe, esa porción vuelve a quedar por repartir.
+        const assigned = rows.filter(r => r.f && (de(r.f) || cargando(r.f))).reduce((a, r) => a + (parseFloat(r.p) || 0), 0);
         return {
           eq,
           group,
-          foods,
+          propios,
           portions,
           rowsKey,
           rows,
-          assigned
+          assigned,
+          de,
+          cargando
         };
       });
       const chosen = [];
-      groups.forEach(g => g.rows.forEach(r => {
-        const f = g.foods.find(x => x.id === r.f);
-        const p = parseFloat(r.p) || 0;
-        if (f && f.portion_g && p > 0) chosen.push({
-          key: g.rowsKey + '_' + r.f,
+      groups.forEach(g => g.rows.forEach((r, ri) => {
+        const f = g.de(r.f);
+        const c = f && cbCantidadEquivalente(f, parseFloat(r.p) || 0);
+        if (c) chosen.push({
+          key: g.rowsKey + ri,
           f,
-          p,
-          qty: round5g(f.portion_g * p),
-          measure: medidaEquivalente(f, p),
+          qty: c.g,
+          c,
           color: g.group ? g.group.color : cbColors.zinc600
         });
       }));
@@ -3384,10 +3421,10 @@ function CNutrition({
         }
       }, /*#__PURE__*/React.createElement("div", {
         style: {
-          fontSize: 12,
+          fontSize: 13.5,
           color: cbColors.zinc500
         }
-      }, "Reparte tus porciones entre los alimentos que quieras \u2014 puedes combinar varios del mismo grupo."), groups.map(g => {
+      }, "Reparte tus porciones entre los alimentos que quieras. Puedes combinar varios del mismo grupo."), groups.map(g => {
         const ok = Math.abs(g.assigned - g.portions) < 0.25;
         const over = g.assigned > g.portions + 0.24;
         return /*#__PURE__*/React.createElement("div", {
@@ -3406,13 +3443,13 @@ function CNutrition({
           }
         }, /*#__PURE__*/React.createElement("span", {
           style: {
-            fontSize: 11.5,
+            fontSize: 15,
             fontWeight: 700,
             color: g.group ? g.group.color : cbColors.zinc600
           }
         }, g.group ? g.group.label : g.eq.group_name), /*#__PURE__*/React.createElement("span", {
           style: {
-            fontSize: 11.5,
+            fontSize: 13,
             fontWeight: 800,
             borderRadius: 8,
             padding: '2px 8px',
@@ -3420,79 +3457,40 @@ function CNutrition({
             color: ok ? '#166534' : over ? cbColors.red700 : cbColors.amber700
           }
         }, Math.round(g.assigned * 2) / 2, "/", g.portions, " porc.")), g.rows.map((r, ri) => {
-          const f = g.foods.find(x => x.id === r.f);
-          const p = parseFloat(r.p) || 0;
+          const f = g.de(r.f);
+          const c = f && cbCantidadEquivalente(f, parseFloat(r.p) || 0);
           return /*#__PURE__*/React.createElement("div", {
             key: ri,
-            style: {
-              display: 'flex',
-              gap: 6,
-              alignItems: 'center',
-              marginBottom: 5
-            }
-          }, /*#__PURE__*/React.createElement("div", {
-            style: {
-              flex: 1,
-              minWidth: 0
-            }
-          }, /*#__PURE__*/React.createElement(Select, {
-            value: r.f || '',
-            onChange: e => setGRows(g, g.rows.map((x, j) => j === ri ? {
-              ...x,
-              f: e.target.value
-            } : x)),
-            options: [['', 'Elige tu alimento…'], ...g.foods.map(ff => [ff.id, ff.name])],
-            style: {
-              fontSize: 12.5,
-              width: '100%'
-            }
-          })), /*#__PURE__*/React.createElement(NumInput, {
+            style: { display: 'flex', gap: 8, alignItems: 'center', marginBottom: 8 }
+          }, /*#__PURE__*/React.createElement("button", {
+            type: 'button',
+            onClick: () => setEligiendo({ grupo: g.eq.group_name, nombre: g.group ? g.group.label : g.eq.group_name, propios: g.propios, porciones: parseFloat(r.p) || g.portions, elegido: r.f, alElegir: x => {
+              if (cbEsImportado(x)) setEqElegidos(prev => ({ ...prev, [x.id]: x }));
+              setGRows(g, g.rows.map((y, j) => j === ri ? { ...y, f: x.id } : y));
+              setEligiendo(null);
+            } }),
+            style: { flex: 1, minWidth: 0, minHeight: 48, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, padding: '6px 12px', borderRadius: 12, border: '1px solid ' + cbColors.zinc200, background: cbColors.inputBg, color: f ? cbColors.zinc900 : cbColors.zinc600, fontFamily: 'inherit', fontSize: 15, textAlign: 'left', cursor: 'pointer' }
+          }, /*#__PURE__*/React.createElement("span", { style: { minWidth: 0, overflowWrap: 'anywhere' } }, f ? f.name : g.cargando(r.f) ? "Cargando\u2026" : "Elige tu alimento", c ? /*#__PURE__*/React.createElement("span", {
+            style: { display: 'block', fontSize: 13.5, color: cbColors.zinc600 }
+          }, c.medida ? /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("b", { style: { color: cbColors.zinc900 } }, c.medida), " (", c.g, " ", c.unidad, ")") : /*#__PURE__*/React.createElement("b", { style: { color: cbColors.zinc900 } }, c.g, " ", c.unidad)) : null), /*#__PURE__*/React.createElement(CbIcon, { name: 'abajo', size: 18 })), /*#__PURE__*/React.createElement("div", {
+            style: { textAlign: 'center', fontSize: 12, color: cbColors.zinc600, flexShrink: 0 }
+          }, /*#__PURE__*/React.createElement(NumInput, {
             value: r.p,
             step: "0.5",
             min: "0",
+            'aria-label': 'Porciones',
             onChange: e => setGRows(g, g.rows.map((x, j) => j === ri ? {
               ...x,
               p: e.target.value
             } : x)),
-            style: {
-              width: 52,
-              textAlign: 'center',
-              fontSize: 12.5,
-              padding: '5px 4px'
-            }
-          }), /*#__PURE__*/React.createElement("span", {
-            style: {
-              fontSize: 12,
-              color: cbColors.zinc400,
-              width: 26
-            }
-          }, "porc."), g.rows.length > 1 ? /*#__PURE__*/React.createElement("button", {
+            style: { display: 'block', width: 60, minHeight: 44, textAlign: 'center', fontSize: 16, padding: '5px 4px', marginBottom: 2 }
+          }), "porc."), g.rows.length > 1 ? /*#__PURE__*/React.createElement("button", {
+            type: 'button',
+            'aria-label': 'Quitar alimento',
             onClick: () => setGRows(g, g.rows.filter((_, j) => j !== ri)),
-            style: {
-              border: 'none',
-              background: 'none',
-              cursor: 'pointer',
-              color: cbColors.zinc300,
-              fontSize: 13,
-              padding: 0
-            }
-          }, "\u2715") : null);
-        }), g.rows.map((r, ri) => {
-          const f = g.foods.find(x => x.id === r.f);
-          const p = parseFloat(r.p) || 0;
-          return f && p > 0 ? /*#__PURE__*/React.createElement("div", {
-            key: 'm' + ri,
-            style: {
-              fontSize: 11.5,
-              color: cbColors.zinc500,
-              paddingLeft: 2
-            }
-          }, "\u2192 ", f.name, ": ", /*#__PURE__*/React.createElement("b", {
-            style: {
-              color: cbColors.zinc700
-            }
-          }, medidaEquivalente(f, p)), f.household_measure ? ' (' + round5g(f.portion_g * p) + 'g)' : '') : null;
-        }), g.assigned < g.portions - 0.24 ? /*#__PURE__*/React.createElement("button", {
+            style: { border: 'none', background: 'none', cursor: 'pointer', color: cbColors.zinc500, padding: '12px 2px', flexShrink: 0 }
+          }, /*#__PURE__*/React.createElement(CbIcon, { name: 'cerrar', size: 18 })) : null);
+        }), g.assigned < g.portions - 0.24 && g.rows.every(r => r.f) ? /*#__PURE__*/React.createElement("button", {
           onClick: () => setGRows(g, [...g.rows, {
             f: '',
             p: Math.round((g.portions - g.assigned) * 2) / 2
@@ -3500,16 +3498,16 @@ function CNutrition({
           style: {
             border: '1px dashed ' + cbColors.zinc300,
             background: 'none',
-            borderRadius: 8,
-            padding: '4px 10px',
-            fontSize: 11.5,
+            borderRadius: 12,
+            minHeight: 44,
+            padding: '4px 14px',
+            fontSize: 14,
             fontWeight: 600,
-            color: cbColors.zinc500,
+            color: cbColors.zinc600,
             cursor: 'pointer',
-            fontFamily: 'inherit',
-            marginTop: 3
+            fontFamily: 'inherit'
           }
-        }, "+ agregar otro alimento") : null);
+        }, "+ Agregar otro alimento") : null);
       }), chosen.length ? /*#__PURE__*/React.createElement("div", {
         style: {
           background: cbColors.emerald50,
@@ -3530,7 +3528,8 @@ function CNutrition({
         style: {
           display: 'flex',
           justifyContent: 'space-between',
-          fontSize: 12.5,
+          gap: 12,
+          fontSize: 14,
           color: cbColors.zinc700,
           padding: '2px 0'
         }
@@ -3538,9 +3537,9 @@ function CNutrition({
         style: {
           color: ch.color
         }
-      }, "\u25CF"), " ", ch.f.name), /*#__PURE__*/React.createElement("b", null, ch.measure))), /*#__PURE__*/React.createElement("div", {
+      }, "\u25CF"), " ", ch.f.name), /*#__PURE__*/React.createElement("b", { style: { flexShrink: 0 } }, ch.c.medida || ch.c.g + ' ' + ch.c.unidad))), /*#__PURE__*/React.createElement("div", {
         style: {
-          borderTop: '1px solid #A7F3D0',
+          borderTop: '1px solid ' + cbColors.zinc200,
           marginTop: 6,
           paddingTop: 6,
           display: 'flex',
@@ -3587,9 +3586,10 @@ function CNutrition({
           border: 'none',
           background: alreadyLogged ? cbColors.ok100 : cbColors.sel,
           color: alreadyLogged ? cbColors.ok700 : '#fff',
-          borderRadius: 8,
-          padding: '6px 14px',
-          fontSize: 12,
+          borderRadius: 12,
+          minHeight: 44,
+          padding: '6px 16px',
+          fontSize: 14,
           fontWeight: 700,
           cursor: 'pointer',
           fontFamily: 'inherit'
@@ -3599,9 +3599,9 @@ function CNutrition({
         style: {
           border: 'none',
           background: 'none',
-          padding: 0,
-          fontSize: 11.5,
-          color: cbColors.zinc400,
+          padding: '12px 0',
+          fontSize: 13.5,
+          color: cbColors.zinc600,
           cursor: 'pointer',
           fontFamily: 'inherit',
           textDecoration: 'underline'
@@ -3821,7 +3821,17 @@ function CNutrition({
         color: cbColors.zinc700
       }
     }, it.qty, " ", it.unit))))))));
-  })() : null);
+  })() : null, eligiendo ? /*#__PURE__*/React.createElement(Modal, {
+    title: eligiendo.nombre,
+    onClose: () => setEligiendo(null)
+  }, /*#__PURE__*/React.createElement(ListaEquivalentes, {
+    grupo: eligiendo.grupo,
+    porciones: eligiendo.porciones,
+    propios: eligiendo.propios,
+    menus: menus,
+    elegido: eligiendo.elegido,
+    elegir: eligiendo.alElegir
+  })) : null);
 }
 
 // A nivel de archivo (no dentro de CTraining) porque SessionLoggerSupa también los usa;
