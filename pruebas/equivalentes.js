@@ -120,7 +120,7 @@ const pruebas = {
     await abrirNutricion(p);
     await p.getByText('Arma tu menú con tus equivalentes').click();
     await p.getByText('8/8 porc.').waitFor();
-    await p.getByRole('button', { name: 'Arroz blanco de grano corto cocido 1⅓ tazas (260 g)' }).waitFor();
+    await p.getByRole('button', { name: 'Arroz blanco de grano corto cocido 1⅓ tazas (260 g) Mídelo ya cocido' }).waitFor();
     igual(await p.getByText('533 kcal').count(), 1, 'total: 260 g de uno y 150 g de otro');
     const guardado = await p.evaluate(() => JSON.parse(localStorage.getItem('cb_mymenu_p6')));
     igual(guardado[comida + '_carbohidrato_rows'], [{ f: 'usda168930', p: 5 }, { f: 'f2', p: 3 }], 'lo guardado');
@@ -145,8 +145,8 @@ const pruebas = {
   async 'un importado en un menú enseña sus gramos, no "1¾ × onza"'(abrir) {
     const { p } = await abrir({ antes: () => { __T.plan_meal_options.push({ plan_meal_id: __T.plan_meals.find(m => m.patient_id === 'p6' && m.name === 'Comida').id, menu_id: 'm1', scale: 1, custom_items: null }); __T.menu_items.filter(i => i.menu_id === 'm1').forEach((i, n) => { if (!n) { i.food_id = 'usda171205'; i.qty = 150; } }); } });
     await abrirNutricion(p);
-    const renglon = p.getByText('Carne de res guisada', { exact: true }).locator('..');
-    igual((await renglon.innerText()).replace(/\s+/g, ' '), 'Carne de res guisada 150 g', 'renglón del menú');
+    const renglon = p.getByRole('button', { name: /^Cambiar Carne de res guisada/ });
+    igual((await renglon.innerText()).replace(/\s+/g, ' ').trim(), 'Carne de res guisada Pésala ya guisada 150 g', 'renglón del menú');
   },
 
   async 'coach: "Ajustar" propone los gramos correctos de un importado'(abrir) {
@@ -164,9 +164,9 @@ const pruebas = {
 
   async 'coach: la porción que escribe en un importado se respeta'(abrir) {
     const { p } = await abrir({ coach: '#/clientes' });
-    await p.getByText('Catálogos', { exact: true }).locator('..').getByText('Nutrición', { exact: true }).click();
-    await p.getByText(/^Alimentos \(/).click();
-    await p.getByPlaceholder(/Buscar alimento/).fill('grano corto');
+    await p.getByRole('button', { name: 'Biblioteca', exact: true }).click();
+    await p.getByRole('tab', { name: /^Alimentos/ }).click();
+    await p.getByRole('searchbox').fill('grano corto');
     await p.getByRole('button', { name: 'Editar', exact: true }).first().click();
     await p.getByText('Viene de USDA: la app usa 50 g.').waitFor();
     const fila = () => p.evaluate(() => { const f = __T.foods.find(x => x.id === 'usda168930'); return [f.portion_g, f.household_measure, f.household_measure_g, JSON.stringify(cbCantidadEquivalente(f, 2))]; });
