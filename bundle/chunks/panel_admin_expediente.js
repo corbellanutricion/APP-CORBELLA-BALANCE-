@@ -14501,7 +14501,7 @@ function AvisoInteres({ interes, groups, rows, onAssign, onRetry }) {
   const boton = error ? ['Reintentar', onRetry] : puestas ? ['Empezar de cero', () => onAssign(Object.fromEntries(groups.map(g => [g, '—'])))] : prioridades ? ['Poner estas prioridades', () => onAssign(prioridades)] : null;
   return h("div", { style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px 16px', fontSize: 13.5, lineHeight: 1.5, color: cbColors.zinc600, background: cbColors.zinc50, border: '1px solid ' + cbColors.zinc200, borderRadius: 12, padding: '10px 14px', marginBottom: 12 } }, h("div", { role: 'status', style: { flex: '1 1 260px', overflowWrap: 'anywhere' } }, h("div", { style: { fontSize: 14.5, fontWeight: 700, color: cbColors.zinc900 } }, titulo), cuerpo), boton ? h(Btn, { size: 'sm', variant: 'outline', style: { minHeight: 44 }, onClick: boton[1] }, boton[0]) : null);
 }
-const prioridadesTexto = map => ['Primaria', 'Secundaria'].map(k => [k, VOL_GROUPS.filter(g => map[g] === k)]).filter(x => x[1].length).map(([k, gs]) => k + ': ' + conY(gs) + '.').join(' ') + ' Lo demás, en Terciaria.';
+const prioridadesTexto = map => ['Primaria', 'Secundaria'].map(k => [k, VOL_GROUPS.filter(g => map[g] === k)]).filter(x => x[1].length).map(([k, gs]) => k + ': ' + juntarConY(gs) + '.').join(' ') + ' Lo demás, en Terciaria.';
 const EXPEDIENTE_SECTIONS = [{
   key: 'bioquimicos',
   title: 'B · Bioquímicos',

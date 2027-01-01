@@ -140,6 +140,7 @@ const pruebas = {
     const lee = t => p.evaluate(x => { const r = interesDeTexto(x); return r && [r.mas, r.tambien]; }, t);
     igual(await lee('GLÚTEOS, espalda'), [['gluteos', 'espalda'], []], 'en el orden en que lo escribió');
     igual(await lee('bíceps femoral'), [['pierna_atras'], []], 'bíceps femoral no es brazo');
+    igual(await p.evaluate(() => prioridadesTexto(prioridadesDeInteres(interesDeTexto('pierna')))), 'Primaria: Cuádriceps e Isquiotibiales. Lo demás, en Terciaria.', 'se lee bien');
     igual(await lee('Tren superior y abdomen'), [['hombros', 'pecho', 'espalda'], ['abdomen']], 'tren superior');
     for (const t of ['', null, 'Lo que tú digas', 'Glúteo, pero no quiero espalda', 'Hombro, me duele al subirlo', 'todo menos pecho', 'sin preferencia']) igual(await lee(t), null, 'no interpreta: ' + t);
   },

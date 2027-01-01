@@ -373,11 +373,11 @@ const leerInteres = v => {
   const tambien = lista('tambien', mas);
   return { mas, tambien, parejo: !!o.parejo && !mas.length && !tambien.length };
 };
-const conY = l => l.length > 1 ? l.slice(0, -1).join(', ') + ' y ' + l[l.length - 1] : l[0] || '';
+const juntarConY = l => l.length > 1 ? l.slice(0, -1).join(', ') + (/^h?i(?!e)/i.test(l[l.length - 1]) ? ' e ' : ' y ') + l[l.length - 1] : l[0] || '';
 // Lo que marcó, en una línea: "Lo que más quiere: Espalda y Glúteos. También: Hombros."
 const interesTexto = v => {
   const { mas, tambien, parejo } = leerInteres(v);
-  const n = l => conY(l.map(z => ZONAS_CUERPO[z]));
+  const n = l => juntarConY(l.map(z => ZONAS_CUERPO[z]));
   return parejo ? 'Todo parejo, sin preferencia.' : [mas.length ? 'Lo que más quiere: ' + n(mas) + '.' : '', tambien.length ? 'También: ' + n(tambien) + '.' : ''].filter(Boolean).join(' ');
 };
 function MusculosInteres({ value, onChange, texto, onTexto, coach, children }) {
