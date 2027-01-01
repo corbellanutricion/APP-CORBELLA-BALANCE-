@@ -2146,13 +2146,52 @@ function driTargetsFor(age, male) {
   out.sodium_mg = SODIUM_CAP_MG;
   return out;
 }
+/* ── Vitaminas y minerales de unos renglones [{ food, qty en gramos }] ──
+   Un alimento sin datos no aporta cero: no se sabe cuánto aporta. `sin` guarda a quiénes les falta cada dato, y ahí la suma es un
+   mínimo: sirve para decir que algo ya está cubierto, nunca que falta. Dos cosas sí se saben aunque no haya datos: un aceite no trae
+   minerales, fibra ni vitaminas B o C, y 5 g de cualquier cosa casi no mueven la cuenta (menos el sodio, por la sal). */
+const CB_MICROS = MICRO_GROUPS.flatMap(g => g.items.map(([k, nombre, unidad]) => ({ k, nombre, unidad })));
+const CB_MICROS_DE_LA_GRASA = /^(vitamin_[adek]_|cholesterol|saturated)/;
+function cbMicros(filas) {
+  const suma = {}, sin = {};
+  filas.forEach(({ food, qty }) => {
+    if (!food || !(qty > 0)) return;
+    CB_MICROS.forEach(({ k }) => {
+      const v = (food.micros || {})[k];
+      if (typeof v === 'number') suma[k] = (suma[k] || 0) + v * qty / 100;
+      else if (!(food.fat >= 95 && !CB_MICROS_DE_LA_GRASA.test(k)) && !(qty <= 5 && k !== 'sodium_mg')) (sin[k] = sin[k] || new Set()).add(food.name);
+    });
+  });
+  return { suma, sin };
+}
+// Promedio de las opciones de una comida, o suma de las comidas de un día. Lo que le falta a una, le falta al resultado.
+function cbJuntarMicros(partes, entre = 1) {
+  const suma = {}, sin = {};
+  partes.forEach(p => {
+    Object.keys(p.suma).forEach(k => { suma[k] = (suma[k] || 0) + p.suma[k] / entre; });
+    Object.keys(p.sin).forEach(k => { sin[k] = new Set([...sin[k] || [], ...p.sin[k]]); });
+  });
+  return { suma, sin };
+}
+// 'cubierto', 'casi' (70% o más), 'bajo' o 'nose' (no llega, pero faltan datos). El sodio es un tope: 'bien', 'pasado' o 'nose'.
+function cbEstadoMicro(k, { suma, sin }, metas) {
+  if (!metas || metas[k] == null) return null;
+  const pct = Math.round((suma[k] || 0) / metas[k] * 100);
+  if (CAP_NUTRIENT_KEYS.includes(k)) return pct > 100 ? 'pasado' : sin[k] ? 'nose' : 'bien';
+  return pct >= 100 ? 'cubierto' : sin[k] ? 'nose' : pct >= MICRO_ALERT_THRESHOLD ? 'casi' : 'bajo';
+}
+// Alimentos por los que no se puede decir si falta algo: "Tilapia, Aguacate y 3 más"
+function cbSinDatos(m, metas, claves = CB_MICROS.map(x => x.k)) {
+  const n = [...new Set(claves.filter(k => cbEstadoMicro(k, m, metas) === 'nose').flatMap(k => [...m.sin[k]]))];
+  return n.length > 6 ? n.slice(0, 5).join(', ') + ' y ' + (n.length - 5) + ' más' : n.join(', ');
+}
 function MicroPanel({
   micros,
   targets,
   title
 }) {
   const [open, setOpen] = React.useState(false);
-  const hasAny = micros && Object.keys(micros).length > 0;
+  const hasAny = Object.keys(micros.suma).length > 0, sinDatos = cbSinDatos(micros, targets);
   return /*#__PURE__*/React.createElement("div", {
     style: { marginTop: 12 }
   }, /*#__PURE__*/React.createElement("button", {
@@ -2163,22 +2202,16 @@ function MicroPanel({
     style: { marginTop: 10, display: 'flex', flexDirection: 'column', gap: 14 }
   }, targets ? /*#__PURE__*/React.createElement("div", {
     style: { fontSize: 11, color: cbColors.zinc400 }
-  }, "Metas seg\xFAn edad y sexo (DRI, EE.UU./Canad\xE1)") : null, MICRO_GROUPS.map(g => /*#__PURE__*/React.createElement("div", {
+  }, "Metas seg\xFAn edad y sexo (DRI, EE.UU./Canad\xE1)", sinDatos ? ". Estos alimentos no traen todos sus datos: " + sinDatos + ". Donde faltan, la suma dice “al menos”." : null) : null, MICRO_GROUPS.map(g => /*#__PURE__*/React.createElement("div", {
     key: g.label
   }, /*#__PURE__*/React.createElement("div", {
     style: { fontSize: 11, fontWeight: 700, color: cbColors.zinc400, textTransform: 'uppercase', letterSpacing: 0.4, marginBottom: 6 }
   }, g.label), /*#__PURE__*/React.createElement("div", {
     style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))', gap: 8 }
   }, g.items.map(([key, label, unit]) => {
-    const v = micros[key];
-    const t = targets && targets[key];
-    const isCap = CAP_NUTRIENT_KEYS.indexOf(key) !== -1;
-    const pct = t != null && v != null ? Math.round(v / t * 100) : null;
-    let valueColor = cbColors.zinc900;
-    if (pct != null) {
-      if (isCap) valueColor = pct > 100 ? cbColors.red : cbColors.ok600;
-      else valueColor = pct >= 100 ? cbColors.ok600 : pct >= 70 ? (cbColors.amber600 || cbColors.amber700) : cbColors.red;
-    }
+    const v = micros.suma[key], t = targets && targets[key], isCap = CAP_NUTRIENT_KEYS.includes(key), falta = !!micros.sin[key];
+    const estado = cbEstadoMicro(key, micros, targets);
+    const valueColor = { cubierto: cbColors.ok600, bien: cbColors.ok600, casi: cbColors.amber600 || cbColors.amber700, bajo: cbColors.red, pasado: cbColors.red, nose: cbColors.zinc500 }[estado] || cbColors.zinc900;
     return /*#__PURE__*/React.createElement("div", {
       key: key,
       style: { fontSize: 12 }
@@ -2186,9 +2219,9 @@ function MicroPanel({
       style: { color: cbColors.zinc400 }
     }, label), /*#__PURE__*/React.createElement("div", {
       style: { fontWeight: 700, color: valueColor }
-    }, v != null ? fmtMicroVal(v) + ' ' + unit : '—'), t != null ? /*#__PURE__*/React.createElement("div", {
+    }, v != null ? (falta && estado !== 'cubierto' && estado !== 'pasado' ? 'al menos ' : '') + fmtMicroVal(v) + ' ' + unit : falta ? 'sin datos' : '—'), t != null ? /*#__PURE__*/React.createElement("div", {
       style: { fontSize: 10.5, color: cbColors.zinc400 }
-    }, isCap ? 'm\xE1x ' : 'meta ', fmtMicroVal(t), " ", unit, pct != null ? ' · ' + pct + '%' : '') : null);
+    }, isCap ? 'm\xE1x ' : 'meta ', fmtMicroVal(t), " ", unit, v != null ? ' · ' + Math.round(v / t * 100) + '%' + (estado === 'nose' ? ' o más' : '') : '') : null);
   }))))) : /*#__PURE__*/React.createElement("div", {
     style: { fontSize: 12.5, color: cbColors.zinc400, marginTop: 8 }
   }, "Sin datos de micronutrientes para los alimentos de este d\xEDa (agregados a mano o sin match en USDA).")) : null);
@@ -2269,36 +2302,24 @@ function MicroAlert({
   targets,
   allFoods
 }) {
-  const hasAny = micros && Object.keys(micros).length > 0;
-  if (!targets || !hasAny) return null;
-  const deficient = [];
-  MICRO_GROUPS.forEach(g => g.items.forEach(([key, label, unit]) => {
-    if (CAP_NUTRIENT_KEYS.indexOf(key) !== -1) return;
-    const t = targets[key];
-    if (t == null) return;
-    const v = micros[key] || 0;
-    const pct = Math.round(v / t * 100);
-    if (pct < MICRO_ALERT_THRESHOLD) deficient.push({ key, label, unit, pct });
-  }));
-  if (!deficient.length) {
-    return /*#__PURE__*/React.createElement("div", {
-      style: { marginTop: 12, fontSize: 12.5, color: cbColors.ok600, fontWeight: 600 }
-    }, "✅ Cubre las metas de vitaminas y minerales para este cliente");
-  }
-  deficient.sort((a, b) => a.pct - b.pct);
-  return /*#__PURE__*/React.createElement("div", {
-    style: { marginTop: 12, padding: '10px 13px', borderRadius: 10, background: cbColors.amber100 || '#FEF3C7', border: '1px solid ' + (cbColors.amber200 || '#FDE68A') }
-  }, /*#__PURE__*/React.createElement("div", {
-    style: { fontSize: 12.5, fontWeight: 700, color: cbColors.amber700 || '#B45309', marginBottom: 6 }
-  }, "⚠️ Faltan ", deficient.length, " nutriente", deficient.length === 1 ? '' : 's', " importante", deficient.length === 1 ? '' : 's'), /*#__PURE__*/React.createElement("div", {
-    style: { display: 'flex', flexDirection: 'column', gap: 4 }
-  }, deficient.map(d => {
-    const suggestions = topFoodsFor(d.key, allFoods, 2);
-    return /*#__PURE__*/React.createElement("div", {
-      key: d.key,
-      style: { fontSize: 12, color: cbColors.zinc700 }
-    }, /*#__PURE__*/React.createElement("b", null, d.label), " (", d.pct, "% de la meta)", suggestions.length ? [' — agrega: ', suggestions.map((f, i) => (i > 0 ? ', ' : '') + f.name + ' (' + fmtMicroVal(f.micros[d.key]) + ' ' + d.unit + '/100g)').join('')] : null);
-  })));
+  if (!targets || !Object.keys(micros.suma).length) return null;
+  const e = React.createElement, pct = x => Math.round((micros.suma[x.k] || 0) / targets[x.k] * 100);
+  const bajos = CB_MICROS.filter(x => targets[x.k] != null && !CAP_NUTRIENT_KEYS.includes(x.k) && pct(x) < MICRO_ALERT_THRESHOLD).sort((a, b) => pct(a) - pct(b));
+  const faltan = bajos.filter(x => !micros.sin[x.k]), quiza = bajos.filter(x => micros.sin[x.k]);
+  if (!bajos.length) return e("div", {
+    style: { marginTop: 12, fontSize: 12.5, color: cbColors.ok600, fontWeight: 600 }
+  }, "Cubre las metas de vitaminas y minerales para este cliente");
+  const caja = (xs, verbo, borde, fondo, color, nota) => xs.length ? e("div", {
+    style: { marginTop: 12, padding: '10px 13px', borderRadius: 10, background: fondo, border: '1px solid ' + borde }
+  }, e("div", { style: { fontSize: 12.5, fontWeight: 700, color, marginBottom: 6 } }, `${verbo} ${xs.length} nutriente${xs.length === 1 ? '' : 's'} importante${xs.length === 1 ? '' : 's'}`), nota ? e("div", {
+    style: { fontSize: 12, color: cbColors.zinc600, marginBottom: 6 }
+  }, nota) : null, e("div", { style: { display: 'flex', flexDirection: 'column', gap: 4 } }, xs.map(x => {
+    const suggestions = topFoodsFor(x.k, allFoods, 2);
+    return e("div", { key: x.k, style: { fontSize: 12, color: cbColors.zinc700 } }, e("b", null, x.nombre), ` (${nota ? 'al menos ' : ''}${pct(x)}% de la meta)`, suggestions.length ? ' — agrega: ' + suggestions.map(f => f.name + ' (' + fmtMicroVal(f.micros[x.k]) + ' ' + x.unidad + '/100g)').join(', ') : null);
+  }))) : null;
+  return e(React.Fragment, null,
+    caja(faltan, faltan.length === 1 ? 'Falta' : 'Faltan', cbColors.amber200 || '#FDE68A', cbColors.amber100 || '#FEF3C7', cbColors.amber700 || '#B45309'),
+    caja(quiza, quiza.length === 1 ? 'Quizá falte' : 'Quizá falten', cbColors.zinc200, cbColors.zinc50, cbColors.zinc900, "No se sabe: estos alimentos no traen todos sus datos y el plan puede tener más. " + cbSinDatos(micros, targets, quiza.map(x => x.k)) + "."));
 }
 function MacroRow({
   label,
@@ -2820,6 +2841,33 @@ function cbMedidaBase(food) {
   if (!(g > 0) || !suya && !cbMedidaConfiable(food)) return null;
   return { medida: importado && !suya ? food.household_measure.split(/[,(]/)[0].trim() : food.household_measure, g };
 }
+// ¿Se pesa crudo o ya cocido? { estado: la palabra que le queda al alimento ("cruda", "cocidos", "seca"), enNombre } o null. 100 g de
+// pollo cocido traen 38% más calorías que 100 g crudos; los de arroz cocido, cerca de la tercera parte. Solo en carnes, pescados y
+// cereales: en verdura y fruta casi no cambia la cuenta. Manda lo que diga el nombre. Si no lo dice, se sabe por sus números: estos
+// del catálogo del coach son iguales a los de USDA (SR28) en ese estado. Si él cambia las calorías, ya no se supone nada; para
+// decirlo o corregirlo, basta con que el nombre diga "crudo" o "cocido".
+const CB_SE_PESA = {
+  'carne molida 95/5': ['cruda', 137], 'carne molida 90/10': ['cruda', 176], 'muslo de pollo sin piel': ['crudo', 119], 'pollo molido': ['crudo', 143],
+  'pavo molido 93/7': ['crudo', 150], 'lomo de cerdo': ['crudo', 143], 'higado de res': ['crudo', 135], 'bacalao': ['crudo', 82], 'merluza': ['cruda', 90],
+  'trucha': ['cruda', 141], 'calamar': ['crudo', 92], 'mejillones': ['crudos', 86],
+  'pechuga de pavo': ['cocida', 135], 'chuleta de lomo de cerdo': ['cocida', 143], 'filete de res (sirloin)': ['cocido', 183], 'arrachera': ['cocida', 198],
+  'cordero': ['cocido', 206], 'tocino': ['cocido', 541], 'edamame': ['cocido', 121], 'elote desgranado': ['cocido', 96]
+};
+function cbSePesa(food) {
+  const grupo = cbSinAcentos(food && food.category), n = cbSinAcentos(food && food.name).trim();
+  if (grupo !== 'proteina' && grupo !== 'carbohidrato') return null;
+  const cocido = n.match(grupo === 'proteina' ? /\b(cocid|cocinad|asad|rostizad|hervid|hornead|guisad|frit)[oa]s?\b/ : /\b(cocid|cocinad|hervid)[oa]s?\b/);
+  const crudo = n.match(/\bcrud[oa]s?\b/), dice = cocido || crudo || n.match(/\bsec[oa]s?\b/), x = CB_SE_PESA[n];
+  if (dice) return cocido && crudo ? null : { estado: dice[0], enNombre: true }; // "frijoles secos cocidos" se pesan ya cocidos
+  return x && Math.abs(food.kcal - x[1]) < 1 ? { estado: x[0], enNombre: false } : null;
+}
+const cbYaCocido = food => { const x = cbSePesa(food); return !!x && !/^(crud|sec)/.test(x.estado); };
+// "Pésala cruda", "Mídelo ya cocido". null si no se sabe, o si se cuenta por pieza: un huevo o una papa no se pesan.
+function cbComoPesar(food, medida) {
+  const x = cbSePesa(food), leida = medida && cbLeerMedida(medida);
+  if (!x || leida && CB_SE_CUENTA.test(cbSinAcentos(leida[1]))) return null;
+  return (medida ? 'Míde' : 'Pésa') + 'l' + x.estado.match(/[oa]s?$/)[0] + (cbYaCocido(food) ? ' ya ' : ' ') + x.estado;
+}
 // Cuánto comprar: { cuanto: "14 piezas", peso: "700 g" } o { cuanto: "1.4 kg", peso: null }. Las piezas van para arriba (no se
 // vende media lata), salvo que pase por nada. Lo muy chico (almendras, fresas) se compra por peso, no contado.
 const CB_SE_CUENTA = /^(pieza|lata|rebanada|tortilla|tostada|sobre|barra|barrita|bolsa|bolsita|paquete|huevo|clara|galleta|bolillo|pan|unidad|envase|bote|botella|filete|salchicha)(s|es)?\b/;
@@ -3130,6 +3178,9 @@ Object.assign(window, {
   dishTypeGuess,
   MenuThumb,
   foodMeasureText,
+  cbSePesa,
+  cbYaCocido,
+  cbComoPesar,
   cbCantidadSuper,
   CB_ORDEN_ES,
   cbSinAcentos,
@@ -3142,6 +3193,11 @@ Object.assign(window, {
   cbEquivale,
   cbCantidadEquivalente,
   cbPorcionesDe,
+  CB_MICROS,
+  cbMicros,
+  cbJuntarMicros,
+  cbEstadoMicro,
+  cbSinDatos,
   cbSemanaCompleta,
   cbSemanasComparables,
   cbCargaSemanas

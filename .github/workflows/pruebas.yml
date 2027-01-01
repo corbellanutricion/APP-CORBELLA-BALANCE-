@@ -33,6 +33,10 @@ jobs:
         run: node pruebas/equivalentes.js
       - name: Las comidas dicen lo que el paciente registró y se puede cambiar un alimento
         run: node pruebas/nutricion.js
+      - name: La biblioteca del coach encuentra y guarda todo
+        run: node pruebas/biblioteca.js
+      - name: El coach cambia un alimento sin perder nada y la app avisa lo que no le gusta a la persona
+        run: node pruebas/cambios-coach.js
       - name: Abrir la app y probarla
         run: |
           APP="index.html sw.js supabase.js manifest.json bundle"

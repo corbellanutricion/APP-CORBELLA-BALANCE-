@@ -3,7 +3,10 @@
 function parseAdminHash() {
   const h = (window.location.hash || '').replace(/^#\/?/, '');
   const parts = h.split('/').filter(Boolean);
-  const valid = ['dashboard', 'clientes', 'nutricion', 'entrenamiento', 'habitos', 'progreso', 'seguimiento', 'facturacion', 'configuracion'];
+  const valid = ['dashboard', 'clientes', 'biblioteca', 'seguimiento', 'facturacion', 'configuracion'];
+  // Direcciones de antes, por si quedaron guardadas
+  const antes = { nutricion: ['biblioteca', 'menus'], entrenamiento: ['biblioteca', 'ejercicios'], habitos: ['biblioteca', 'habitos'], progreso: ['seguimiento', 'adherencia'] }[parts[0]];
+  if (antes) return { mod: antes[0], clientId: null, tab: antes[1] };
   if (parts[0] === 'clientes' && parts[1]) return {
     mod: 'clientes',
     clientId: parts[1],
@@ -12,7 +15,7 @@ function parseAdminHash() {
   if (valid.includes(parts[0])) return {
     mod: parts[0],
     clientId: null,
-    tab: parts[0] === 'seguimiento' && parts[1] || null
+    tab: ['seguimiento', 'biblioteca'].includes(parts[0]) && parts[1] || null
   };
   return {
     mod: 'dashboard',
@@ -236,18 +239,12 @@ function AdminApp({
     });
   };
   React.useEffect(() => {
-    const h = route.mod === 'clientes' && route.clientId ? '#/clientes/' + route.clientId + (route.tab ? '/' + route.tab : '') : '#/' + route.mod + (route.mod === 'seguimiento' && route.tab ? '/' + route.tab : '');
+    const h = route.mod === 'clientes' && route.clientId ? '#/clientes/' + route.clientId + (route.tab ? '/' + route.tab : '') : '#/' + route.mod + (['seguimiento', 'biblioteca'].includes(route.mod) && route.tab ? '/' + route.tab : '');
     if (window.location.hash !== h) window.history.replaceState(null, '', h);
   }, [route.mod, route.clientId, route.tab]);
   const NAV = [{
     title: null,
-    items: [['dashboard', 'Inicio', 'hoy'], ['clientes', 'Clientes', 'clientes'], ['seguimiento', 'Seguimiento', 'mensaje'], ['progreso', 'Progreso', 'progreso']]
-  }, {
-    title: 'Catálogos',
-    items: [['nutricion', 'Nutrición', 'nutricion'], ['entrenamiento', 'Entrenamiento', 'entreno'], ['habitos', 'Hábitos', 'habitos']]
-  }, {
-    title: 'Administración',
-    items: [['facturacion', 'Facturación', 'pago'], ['configuracion', 'Configuración', 'ajustes']]
+    items: [['dashboard', 'Inicio', 'hoy'], ['clientes', 'Clientes', 'clientes'], ['seguimiento', 'Seguimiento', 'mensaje'], ['biblioteca', 'Biblioteca', 'expediente'], ['facturacion', 'Facturación', 'pago']]
   }];
   const go = (mod, clientId = null, tab = null, focus = null) => {
     window.__cbSegFocus = focus; // 'mensajes' = abrir la ficha directo en el chat
@@ -340,19 +337,19 @@ function AdminApp({
     }, cbE(CbIcon, { name: icon, size: 18 }), cbE("span", { style: { flex: 1 } }, label), id === 'seguimiento' ? navBadge : null);
   }))), cbE("div", {
     style: { marginTop: 'auto', padding: '14px 8px 0', borderTop: '1px solid ' + cbColors.zinc100 }
-  }, cbE("div", { style: { display: 'flex', alignItems: 'center', gap: 10, marginBottom: 10 } }, cbE(Avatar, { text: user.avatar || cbInitials(user.name), size: 32 }), cbE("div", {
+  }, cbE("button", { type: 'button', title: 'Tu cuenta y configuración', onClick: () => go('configuracion'), style: { display: 'flex', width: '100%', alignItems: 'center', gap: 10, marginBottom: 10, border: 'none', background: 'none', padding: 0, cursor: 'pointer', fontFamily: 'inherit', textAlign: 'left', color: cbColors.zinc900 } }, cbE(Avatar, { text: user.avatar || cbInitials(user.name), size: 32 }), cbE("div", {
     style: { fontSize: 13, fontWeight: 700, minWidth: 0, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }
   }, user.name)), cbE("div", { style: { display: 'flex', gap: 6 } }, cbE(CoachIconBtn, { icon: theme === 'dark' ? 'sol' : 'luna', title: themeLabel, onClick: toggleTheme }), cbE(CoachIconBtn, { icon: 'estilo', title: 'Estilo visual: ' + styleName + ' (toca para cambiar)', onClick: cycleStyle }), cbE(PushBell, { userId: user.id }), cbE(CoachIconBtn, { icon: 'salir', title: 'Cerrar sesión', onClick: askLogout }))));
   // Celular: lo de diario fijo abajo y TODO lo demás en "Más". Antes el menú era una
   // tira que se cortaba y dejaba escondidas Seguimiento, Facturación y Configuración.
-  const moreActive = !['dashboard', 'clientes', 'seguimiento', 'progreso'].includes(route.mod);
+  const moreActive = !['dashboard', 'clientes', 'seguimiento', 'biblioteca'].includes(route.mod);
   const bottomItem = (id, label, icon, on, onClick, badge) => cbE("button", {
     key: id, type: 'button', onClick, 'aria-current': on ? 'page' : undefined,
     style: { flex: 1, minWidth: 0, minHeight: 56, border: 'none', background: 'none', cursor: 'pointer', fontFamily: 'inherit', padding: '7px 0 5px', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 3, fontSize: 11, fontWeight: 600, color: on ? cbColors.emerald700 : cbColors.zinc500, position: 'relative' }
   }, cbE(CbIcon, { name: icon, size: 22 }), label, badge ? cbE("span", { style: { position: 'absolute', top: 3, left: '56%' } }, badge) : null);
   const bottomNav = !narrow ? null : cbE("nav", {
     style: { position: 'fixed', left: 0, right: 0, bottom: 0, zIndex: 40, display: 'flex', background: cbColors.modalBg, borderTop: '1px solid ' + cbColors.zinc200, paddingBottom: 'env(safe-area-inset-bottom)' }
-  }, NAV[0].items.map(([id, label, icon]) => bottomItem(id, label, icon, route.mod === id, () => go(id), id === 'seguimiento' ? navBadge : null)), bottomItem('mas', 'Más', 'mas', moreActive || moreOpen, () => setMoreOpen(true)));
+  }, NAV[0].items.slice(0, 4).map(([id, label, icon]) => bottomItem(id, label, icon, route.mod === id, () => go(id), id === 'seguimiento' ? navBadge : null)), bottomItem('mas', 'Más', 'mas', moreActive || moreOpen, () => setMoreOpen(true)));
   const sheetRow = (icon, label, right, onClick) => cbE("button", { key: label, type: 'button', onClick, style: cbMenuRowStyle() }, cbE(CbIcon, { name: icon, color: cbColors.emerald700 }), cbE("span", { style: { flex: 1 } }, label), right ? cbE("span", { style: { fontSize: 14, fontWeight: 500, color: cbColors.zinc600 } }, right) : null);
   const sheetTitle = t => cbE("div", { key: 't' + t, style: { fontSize: 13, fontWeight: 600, color: cbColors.zinc500, margin: '18px 0 2px' } }, t);
   const moreSheet = !narrow || !moreOpen ? null : cbE("div", {
@@ -360,7 +357,7 @@ function AdminApp({
   }, cbE("div", {
     role: 'dialog', 'aria-label': 'Más opciones', onClick: e => e.stopPropagation(),
     style: { width: '100%', maxHeight: '86vh', overflowY: 'auto', boxSizing: 'border-box', background: cbColors.modalBg, color: cbColors.zinc900, borderRadius: '22px 22px 0 0', padding: '16px 20px calc(16px + env(safe-area-inset-bottom))' }
-  }, cbE("div", { style: { display: 'flex', alignItems: 'center', gap: 12 } }, cbE(Avatar, { text: user.avatar || cbInitials(user.name), size: 40 }), cbE("div", { style: { flex: 1, fontWeight: 700, fontSize: 16 } }, user.name), cbE(CoachIconBtn, { icon: 'cerrar', title: 'Cerrar', size: 40, onClick: () => setMoreOpen(false) })), NAV.slice(1).map(g => cbE(React.Fragment, { key: g.title }, sheetTitle(g.title), g.items.map(([id, label, icon]) => sheetRow(icon, label, null, () => go(id))))), sheetTitle('Este dispositivo'), sheetRow(theme === 'dark' ? 'sol' : 'luna', themeLabel, null, toggleTheme), sheetRow('estilo', 'Estilo visual', styleName, cycleStyle), cbE(PushBell, { userId: user.id, row: true }), sheetRow('salir', 'Cerrar sesión', null, askLogout)));
+  }, cbE("div", { style: { display: 'flex', alignItems: 'center', gap: 12 } }, cbE(Avatar, { text: user.avatar || cbInitials(user.name), size: 40 }), cbE("div", { style: { flex: 1, fontWeight: 700, fontSize: 16 } }, user.name), cbE(CoachIconBtn, { icon: 'cerrar', title: 'Cerrar', size: 40, onClick: () => setMoreOpen(false) })), sheetTitle('Tu cuenta'), sheetRow('pago', 'Facturación', null, () => go('facturacion')), sheetRow('ajustes', 'Configuración', null, () => go('configuracion')), sheetTitle('Este dispositivo'), sheetRow(theme === 'dark' ? 'sol' : 'luna', themeLabel, null, toggleTheme), sheetRow('estilo', 'Estilo visual', styleName, cycleStyle), cbE(PushBell, { userId: user.id, row: true }), sheetRow('salir', 'Cerrar sesión', null, askLogout)));
   return /*#__PURE__*/React.createElement("div", {
     style: {
       display: 'flex',
@@ -391,16 +388,7 @@ function AdminApp({
     refresh: refresh,
     initialTab: route.tab,
     onTabChange: setClientTab
-  }) : null, route.mod === 'nutricion' ? /*#__PURE__*/React.createElement(AdmCatalogNutricion, {
-    refresh: refresh
-  }) : null, route.mod === 'entrenamiento' ? /*#__PURE__*/React.createElement(AdmCatalogEjercicios, {
-    refresh: refresh
-  }) : null, route.mod === 'habitos' ? /*#__PURE__*/React.createElement(AdmCatalogHabitos, {
-    refresh: refresh
-  }) : null, route.mod === 'progreso' ? /*#__PURE__*/React.createElement(AdmProgresoGlobal, {
-    go: go,
-    coachId: user.id
-  }) : null, route.mod === 'seguimiento' ? /*#__PURE__*/React.createElement(AdmSeguimiento, {
+  }) : null, route.mod === 'biblioteca' ? cbE(AdmBiblioteca, { tab: route.tab, onTabChange: setClientTab, refresh }) : null, route.mod === 'seguimiento' ? /*#__PURE__*/React.createElement(AdmSeguimiento, {
     go: go,
     tab: route.tab,
     onTabChange: setClientTab,
@@ -547,12 +535,6 @@ function AdmDashboard({
   }, "Por atender"), !todo.length ? cbE("div", { style: { display: 'flex', alignItems: 'center', gap: 10, padding: '12px 0 4px', color: cbColors.zinc600, fontSize: 14 } }, cbE(CbIcon, { name: 'ok', color: cbColors.ok600 }), "Todo al día. Nadie espera algo de ti.") : shown.map((t, i) => cbE("button", {
     key: t.key, type: 'button', onClick: t.onClick, style: { ...rowBtn, borderTop: i ? '1px solid ' + cbColors.zinc100 : 'none' }
   }, cbE("span", { style: { width: 36, height: 36, borderRadius: 11, flexShrink: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', background: tones[t.tone][0], color: tones[t.tone][1] } }, cbE(CbIcon, { name: t.icon, size: 18 })), cbE("span", { style: { flex: 1, minWidth: 0 } }, cbE("span", { style: { display: 'block', fontWeight: 700, fontSize: 14 } }, t.name), cbE("span", { style: { display: 'block', fontSize: 13, lineHeight: 1.4, color: cbColors.zinc600 } }, t.text)), cbE(CbIcon, { name: 'ir', size: 17, color: cbColors.zinc400 }))), todo.length > LIMIT ? cbE(Btn, { variant: 'ghost', size: 'sm', onClick: () => setShowAll(v => !v), style: { marginTop: 4, color: cbColors.emerald700 } }, showAll ? 'Ver menos' : 'Ver los ' + todo.length + ' pendientes') : null);
-  const kpi = (value, label, onClick) => cbE("button", {
-    key: label, type: 'button', onClick, style: { border: 'none', background: 'none', padding: 0, cursor: 'pointer', fontFamily: 'inherit', textAlign: 'left', color: cbColors.zinc900 }
-  }, cbE("div", { style: { fontSize: 24, fontWeight: 800, lineHeight: 1.1 } }, value), cbE("div", { style: { fontSize: 12.5, color: cbColors.zinc500, marginTop: 3 } }, label));
-  const kpis = cbE(Card, { pad: '16px 20px', style: { marginBottom: 16 } }, cbE("div", {
-    style: { display: 'grid', gridTemplateColumns: narrow ? '1fr 1fr' : 'repeat(4, 1fr)', gap: 16 }
-  }, kpi(active.length, 'Clientes activos', () => go('clientes')), kpi(patients.length, 'Clientes totales', () => go('clientes')), kpi(weekSessions, 'Sesiones, últimos 7 días', () => go('progreso')), kpi(unreadMsgs.length, 'Mensajes sin leer', () => go('seguimiento', null, 'mensajes'))));
   // Una sola lista de clientes: antes eran dos (la tabla de 7 días y las tarjetas).
   const mark = (ok, applies, what) => cbE("span", {
     title: !applies ? what + ': no es parte de su servicio' : what + (ok ? ': sí' : ': sin registro'), role: 'img', 'aria-label': !applies ? what + ': no aplica' : what + (ok ? ': sí' : ': sin registro'),
@@ -564,7 +546,7 @@ function AdmDashboard({
   const headCell = (t, i) => cbE("div", { key: i, style: { fontSize: narrow ? 10.5 : 12, fontWeight: 600, color: cbColors.zinc500, textAlign: i ? 'center' : 'left' } }, t);
   const clientsCard = !patients.length ? cbE(Card, null, cbE(Empty, {
     icon: "clientes", title: "Aún no tienes clientes vinculados", sub: "Agrega un cliente desde la sección Clientes usando el correo con el que creó su cuenta."
-  })) : cbE(Card, null, cbE(SectionTitle, { right: cbE("span", { style: { fontSize: 13, color: cbColors.zinc500 } }, "Últimos 7 días") }, "Tus clientes"), cbE("div", {
+  })) : cbE(Card, null, cbE(SectionTitle, { right: cbE("span", { style: { fontSize: 13, color: cbColors.zinc500 } }, active.length + ' activos de ' + patients.length + ' · ' + weekSessions + ' sesiones en 7 días') }, "Tus clientes"), cbE("div", {
     style: { display: 'grid', gridTemplateColumns: cols, gap: 6, paddingBottom: 8, borderBottom: '1px solid ' + cbColors.zinc200, alignItems: 'end' }
   }, ['Cliente', 'Entrenó', 'Check-in', narrow ? 'Comida' : 'Nutrición'].concat(narrow ? [] : ['Estatus']).map(headCell)), sorted.map(p => {
     const isActive = p.status === 'active', svc = p.services || 'ambos';
@@ -576,7 +558,7 @@ function AdmDashboard({
   const today = new Date(CB.TODAY + 'T12:00:00').toLocaleDateString('es-MX', { weekday: 'long', day: 'numeric', month: 'long' });
   return cbE("div", { "data-screen-label": "Admin · Dashboard" }, cbE(PageHead, {
     title: "Inicio", sub: today.charAt(0).toUpperCase() + today.slice(1)
-  }), todoCard, kpis, clientsCard);
+  }), todoCard, clientsCard);
 }
 
 /* ── Clientes (lista + CRUD) ── */
@@ -1940,31 +1922,86 @@ function BulkMenuGenerator({
 }
 
 /* ── Catálogo: Nutrición (Supabase) ── */
-function AdmCatalogNutricion({
-  refresh
-}) {
-  const [tab, setTab] = React.useState('menus');
+/* ── Biblioteca: lo que se usa para armar planes y programas, en un solo lugar y con un solo buscador ── */
+const cbPlanos = new Map(); // son 8,000 alimentos y se revisan en cada letra: cada nombre se limpia una sola vez
+const cbPlano = t => {
+  let p = cbPlanos.get(t);
+  if (p === undefined) cbPlanos.set(t, p = (t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase());
+  return p;
+};
+// Sin importar acentos ni el orden de las palabras: "atun tostada" encuentra "Tostadas de atún".
+const cbCoincide = (texto, buscar) => { const t = cbPlano(texto); return cbPlano(buscar).split(/\s+/).every(w => t.includes(w)); };
+const cbIngredientes = m => (m.items || []).map(it => it.food ? it.food.name + ' ' + it.qty + ' ' + (it.food.base_unit || '') : '—').join(' · ');
+const cbTextoMenu = m => m.name + ' ' + (m.items || []).map(it => it.food ? it.food.name : '').join(' ');
+// La proteína que más aporta al menú, por el nombre de su alimento.
+const CB_PROT = [['pescado', /atun|pescado|salmon|tilapia|sardina|camaron|mojarra|marisco/], ['pollo', /pollo|pavo/], ['res', /\bres\b|bistec|arrachera|carne molida|carne asada|milanesa de res/], ['huevo', /huevo|clara/]];
+const cbProteinaMenu = m => {
+  const top = (m.items || []).filter(it => it.food).sort((a, b) => b.food.protein * b.qty - a.food.protein * a.qty)[0];
+  const hit = top && CB_PROT.find(([, re]) => re.test(cbPlano(top.food.name)));
+  return hit ? hit[0] : 'otra';
+};
+const CbAccion = ({ right }) => cbE("div", { style: { marginBottom: 14 } }, right);
+function CbFiltro({ label, value, onChange, options }) {
+  const narrow = useCoachNarrow(); // en el celular, un solo renglón que se desliza hasta lo elegido
+  const fila = React.useRef(null);
+  React.useEffect(() => {
+    const el = fila.current, b = el && el.querySelector('[aria-pressed=true]');
+    if (narrow && b) el.scrollLeft += b.getBoundingClientRect().left - el.getBoundingClientRect().left - el.clientWidth / 3;
+  }, [value, narrow]);
+  return cbE("div", { ref: fila, role: 'group', 'aria-label': label, style: { display: 'flex', gap: 6, flexWrap: narrow ? 'nowrap' : 'wrap', overflowX: narrow ? 'auto' : 'visible', scrollbarWidth: 'none', alignItems: 'center', flexBasis: '100%', minWidth: 0 } }, narrow ? null : cbE("span", { style: { fontSize: 12.5, color: cbColors.zinc500, width: 118 } }, label), options.map(([id, l]) => cbE("button", {
+    key: id, type: 'button', 'aria-pressed': value === id, onClick: () => onChange(id),
+    style: { border: '1px solid ' + (value === id ? cbColors.sel : cbColors.zinc200), background: value === id ? cbColors.sel : cbColors.cardBg, color: value === id ? '#fff' : cbColors.zinc700, borderRadius: 9999, padding: '8px 13px', fontSize: 13, fontWeight: 600, fontFamily: 'inherit', cursor: 'pointer', flexShrink: 0, whiteSpace: 'nowrap' }
+  }, l)));
+}
+function AdmBiblioteca({ tab, onTabChange, refresh }) {
+  const [buscar, setBuscar] = React.useState('');
+  const [listas, setListas] = React.useState({});
+  const [vuelta, setVuelta] = React.useState(0);
   const catalogo = useCatalogoAlimentos([]);
+  const secciones = ['menus', 'alimentos', 'ejercicios', 'habitos'];
+  const view = secciones.includes(tab) ? tab : 'menus';
+  React.useEffect(() => {
+    const pon = k => r => setListas(l => ({ ...l, [k]: r || [] }));
+    window.CBS.listMenus().then(pon('menus'));
+    window.CBS.listExercises().then(pon('ejercicios'));
+    window.CBS.listHabits().then(pon('habitos'));
+  }, [vuelta]);
+  const cambio = () => { setVuelta(v => v + 1); refresh(); };
+  const nombres = { menus: 'Menús', alimentos: 'Alimentos', ejercicios: 'Ejercicios', habitos: 'Hábitos' };
+  const todas = { ...listas, alimentos: catalogo.foods };
+  const cuenta = k => todas[k] ? todas[k].filter(x => cbCoincide(k === 'menus' ? cbTextoMenu(x) : x.name, buscar)).length : null;
+  const otras = buscar && cuenta(view) === 0 ? secciones.filter(k => cuenta(k)) : [];
+  return cbE("div", { "data-screen-label": "Admin · Biblioteca" }, cbE(PageHead, { title: "Biblioteca", sub: "Lo que usas para armar planes y programas" }),
+    cbE(TextInput, { type: 'search', value: buscar, onChange: e => setBuscar(e.target.value), placeholder: "Busca un menú, ingrediente, ejercicio o hábito", 'aria-label': 'Buscar en la biblioteca', style: { width: '100%', boxSizing: 'border-box', marginBottom: 12 } }),
+    cbE(CoachTabs, { big: true, active: view, onChange: onTabChange, style: { marginBottom: 16 }, tabs: secciones.map(id => ({ id, label: nombres[id], count: cuenta(id) })) }),
+    otras.length ? cbE("div", { style: { display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', marginBottom: 14, fontSize: 13.5 } }, 'No está en ' + nombres[view] + ', pero sí en:', otras.map(k => cbE(Btn, { key: k, size: 'sm', variant: 'outline', onClick: () => onTabChange(k) }, nombres[k] + ' (' + cuenta(k) + ')'))) : null,
+    view === 'ejercicios' ? cbE(AdmCatalogEjercicios, { refresh: cambio, buscar }) : view === 'habitos' ? cbE(AdmCatalogHabitos, { refresh: cambio, buscar }) : cbE(AdmCatalogNutricion, { refresh: cambio, buscar, catalogo, seccion: view }));
+}
+function AdmCatalogNutricion({
+  refresh, seccion: tab, buscar, catalogo
+}) {
+  const [menuProt, setMenuProt] = React.useState('todas');
   const foods = catalogo.foods;
   const [menus, setMenus] = React.useState(null);
   const [foodForm, setFoodForm] = React.useState(null);
+  const loQueLee = foodForm && cbComoPesar(foodForm, foodMeasureText(foodForm, 100)); // "Pésala cruda": sale debajo del alimento, en su plan
   const [menuForm, setMenuForm] = React.useState(null);
   const [bulkGen, setBulkGen] = React.useState(false);
   const [err, setErr] = React.useState('');
   const [busy, setBusy] = React.useState(false);
-  const [foodSearch, setFoodSearch] = React.useState('');
+  const foodSearch = buscar;
   const [foodCat, setFoodCat] = React.useState('todas');
-  const [menuSearch, setMenuSearch] = React.useState('');
+  const menuSearch = buscar;
   const [menuSlot, setMenuSlot] = React.useState('todos');
   const foodsFiltered = (foods || []).filter(f => {
-    const matchSearch = !foodSearch || f.name.toLowerCase().includes(foodSearch.toLowerCase());
+    const matchSearch = cbCoincide(f.name, buscar);
     const matchCat = foodCat === 'todas' || f.category === foodCat;
     return matchSearch && matchCat;
   });
   const menusFiltered = (menus || []).filter(m => {
-    const matchSearch = !menuSearch || m.name.toLowerCase().includes(menuSearch.toLowerCase());
+    const matchSearch = cbCoincide(cbTextoMenu(m), buscar);
     const matchSlot = menuSlot === 'todos' || m.slot === menuSlot;
-    return matchSearch && matchSlot;
+    return matchSearch && matchSlot && (menuProt === 'todas' || cbProteinaMenu(m) === menuProt);
   });
   const loadMenus = async () => setMenus(await window.CBS.listMenus());
   React.useEffect(() => {
@@ -2013,33 +2050,7 @@ function AdmCatalogNutricion({
   const loading = tab === 'menus' ? menus === null : foods === null;
   return /*#__PURE__*/React.createElement("div", {
     "data-screen-label": "Admin \xB7 Nutrici\xF3n (cat\xE1logo)"
-  }, /*#__PURE__*/React.createElement(PageHead, {
-    title: "Nutrici\xF3n",
-    sub: "Cat\xE1logo de alimentos y men\xFAs estandarizados \u2014 la base para armar planes",
-    right: tab === 'alimentos' ? /*#__PURE__*/React.createElement(Btn, {
-      onClick: () => setFoodForm({})
-    }, "+ Nuevo alimento") : /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement(Btn, {
-      variant: "outline",
-      onClick: () => setBulkGen(true)
-    }, "Generar varias con IA"), /*#__PURE__*/React.createElement(Btn, {
-      onClick: () => setMenuForm({})
-    }, "+ Nuevo men\xFA"))
-  }), /*#__PURE__*/React.createElement(Tabs, {
-    tabs: [{
-      id: 'menus',
-      label: 'Menús (' + (menus ? menus.length : '…') + ')'
-    }, {
-      id: 'alimentos',
-      label: 'Alimentos (' + (catalogo.estado === 'cargando' || !foods ? '…' : foods.length) + ')'
-    }],
-    active: tab,
-    onChange: setTab,
-    style: {
-      marginBottom: 16,
-      alignSelf: 'flex-start',
-      display: 'inline-flex'
-    }
-  }), loading ? /*#__PURE__*/React.createElement("div", {
+  }, cbE("div", { style: { display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 14 } }, tab === 'alimentos' ? cbE(Btn, { onClick: () => setFoodForm({}) }, "+ Nuevo alimento") : cbE(React.Fragment, null, cbE(Btn, { onClick: () => setMenuForm({}) }, "+ Nuevo menú"), cbE(Btn, { variant: 'outline', onClick: () => setBulkGen(true) }, "Generar varias con IA"))), loading ? /*#__PURE__*/React.createElement("div", {
     style: {
       padding: 28,
       textAlign: 'center',
@@ -2057,22 +2068,7 @@ function AdmCatalogNutricion({
       flexWrap: 'wrap',
       alignItems: 'center'
     }
-  }, /*#__PURE__*/React.createElement(TextInput, {
-    value: menuSearch,
-    onChange: e => setMenuSearch(e.target.value),
-    placeholder: "Buscar men\xFA\u2026",
-    style: {
-      flex: 1,
-      minWidth: 180
-    }
-  }), /*#__PURE__*/React.createElement(Select, {
-    options: [['todos', 'Todos los slots'], ['Desayuno', 'Desayuno'], ['Comida', 'Comida'], ['Cena', 'Cena'], ['Colación', 'Colación']],
-    value: menuSlot,
-    onChange: e => setMenuSlot(e.target.value),
-    style: {
-      width: 160
-    }
-  }), /*#__PURE__*/React.createElement("span", {
+  }, cbE(CbFiltro, { label: 'Tiempo de comida', value: menuSlot, onChange: setMenuSlot, options: [['todos', 'Todo el día'], ['Desayuno', 'Desayuno'], ['Comida', 'Comida'], ['Cena', 'Cena'], ['Colación', 'Colación']] }), cbE(CbFiltro, { label: 'Proteína', value: menuProt, onChange: setMenuProt, options: [['todas', 'Toda proteína'], ['huevo', 'Huevo'], ['pollo', 'Pollo'], ['res', 'Res'], ['pescado', 'Pescado'], ['otra', 'Otra']] }), /*#__PURE__*/React.createElement("span", {
     style: {
       fontSize: 12,
       color: cbColors.zinc400
@@ -2165,20 +2161,7 @@ function AdmCatalogNutricion({
       style: {
         color: MACRO_COLORS.kcal
       }
-    }, Math.round(mm.kcal), " kcal"), " \xB7 P ", Math.round(mm.protein), " \xB7 C ", Math.round(mm.carbs), " \xB7 G ", Math.round(mm.fat)), m.items.map((it, i) => /*#__PURE__*/React.createElement("div", {
-      key: i,
-      style: {
-        fontSize: 12.5,
-        color: cbColors.zinc600,
-        display: 'flex',
-        justifyContent: 'space-between',
-        padding: '2.5px 0'
-      }
-    }, /*#__PURE__*/React.createElement("span", null, it.food ? it.food.name : '—'), /*#__PURE__*/React.createElement("span", {
-      style: {
-        fontWeight: 600
-      }
-    }, it.qty, " ", it.food ? it.food.base_unit : ''))));
+    }, Math.round(mm.kcal), " kcal"), " \xB7 P ", Math.round(mm.protein), " \xB7 C ", Math.round(mm.carbs), " \xB7 G ", Math.round(mm.fat)), cbE("div", { title: cbIngredientes(m), style: { fontSize: 12.5, color: cbColors.zinc600, lineHeight: 1.4, display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' } }, cbIngredientes(m)));
   }), !menusFiltered.length ? /*#__PURE__*/React.createElement("div", {
     style: {
       gridColumn: '1/-1',
@@ -2198,15 +2181,7 @@ function AdmCatalogNutricion({
       flexWrap: 'wrap',
       alignItems: 'center'
     }
-  }, /*#__PURE__*/React.createElement(TextInput, {
-    value: foodSearch,
-    onChange: e => setFoodSearch(e.target.value),
-    placeholder: "Buscar alimento\u2026",
-    style: {
-      flex: 1,
-      minWidth: 180
-    }
-  }), /*#__PURE__*/React.createElement(Select, {
+  }, /*#__PURE__*/React.createElement(Select, {
     options: [['todas', 'Todas las categorías'], ['proteina', 'Proteína'], ['carbohidrato', 'Carbohidrato'], ['grasa', 'Grasa'], ['verdura', 'Verdura'], ['fruta', 'Fruta'], ['otro', 'Otro']],
     value: foodCat,
     onChange: e => setFoodCat(e.target.value),
@@ -2348,7 +2323,9 @@ function AdmCatalogNutricion({
       ...foodForm,
       name: e.target.value
     })
-  })), /*#__PURE__*/React.createElement(Field, {
+  })), loQueLee ? /*#__PURE__*/React.createElement("div", {
+    style: { gridColumn: '1/-1', marginTop: -6, fontSize: 12.5, lineHeight: 1.45, color: cbColors.zinc600 }
+  }, "Tu paciente lee “", loQueLee, "”. Para cambiarlo, escribe crudo o cocido en el nombre.") : null, /*#__PURE__*/React.createElement(Field, {
     label: "Categor\xEDa"
   }, /*#__PURE__*/React.createElement(Select, {
     options: ['proteina', 'carbohidrato', 'lacteo', 'grasa', 'verdura', 'fruta', 'azucar', 'otro'],
@@ -2414,7 +2391,7 @@ function AdmCatalogNutricion({
       color: cbColors.zinc400
     }
   }, foodForm.porcionCalculada ? `Viene de USDA: la app usa ${foodForm.porcionCalculada} g. Escribe otro número solo si quieres cambiarlo.` : "gramos que equivalen a 1 porci\xF3n del grupo (para intercambios)")))), /*#__PURE__*/React.createElement(MicroPanel, {
-    micros: foodForm.micros,
+    micros: cbMicros([{ food: foodForm, qty: 100 }]),
     title: "Micronutrientes (por 100 g)"
   }), err ? /*#__PURE__*/React.createElement("div", {
     style: {
@@ -2441,7 +2418,7 @@ function AdmCatalogNutricion({
 
 /* ── Catálogo: Ejercicios (Supabase) ── */
 function AdmCatalogEjercicios({
-  refresh
+  refresh, buscar
 }) {
   const [exercises, setExercises] = React.useState(null);
   const [muscleGroups, setMuscleGroups] = React.useState(null);
@@ -2470,14 +2447,13 @@ function AdmCatalogEjercicios({
     load();
     refresh();
   };
-  const [exSearch, setExSearch] = React.useState('');
-  const [exGroup, setExGroup] = React.useState('');
+    const [exGroup, setExGroup] = React.useState('');
   const [exPillar, setExPillar] = React.useState('');
   const loading = exercises === null || muscleGroups === null;
   const groups = loading ? [] : [...new Set(exercises.map(e => e.muscle_group))].sort();
   const groupOpts = loading ? [] : muscleGroups.map(g => g.name);
   const exFiltered = loading ? [] : exercises.filter(e => {
-    const matchSearch = !exSearch || e.name.toLowerCase().includes(exSearch.toLowerCase());
+    const matchSearch = cbCoincide(e.name, buscar);
     const matchGroup = !exGroup || e.muscle_group === exGroup;
     const matchPillar = !exPillar || pillarOf(e) === exPillar;
     return matchSearch && matchGroup && matchPillar;
@@ -2485,9 +2461,7 @@ function AdmCatalogEjercicios({
   const groupsFiltered = groups.filter(g => exFiltered.some(e => e.muscle_group === g));
   return /*#__PURE__*/React.createElement("div", {
     "data-screen-label": "Admin \xB7 Entrenamiento (cat\xE1logo)"
-  }, /*#__PURE__*/React.createElement(PageHead, {
-    title: "Entrenamiento",
-    sub: "Base de ejercicios por grupo muscular \u2014 se usa al armar programas",
+  }, /*#__PURE__*/React.createElement(CbAccion, {
     right: /*#__PURE__*/React.createElement(Btn, {
       onClick: () => setForm({
         load: 'moderada',
@@ -2503,15 +2477,7 @@ function AdmCatalogEjercicios({
       flexWrap: 'wrap',
       alignItems: 'center'
     }
-  }, /*#__PURE__*/React.createElement(TextInput, {
-    value: exSearch,
-    onChange: e => setExSearch(e.target.value),
-    placeholder: "Buscar ejercicio\u2026",
-    style: {
-      flex: 1,
-      minWidth: 200
-    }
-  }), /*#__PURE__*/React.createElement(Select, {
+  }, /*#__PURE__*/React.createElement(Select, {
     options: [['', 'Todos los grupos'], ...groups.map(g => [g, g])],
     value: exGroup,
     onChange: e => setExGroup(e.target.value),
@@ -2705,7 +2671,7 @@ function AdmCatalogEjercicios({
 
 /* ── Catálogo: Hábitos (Supabase) ── */
 function AdmCatalogHabitos({
-  refresh
+  refresh, buscar
 }) {
   const [habits, setHabits] = React.useState(null);
   const [form, setForm] = React.useState(null);
@@ -2731,9 +2697,7 @@ function AdmCatalogHabitos({
   };
   return /*#__PURE__*/React.createElement("div", {
     "data-screen-label": "Admin \xB7 H\xE1bitos (cat\xE1logo)"
-  }, /*#__PURE__*/React.createElement(PageHead, {
-    title: "H\xE1bitos",
-    sub: "Cat\xE1logo de h\xE1bitos asignables a cualquier cliente",
+  }, /*#__PURE__*/React.createElement(CbAccion, {
     right: /*#__PURE__*/React.createElement(Btn, {
       onClick: () => setForm({
         type: 'boolean'
@@ -2752,7 +2716,7 @@ function AdmCatalogHabitos({
       gridTemplateColumns: 'repeat(auto-fill, minmax(260px, 1fr))',
       gap: 14
     }
-  }, habits.map(h => /*#__PURE__*/React.createElement(Card, {
+  }, habits.filter(h => cbCoincide(h.name, buscar)).map(h => /*#__PURE__*/React.createElement(Card, {
     key: h.id,
     pad: 16,
     onClick: () => setForm(h)
@@ -2866,12 +2830,10 @@ function AdmProgresoGlobal({
     window.CBS.listPatients(coachId).then(setPatients);
     window.CBS.listAllSessionsByCoach(coachId).then(setSessions);
   }, [coachId]);
-  if (patients === null) return cbE(CoachLoading, { title: "Progreso", label: "Admin · Progreso global" });
+  if (patients === null) return cbE("div", { style: { padding: 20, color: cbColors.zinc500 } }, "Cargando…");
   const cols = narrow ? 'minmax(0,1fr) 72px 92px' : 'minmax(0,1fr) 180px 220px 110px';
   const since = CB.addDays(CB.TODAY, -6);
-  return cbE("div", { "data-screen-label": "Admin · Progreso global" }, cbE(PageHead, {
-    title: "Progreso", sub: "Comparativo de entrenamiento de todos tus clientes"
-  }), !patients.length ? cbE(Card, null, cbE(Empty, {
+  return cbE("div", { "data-screen-label": "Admin · Progreso global" }, cbE(SectionTitle, null, "Entrenamiento"), !patients.length ? cbE(Card, null, cbE(Empty, {
     icon: "progreso", title: "Aún no tienes clientes vinculados", sub: "En cuanto agregues clientes y registren sesiones, su avance aparecerá aquí."
   })) : cbE(Card, null, cbE("div", {
     style: { display: 'grid', gridTemplateColumns: cols, gap: 10, fontSize: 12.5, fontWeight: 600, color: cbColors.zinc500, paddingBottom: 8, borderBottom: '1px solid ' + cbColors.zinc200 }
@@ -3784,7 +3746,7 @@ function AdmSeguimiento({
     }
   }, pendingSignups.map(renderPendingSignupCard)));
 
-  const adherenceSection = React.createElement("div", null, cbE("div", {
+  const adherenceSection = React.createElement("div", null, cbE(AdmProgresoGlobal, { go, coachId }), cbE(SectionTitle, { style: { marginTop: 22 } }, "Comidas"), cbE("div", {
     style: { fontSize: 13, color: cbColors.zinc500, marginBottom: 12 }
   }, "Comidas del plan registradas en los últimos 30 días."), adherenceGrid, adherenceModal);
 
@@ -3936,7 +3898,7 @@ function AdmConfig({
       paddingTop: 14,
       borderTop: '1px solid ' + cbColors.zinc100
     }
-  }, [['clientes', stats.active, 'Pacientes activos'], ['expediente', stats.total, 'Pacientes totales'], ['entreno', stats.sessions, 'Sesiones registradas'], ['calendario', stats.programs, 'Programas creados'], ['nutricion', stats.plans, 'Planes nutricionales']].map(([icon, val, label]) => /*#__PURE__*/React.createElement("div", {
+  }, [['entreno', stats.sessions, 'Sesiones registradas'], ['calendario', stats.programs, 'Programas creados'], ['nutricion', stats.plans, 'Planes nutricionales']].map(([icon, val, label]) => /*#__PURE__*/React.createElement("div", {
     key: label,
     style: {
       textAlign: 'center',

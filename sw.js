@@ -12,7 +12,7 @@
 // IMPORTANTE: cada vez que se suba un arreglo que deba llegar a TODOS los celulares, hay que subir
 // este número (v6 -> v7...). Los navegadores solo "se enteran" de que hay versión nueva cuando este
 // archivo cambia; si no cambia, la gente sigue con la copia guardada hasta reabrir la app dos veces.
-const CACHE_NAME = 'corbella-balance-v39';
+const CACHE_NAME = 'corbella-balance-v41';
 // Los módulos de admin (bundle/dist/panel_admin_*.js) quedan fuera a propósito: la
 // mayoría de las aperturas son de pacientes que nunca los usan (ver isPatientHint en
 // index.html) -- se guardan solos la primera vez que un coach realmente los carga.
