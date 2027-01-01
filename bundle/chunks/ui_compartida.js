@@ -363,7 +363,7 @@ const NIVEL_DEPORTIVO_OPTS = [['', '— Sin responder —'], ['amateur', 'Amateu
    Marca zonas con palabras de todos los días y se guarda tal cual en clinical_records.entrenamiento.musculos_interes:
    { mas: [...], tambien: [...] } o { parejo: true }. Aquí no se guardan prioridades: las saca el panel al programar
    (prioridadesDeInteres), así un cambio en la equivalencia no obliga a preguntar otra vez. */
-const ZONAS_CUERPO = { hombros: 'Hombros', brazos: 'Brazos', pecho: 'Pecho', espalda: 'Espalda', abdomen: 'Abdomen', gluteos: 'Glúteos', pierna_frente: 'Piernas (frente)', pierna_atras: 'Piernas (atrás)', entrepierna: 'Entrepierna', pantorrillas: 'Pantorrillas' };
+const ZONAS_CUERPO = { hombros: 'Hombros', brazos: 'Brazos', pecho: 'Pecho', espalda: 'Espalda', abdomen: 'Abdomen', gluteos: 'Glúteos', pierna_frente: 'Piernas (frente)', pierna_atras: 'Piernas (atrás)', pierna_interior: 'Piernas (interior)', pantorrillas: 'Pantorrillas' };
 // Con 3 y 4 zonas nunca se pasan los límites por bloque del coach: 4 músculos en Primaria y 6 en Secundaria
 const TOPE_ZONAS = { mas: 3, tambien: 4 };
 const leerInteres = v => {
@@ -404,6 +404,20 @@ function MusculosInteres({ value, onChange, texto, onTexto, coach, children }) {
     coach || !(v.mas.length || v.tambien.length) ? null : h("div", { style: { fontSize: 13, lineHeight: 1.45, color: cbColors.zinc500 } }, 'Lo demás también se entrena, con menos series. Tu coach lo revisa antes de armar tu plan.'),
     children,
     h(Field, { label: coach ? 'Con sus palabras' : 'Si quieres, cuéntale más a tu coach' }, h(TextArea, { value: texto, rows: 2, onChange: e => onTexto(e.target.value) })));
+}
+/* Leer y guardar el expediente sin perder nada. getClinicalRecord regresa null si no hay expediente y también si falló la
+   lectura: con una falla el formulario salía vacío y al guardar borraba lo que ya había. Al guardar se vuelve a leer y solo
+   se ponen encima los campos que se tocaron, así el coach y el cliente pueden tenerlo abierto a la vez. */
+const leerExpediente = async patientId => {
+  try {
+    const { data, error } = await window.CB_SUPA.from('clinical_records').select('*').eq('patient_id', patientId).maybeSingle();
+    return { rec: data || {}, error };
+  } catch (e) { return { rec: {}, error: e }; }
+};
+const unirExpediente = (rec, secciones, tocado) => Object.fromEntries(secciones.map(k => [k, { ...(rec[k] || {}), ...(tocado[k] || {}) }]));
+const SIN_GUARDAR = 'No se guardó. Revisa tu conexión e intenta de nuevo; lo que escribiste sigue aquí.';
+function ExpedienteSinLeer({ onRetry }) {
+  return React.createElement(Card, null, React.createElement("div", { role: 'alert', style: { padding: '20px 8px', textAlign: 'center', fontSize: 14.5, lineHeight: 1.5, color: cbColors.zinc600 } }, 'No se pudo abrir el expediente. Revisa tu conexión: no se ha borrado nada.', React.createElement("div", { style: { marginTop: 14 } }, React.createElement(Btn, { variant: 'outline', style: { minHeight: 44 }, onClick: onRetry }, 'Reintentar'))));
 }
 const PATIENT_EXPEDIENTE_SECTIONS = [{
   key: 'clinicos',
@@ -1013,25 +1027,21 @@ function FillExpedienteGate({
     weight_kg: client.weight_kg != null ? String(client.weight_kg) : ''
   });
   const setPerfilField = k => e => setPerfil(prev => ({ ...prev, [k]: e.target.value }));
-  React.useEffect(() => {
-    window.CBS.getClinicalRecord(client.id).then(rec => {
-      setExp({
-        clinicos: (rec && rec.clinicos) || {},
-        dieteticos: (rec && rec.dieteticos) || {},
-        estilo_vida: (rec && rec.estilo_vida) || {},
-        salud_deportiva: (rec && rec.salud_deportiva) || {},
-        entrenamiento: (rec && rec.entrenamiento) || {}
-      });
-      setLoaded(true);
+  const SECCIONES = Object.keys(exp);
+  const tocado = React.useRef({}); // solo lo que cambió aquí
+  const cargar = () => {
+    setLoaded(false);
+    leerExpediente(client.id).then(({ rec, error }) => {
+      if (!error) setExp(unirExpediente(rec, SECCIONES, {}));
+      setLoaded(error ? 'error' : true);
     });
-  }, [client.id]);
-  const setExpField = (sectionKey, fieldKey) => e => setExp(prev => ({
-    ...prev,
-    [sectionKey]: {
-      ...prev[sectionKey],
-      [fieldKey]: e.target.value
-    }
-  }));
+  };
+  React.useEffect(cargar, [client.id]);
+  const setExpField = (sectionKey, fieldKey) => e => {
+    const value = e.target.value;
+    tocado.current = { ...tocado.current, [sectionKey]: { ...tocado.current[sectionKey], [fieldKey]: value } };
+    setExp(prev => ({ ...prev, [sectionKey]: { ...prev[sectionKey], [fieldKey]: value } }));
+  };
   const renderExpField = (sectionKey, fld) => {
     const value = (exp[sectionKey] && exp[sectionKey][fld.key]) || '';
     if (fld.musculos && client.services !== 'nutricion') return React.createElement(MusculosInteres, {
@@ -1093,13 +1103,13 @@ function FillExpedienteGate({
       setErr(resPerfil.error);
       return;
     }
-    const sections = {
-      clinicos: exp.clinicos || {},
-      dieteticos: exp.dieteticos || {},
-      estilo_vida: exp.estilo_vida || {},
-      salud_deportiva: exp.salud_deportiva || {},
-      entrenamiento: exp.entrenamiento || {}
-    };
+    const { rec, error } = await leerExpediente(client.id);
+    if (error) {
+      setBusy(false);
+      setErr(SIN_GUARDAR);
+      return;
+    }
+    const sections = unirExpediente(rec, SECCIONES, tocado.current);
     if (labPath) sections.bioquimicos = {
       archivo_url: labPath,
       archivo_nombre: labFile.name
@@ -1137,6 +1147,7 @@ function FillExpedienteGate({
       }
     }, "Cargando…");
   }
+  if (loaded === 'error') return React.createElement("div", { style: outerStyle }, React.createElement(ExpedienteSinLeer, { onRetry: cargar }));
   const perfilCard = /*#__PURE__*/React.createElement(Card, {
     style: {
       marginBottom: 14

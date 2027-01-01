@@ -14166,7 +14166,7 @@ Object.assign(window, {
    Terciaria porque ya trabaja en los empujes. Solo es el punto de partida de "Prioridades y volumen": nada se guarda sin él. */
 const ZONA_MUSCULOS = {
   hombros: { 'Deltoide lateral': 0, 'Deltoide posterior': 1, 'Deltoide anterior': 2 }, brazos: { 'Bíceps': 0, 'Tríceps': 0 }, pecho: { 'Pecho': 0 }, espalda: { 'Espalda': 0 }, abdomen: { 'Abdomen': 0 },
-  gluteos: { 'Glúteo': 0 }, pierna_frente: { 'Cuádriceps': 0 }, pierna_atras: { 'Isquiotibiales': 0 }, entrepierna: { 'Aductores': 0 }, pantorrillas: { 'Pantorrilla': 0 }
+  gluteos: { 'Glúteo': 0 }, pierna_frente: { 'Cuádriceps': 0 }, pierna_atras: { 'Isquiotibiales': 0 }, pierna_interior: { 'Aductores': 0 }, pantorrillas: { 'Pantorrilla': 0 }
 };
 const ESCALON_PRIORIDAD = ['Primaria', 'Secundaria', 'Terciaria'];
 const prioridadesDeInteres = v => {
@@ -14180,7 +14180,7 @@ const prioridadesDeInteres = v => {
 // Con un "no", un "menos" o una molestia no se interpreta nada. El texto siempre se enseña junto.
 const ZONA_PALABRAS = {
   hombros: /\b(hombros?|deltoides?|tren superior)\b/, brazos: /\b(brazos?|biceps(?! femoral)|triceps)\b/, pecho: /\b(pechos?|pectoral(es)?|tren superior)\b/, espalda: /\b(espalda|dorsal(es)?|tren superior)\b/, abdomen: /\b(abdomen|abdominal(es)?|abs)\b/,
-  gluteos: /\b(gluteos?|pompas|pompis|nalgas?|tren inferior)\b/, pierna_frente: /\b(piernas?|cuadriceps|tren inferior)\b/, pierna_atras: /\b(piernas?|femoral(es)?|isquios?|isquiotibial(es)?|tren inferior)\b/, entrepierna: /\b(entrepierna|aductor(es)?)\b/, pantorrillas: /\b(pantorrillas?|chamorros?|gemelos?)\b/
+  gluteos: /\b(gluteos?|pompas|pompis|nalgas?|tren inferior)\b/, pierna_frente: /\b(piernas?|cuadriceps|tren inferior)\b/, pierna_atras: /\b(piernas?|femoral(es)?|isquios?|isquiotibial(es)?|tren inferior)\b/, pierna_interior: /\b(entrepierna|aductor(es)?|(pierna|muslo|cara|parte) (interior|interna|interno))\b/, pantorrillas: /\b(pantorrillas?|chamorros?|gemelos?)\b/
 };
 const interesDeTexto = texto => {
   const t = (texto || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
@@ -14195,12 +14195,11 @@ const interesDelExpediente = entrenamiento => {
   const v = contesto ? e.musculos_interes : interesDeTexto(texto);
   return { texto, dice: interesTexto(v), deTexto: !contesto && !!v, parejo: leerInteres(v).parejo, prioridades: prioridadesDeInteres(v) };
 };
-const cargarInteres = async patientId => {
-  try {
-    const { data, error } = await window.CB_SUPA.from('clinical_records').select('entrenamiento').eq('patient_id', patientId).maybeSingle();
-    return error ? { error: true } : interesDelExpediente(data && data.entrenamiento);
-  } catch (e) { return { error: true }; }
-};
+// Si tarda, el panel sigue sin él
+const cargarInteres = patientId => Promise.race([
+  leerExpediente(patientId).then(({ rec, error }) => error ? { error: true } : interesDelExpediente(rec.entrenamiento)),
+  new Promise(r => setTimeout(r, 5000, { error: true }))
+]);
 /* ── Arriba de "Prioridades y volumen": qué quiere el cliente y de dónde salió ── */
 function AvisoInteres({ interes, groups, rows, onAssign }) {
   const h = React.createElement;
@@ -14210,12 +14209,12 @@ function AvisoInteres({ interes, groups, rows, onAssign }) {
   const cita = texto ? '“' + texto + '”' : '';
   const titulo = error ? 'No pude leer su expediente' : puestas ? 'Prioridades puestas según su expediente' : prioridades || parejo || texto ? 'Lo que dice su expediente' : 'Su expediente no dice qué quiere trabajar';
   const cuerpo = error ? 'Revisa tu conexión y vuelve a abrir esta ventana, o elige tú las prioridades.'
-    : prioridades ? (deTexto ? 'Escribió: ' + cita + '. Lo entendí así. ' + dice : dice + (cita ? ' Con sus palabras: ' + cita + '.' : '')) + (puestas ? ' Lo demás quedó en Terciaria. Cambia lo que quieras: nada se guarda hasta que toques "Aplicar al plan".' : '')
+    : prioridades ? (deTexto ? 'Escribió: ' + cita + '. Lo entendí así. ' + dice : dice + (cita ? ' Con sus palabras: ' + cita + '.' : '')) + ' Lo demás, en Terciaria. Nada se guarda hasta que toques "Aplicar al plan".'
     : parejo ? dice + (cita ? ' Con sus palabras: ' + cita + '.' : '') + ' Elige tú las prioridades o usa una plantilla.'
     : texto ? 'Escribió: ' + cita + '. Elige tú las prioridades.' : 'Si lo marcas en su pestaña Expediente, aquí salen puestas.';
-  return h("div", { role: 'status', style: { fontSize: 13.5, lineHeight: 1.5, color: cbColors.zinc600, background: cbColors.zinc50, border: '1px solid ' + cbColors.zinc200, borderRadius: 12, padding: '10px 14px', marginBottom: 12, overflowWrap: 'anywhere' } }, h("div", { style: { fontSize: 14.5, fontWeight: 700, color: cbColors.zinc900 } }, titulo), cuerpo, prioridades ? h("div", { style: { marginTop: 8 } }, h(Btn, {
+  return h("div", { style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px 16px', fontSize: 13.5, lineHeight: 1.5, color: cbColors.zinc600, background: cbColors.zinc50, border: '1px solid ' + cbColors.zinc200, borderRadius: 12, padding: '10px 14px', marginBottom: 12 } }, h("div", { role: 'status', style: { flex: '1 1 260px', overflowWrap: 'anywhere' } }, h("div", { style: { fontSize: 14.5, fontWeight: 700, color: cbColors.zinc900 } }, titulo), cuerpo), prioridades ? h(Btn, {
     size: 'sm', variant: 'outline', style: { minHeight: 44 }, onClick: () => onAssign(puestas ? Object.fromEntries(groups.map(g => [g, '—'])) : prioridades)
-  }, puestas ? 'Quitarlas y empezar de cero' : 'Poner estas prioridades')) : null);
+  }, puestas ? 'Empezar de cero' : 'Poner estas prioridades') : null);
 }
 const prioridadesTexto = map => ['Primaria', 'Secundaria'].map(k => [k, VOL_GROUPS.filter(g => map[g] === k)]).filter(x => x[1].length).map(([k, gs]) => k + ': ' + enLista(gs) + '.').join(' ') + ' Lo demás, en Terciaria.';
 const EXPEDIENTE_SECTIONS = [{
@@ -14479,18 +14478,15 @@ function DTExpediente({
   // Las demás secciones se dejan (bioquímicos/clínicos/estilo de vida también
   // importan para entrenar seguro). Nunca se borran datos ya guardados.
   const visibleSections = EXPEDIENTE_SECTIONS.filter(s => !(client.services === 'entreno' && s.key === 'dieteticos'));
-  React.useEffect(() => {
-    window.CBS.getClinicalRecord(client.id).then(rec => {
-      const base = {
-        notas_generales: (rec && rec.notas_generales) || ''
-      };
-      EXPEDIENTE_SECTIONS.forEach(s => {
-        base[s.key] = (rec && rec[s.key]) || {};
-      });
-      setData(base);
-    });
-  }, [client.id]);
+  const tocado = React.useRef({}); // solo lo que cambió aquí
+  const armar = (rec, cambios) => ({ ...unirExpediente(rec, EXPEDIENTE_SECTIONS.map(s => s.key), cambios), notas_generales: cambios.notas_generales ?? (rec.notas_generales || '') });
+  const cargar = () => {
+    setData(null);
+    leerExpediente(client.id).then(({ rec, error }) => setData(error ? 'error' : armar(rec, {})));
+  };
+  React.useEffect(cargar, [client.id]);
   const updateField = (sectionKey, fieldKey, value) => {
+    tocado.current = { ...tocado.current, [sectionKey]: { ...tocado.current[sectionKey], [fieldKey]: value } };
     setData(prev => ({
       ...prev,
       [sectionKey]: {
@@ -14502,26 +14498,24 @@ function DTExpediente({
   const save = async () => {
     setBusy(true);
     setErr('');
-    const sections = {};
-    EXPEDIENTE_SECTIONS.forEach(s => {
-      sections[s.key] = data[s.key] || {};
-    });
-    sections.notas_generales = data.notas_generales || '';
-    const res = await window.CBS.saveClinicalRecord(client.id, coachId, sections);
+    const { rec, error } = await leerExpediente(client.id);
+    const res = error ? { error: SIN_GUARDAR } : await window.CBS.saveClinicalRecord(client.id, coachId, armar(rec, tocado.current));
     setBusy(false);
     if (res.error) {
       setErr(res.error);
       return;
     }
+    setData(armar(rec, tocado.current)); // si el cliente llenó algo mientras tanto, aquí aparece
     setSavedAt(Date.now());
   };
   const exportPDF = () => {
+    const limpio = t => String(t).replace(/[&<>"]/g, c => '&#' + c.charCodeAt(0) + ';'); // lo escribe el cliente: va como texto, nunca como código
     const sectionHtml = s => {
       const val = f => [f.musculos ? interesTexto((data[s.key] || {}).musculos_interes) : '', (data[s.key] || {})[f.key]].filter(Boolean).join(' ') || '—';
-      const rows = s.fields.map(f => `<div class="row"><span class="lbl">${f.label}</span><span class="val">${val(f)}</span></div>`).join('');
+      const rows = s.fields.map(f => `<div class="row"><span class="lbl">${f.label}</span><span class="val">${limpio(val(f))}</span></div>`).join('');
       return `<h2>${s.title}</h2><div class="section">${rows}</div>`;
     };
-    const html = `<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"><title>Expediente clínico · ${client.name}</title>
+    const html = `<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"><title>Expediente clínico · ${limpio(client.name)}</title>
     <style>body{font-family:-apple-system,BlinkMacSystemFont,sans-serif;max-width:780px;margin:0 auto;padding:32px;color:#111}
     h1{font-size:22px;margin:0 0 4px}h2{font-size:15px;margin:20px 0 8px;color:#065F46;border-bottom:2px solid #D1FAE5;padding-bottom:4px}
     .meta{font-size:12.5px;color:#6B7280;margin-bottom:16px}
@@ -14530,9 +14524,9 @@ function DTExpediente({
     .row:first-child{border-top:none}.lbl{color:#6B7280;flex-shrink:0}.val{text-align:right;font-weight:600}
     @media print{body{padding:12px}}</style></head><body>
     <h1>Expediente clínico</h1>
-    <div class="meta">${client.name} · Generado el ${CB.fmtDate(CB.TODAY)}</div>
+    <div class="meta">${limpio(client.name)} · Generado el ${CB.fmtDate(CB.TODAY)}</div>
     ${visibleSections.map(sectionHtml).join('')}
-    ${data.notas_generales ? `<h2>Notas generales</h2><div class="section"><div class="row"><span class="val" style="text-align:left">${data.notas_generales}</span></div></div>` : ''}
+    ${data.notas_generales ? `<h2>Notas generales</h2><div class="section"><div class="row"><span class="val" style="text-align:left">${limpio(data.notas_generales)}</span></div></div>` : ''}
     <p style="font-size:11px;color:#9CA3AF;margin-top:32px;text-align:center">Corbella Balance · Generado el ${CB.fmtDate(CB.TODAY)}</p>
     </body></html>`;
     const win = window.open('', '_blank');
@@ -14549,6 +14543,7 @@ function DTExpediente({
       }
     }, "Cargando…"));
   }
+  if (data === 'error') return React.createElement(ExpedienteSinLeer, { onRetry: cargar });
   const renderField = (sectionKey, f) => {
     const value = (data[sectionKey] && data[sectionKey][f.key]) || '';
     if (f.musculos && client.services !== 'nutricion') {
@@ -14647,10 +14642,11 @@ function DTExpediente({
     value: data.notas_generales || '',
     rows: 3,
     placeholder: "Cualquier otra observación relevante que no encaje arriba…",
-    onChange: e => setData(prev => ({
-      ...prev,
-      notas_generales: e.target.value
-    }))
+    onChange: e => {
+      const notas_generales = e.target.value;
+      tocado.current = { ...tocado.current, notas_generales };
+      setData(prev => ({ ...prev, notas_generales }));
+    }
   }));
   return React.createElement("div", null, header, err ? React.createElement("div", {
     style: {
