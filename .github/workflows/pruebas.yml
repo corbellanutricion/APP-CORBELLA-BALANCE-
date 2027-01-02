@@ -45,6 +45,8 @@ jobs:
         run: node pruebas/sexo.js
       - name: El borrador del plan usa los números del coach, no guarda nada solo y respeta las alergias
         run: node pruebas/borrador-plan.js
+      - name: El ritmo de peso estimado solo informa y no inventa cuando falta un dato
+        run: node pruebas/ritmo-peso.js
       - name: La tabla de series, las prioridades y los ejercicios dicen el mismo número
         run: node pruebas/dosificacion.js
       - name: Lo que el cliente quiere trabajar llega a las prioridades y el expediente no pierde nada

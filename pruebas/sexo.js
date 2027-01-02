@@ -123,8 +123,8 @@ const pruebas = {
   async 'revisión: toca a los hombres, solo cambia su sexo y quedan en lista sus planes'(abrir) {
     const p = await abrir('', DOS), planes = await tabla(p, 'nutrition_plans'), antes = await sexos(p), resto = () => p.evaluate(() => JSON.stringify(__T.patients.map(({ sex, ...c }) => c))), era = await resto();
     await p.getByText('Revisa quién es hombre').click();
-    igual(await nombres(quienes(p)), ['Carlos Peña', 'Mariana López', 'Raúl Ortiz', 'Elena Vidal', 'Paola Núñez'], 'los que dicen Femenino, primero los activos');
     await p.getByRole('button', { name: 'Ninguno, todas son mujeres' }).waitFor();
+    igual(await nombres(quienes(p)), ['Carlos Peña', 'Mariana López', 'Raúl Ortiz', 'Elena Vidal', 'Paola Núñez'], 'los que dicen Femenino, primero los activos');
     for (const n of ['Carlos Peña', 'Mariana López', 'Raúl Ortiz', 'Mariana López']) await quienes(p).getByRole('button', { name: n }).click(); // Mariana se marca y se desmarca
     igual(await escrito(p), [], 'marcar no guarda');
     // Si uno no se guarda, lo dice y no da nada por terminado
