@@ -939,9 +939,6 @@ function cbCambiarEnOpcion(o, menu, filas, de, por) {
   const { customName, ...resto } = typeof o === 'string' ? { id: o } : o, antes = customName || menu.name, nombre = por && !ya ? cbRenombrarPlatillo(antes, de, por, filas) : antes;
   return { ...resto, scale: 1, customItems, ...(nombre !== menu.name ? { customName: nombre } : {}) };
 }
-// Al elegir menús, lo que le da alergia va hasta el final. Luego cuentan los grupos que le faltan a la receta y después los gustos: un
-// platillo completo con jitomate, que se cambia con un toque, es mejor que uno incompleto sin jitomate.
-const cbAlFinal = ({ choque, missingGroupsCount }) => (choque && choque.tipo === 'alergia' ? 1000 : 0) + missingGroupsCount * 2 + (choque ? 1 : 0);
 /* ── Ventana para cambiar un alimento ──
    Enseña primero los más parecidos, con su cantidad ya calculada, y un buscador para cualquier otro. `platillos` son los que lo
    llevan y `clave` el que se tocó. Sin clave, o si el alimento no va con la persona, el cambio es en todos. */
@@ -1104,25 +1101,28 @@ function cbMetaDeComida(comidas, m, macros) {
 const cbComoOpcion = (id, r) => ({ id, scale: 1, customItems: r.items.map(({ foodId, qty }) => ({ foodId, qty })) });
 // ¿Quedó lejos de lo que le toca a la comida? Más de 10% de las kcal o 20% de la proteína, sin contar diferencias chicas.
 const cbLejos = (r, meta) => Math.abs(r.dif.kcal) * meta.kcal > Math.max(50, meta.kcal * 0.1) || Math.abs(r.dif.protein) * meta.protein > Math.max(8, meta.protein * 0.2);
-// Los menús ya cuadrados a una comida, del mejor al peor: [{ id, r, lejos, nivel }]. Fuera lo que le da alergia y los menús con un
-// alimento que ya no está en el catálogo; después de los que cuadran van los ya usados y los que llevan algo que no le gusta. Entre
-// parecidos gana el que trae la verdura o la fruta que esa comida pide.
-function cbMenusQueCuadran(menus, meta, porciones, evitar, usados) {
+// Los menús ya cuadrados a una comida, del mejor al peor: [{ id, r, lejos, choca, nivel }]. Fuera los menús con un alimento que ya no está en
+// el catálogo y lo que le da alergia, que con `todos` no se quita: va hasta el final. Después de los que cuadran van los ya usados y los que
+// llevan algo que no le gusta. Entre parecidos gana el que trae la verdura o la fruta que esa comida pide.
+function cbMenusQueCuadran(menus, meta, porciones, evitar, usados, todos) {
   const sinVerde = r => ['verdura', 'fruta'].filter(g => porciones && porciones[g] > 0 && !r.items.some(x => cbSinAcentos(x.food.category) === g)).length;
   return menus.filter(m => (m.items || []).every(it => it.food)).map(m => {
-    const choque = evitar.menu(m), r = choque && choque.tipo === 'alergia' ? null : cbCuadrarReceta(m.items || [], meta, porciones), lejos = r && cbLejos(r, meta);
-    return r && { id: m.id, r, lejos, nivel: (lejos ? 4 : 0) + (usados && usados.has(m.id) ? 2 : 0) + (choque ? 1 : 0), error: r.error + 0.25 * sinVerde(r) };
+    const choque = evitar.menu(m), choca = !choque ? 0 : choque.tipo === 'alergia' ? 1000 : 1, r = choca > 1 && !todos ? null : cbCuadrarReceta(m.items || [], meta, porciones), lejos = r && cbLejos(r, meta);
+    return r && { id: m.id, r, lejos, choca, nivel: choca + (lejos ? 4 : 0) + (usados && usados.has(m.id) ? 2 : 0), error: r.error + 0.25 * sinVerde(r) };
   }).filter(Boolean).sort((a, b) => a.nivel - b.nivel || a.error - b.error);
 }
 // Hasta 5 opciones para cada comida, de los menús del coach. Si hay 3 que cuadran no se rellena con las que no. La primera de cada comida
-// busca otra proteína que la de las anteriores.
-function cbArmarComidas(comidas, macros, porciones, menus, evitar) {
+// busca otra proteína que la de las anteriores. `metaDe(comida)` = lo que le toca y `eqDe(comida)` = sus porciones. Con `todos` no se quita lo
+// que le da alergia: después de la primera opción, lo que no va con la persona queda al final. Y una comida sin menús de su tiempo toma de los
+// demás.
+function cbArmarComidas(comidas, metaDe, eqDe, menus, evitar, todos) {
   const porId = new Map(menus.map(m => [m.id, m])), usados = new Set(), primeras = [], tiempos = new Set(comidas.map(m => cbTiempoDe(m.name)));
   const armadas = comidas.map(m => {
-    const tiempo = cbTiempoDe(m.name), meta = cbMetaDeComida(comidas, m, macros), lista = cbMenusQueCuadran(menus.filter(x => x.slot === tiempo), meta, porciones[m.id], evitar, usados);
-    const cuadran = lista.filter(x => !x.lejos), van = cbVariar(cuadran.length >= 3 ? cuadran : lista.slice(0, 3), 5, x => porId.get(x.id), x => x.nivel, tiempo);
+    const tiempo = cbTiempoDe(m.name), meta = metaDe(m), suyos = menus.filter(x => x.slot === tiempo), lista = cbMenusQueCuadran(suyos.length || !todos ? suyos : menus, meta, eqDe(m), evitar, usados, todos);
+    const cuadran = lista.filter(x => x.nivel < 4), van = cbVariar(cuadran.length >= 3 ? cuadran : lista.slice(0, 3), 5, x => porId.get(x.id), x => x.nivel, tiempo);
     const otra = van.findIndex(x => x.nivel === van[0].nivel && !primeras.includes(cbProteinaMenu(porId.get(x.id))));
     if (otra > 0) van.unshift(...van.splice(otra, 1));
+    if (todos) van.push(...van.splice(1).sort((a, b) => a.choca - b.choca));
     if (van[0]) primeras.push(cbProteinaMenu(porId.get(van[0].id)));
     van.forEach(x => usados.add(x.id));
     return { meta, van, comida: { ...m, options: van.map(x => cbComoOpcion(x.id, x.r)) } };
@@ -1279,10 +1279,8 @@ function PlanEditor({
   const [p, setP] = React.useState(plan);
   const [menus, setMenus] = React.useState([]);
   const [exclusions, setExclusions] = React.useState([]);
-  const conBorrador = React.useRef(false); // este plan se armó con "Armar borrador"
   const recentlyShown = React.useRef({}); // { 'mealId_optIdx': [menuId, menuId, ...] } — evita repetir al regenerar
   const [busy, setBusy] = React.useState(false);
-  const [genBusy, setGenBusy] = React.useState(false);
   const [composingMeal, setComposingMeal] = React.useState(null); // id (o índice) del tiempo de comida que está componiendo IA ahora mismo
   const [err, setErr] = React.useState('');
   const [menuBuilder, setMenuBuilder] = React.useState(false);
@@ -1518,9 +1516,25 @@ function PlanEditor({
   const pct = p.kcal ? Math.round(tot.kcal / p.kcal * 100) : 0;
   const slotOf = cbTiempoDe;
   // Las kcal que le tocan a una comida: las de sus porciones o, si no tiene, su parte del día.
-  const kcalDeComida = m => {
-    const eq = mealEq[m.id] || mealEq[m.name] || {}, peso = x => slotOf(x.name) === 'Colación' ? 0.4 : 1;
-    return EQ_GROUPS.reduce((t, g) => t + (parseFloat(eq[g.key]) || 0) * g.kcal, 0) || (p.kcal || 0) * peso(m) / (p.meals.reduce((t, x) => t + peso(x), 0) || 1);
+  const eqDe = m => mealEq[m.id] || mealEq[m.name] || {};
+  const parteDelPlan = m => { const peso = x => slotOf(x.name) === 'Colación' ? 0.4 : 1; return peso(m) / (p.meals.reduce((t, x) => t + peso(x), 0) || 1); };
+  const kcalDeComida = m => getEqTotals(eqDe(m)).kcal || (p.kcal || 0) * parteDelPlan(m);
+  // Lo mismo con sus macros, para poner gramos. Las porciones van de media en media y entre todas se pasan un poco de las metas del plan:
+  // si es menos de 10% mandan las metas; si es más, el coach las cambió a propósito y mandan ellas.
+  const metaDeComida = m => {
+    const de = x => { const t = getEqTotals(eqDe(x)); return { kcal: t.kcal, protein: t.p, carbs: t.c, fat: t.f }; }, suya = de(m);
+    return CB_MACROS.reduce((o, k) => { const veces = (p[k] || 0) / p.meals.reduce((t, x) => t + de(x)[k], 0); return { ...o, [k]: suya.kcal ? suya[k] * (veces > 0.9 && veces < 1.1 ? veces : 1) : (p[k] || 0) * parteDelPlan(m) }; }, {});
+  };
+  // Cuántas porciones de cada grupo le faltan a una opción. Se cuentan por el macro que define la porción (7 g de proteína, 15 de carbohidrato,
+  // 5 de grasa) y no por sus kcal: por kcal, 245 g de tilapia parecían 4 porciones de proteína y son 7. Si la comida ya llega a ese macro con
+  // otro grupo, como la proteína de un yogurt, no falta nada. Verdura y fruta sí se piden por ellas mismas. `nada` = no lleva de ese grupo.
+  const leFalta = (m, o) => {
+    const eq = eqDe(m), menu = o && menuById(optId(o)), lleva = menu ? cbFilasDeOpcion(o, menu, porId).filter(x => x.food) : [];
+    return !lleva.length ? [] : EQ_GROUPS.filter(g => parseFloat(eq[g.key]) > 0).map(g => {
+      const [macro, gramos] = CB_EQ[g.key], da = xs => xs.reduce((s, x) => s + (+x.food[macro] || 0) * x.qty / 100, 0) / gramos, suyos = lleva.filter(x => cbSinAcentos(x.food.category) === g.key);
+      const delGrupo = parseFloat(eq[g.key]) - da(suyos), enTotal = g.key === 'verdura' || g.key === 'fruta' ? delGrupo : metaDeComida(m)[macro] / gramos - da(lleva);
+      return { g, gap: Math.floor(Math.min(delGrupo, enTotal) * 2 + 0.1) / 2, nada: !suyos.length }; // a medias porciones
+    }).filter(x => x.gap >= 0.5);
   };
   // Adivina el "estilo" de un alimento por palabras clave en su nombre — para que la
   // combinación no mezcle cosas raras juntas (ej. salmón con coco fresco). No es perfecto
@@ -1716,17 +1730,12 @@ function PlanEditor({
     if (!p.kcal) return;
     const mm = p.meals[mealIdx];
     const slot = slotOf(mm.name);
-    const round5 = v => Math.round(v / 5) * 5;
-    const eq = mealEq[mm.id] || mealEq[mm.name] || {};
-    const hasEq = EQ_GROUPS.some(g => parseFloat(eq[g.key]) > 0);
-    const requiredGroups = hasEq ? EQ_GROUPS.filter(g => parseFloat(eq[g.key]) > 0) : [];
-    const weightOf = s => s === 'Colación' ? 0.4 : 1;
-    const sumW = p.meals.reduce((a, m) => a + weightOf(slotOf(m.name)), 0) || 1;
-    const target = hasEq ? EQ_GROUPS.reduce((t, g) => t + (parseFloat(eq[g.key]) || 0) * g.kcal, 0) : p.kcal * weightOf(slot) / sumW;
     const availableMenus = menus.filter(m => !exclusions.includes(m.id));
     const currentIds = (mm.options || []).map(o => optId(o));
     const cands = availableMenus.filter(x => x.slot === slot);
-    const allForSlot = (cands.length ? cands : availableMenus).filter(x => x.baseKcalOK !== false);
+    const delTiempo = (cands.length ? cands : availableMenus).filter(x => x.baseKcalOK !== false);
+    // Lo que le da alergia solo se ofrece si no hay ningún otro
+    const sinAlergia = delTiempo.filter(x => (evitar.menu(x) || {}).tipo !== 'alergia'), allForSlot = sinAlergia.length ? sinAlergia : delTiempo;
 
     // No repetir: excluir lo que ya está visible en el resto de opciones + lo mostrado antes en ESTA opción
     const trackKey = mm.id + '_' + optIdx;
@@ -1738,255 +1747,28 @@ function PlanEditor({
       pool = allForSlot.filter(x => !currentIds.includes(x.id));
     }
     if (!pool.length) pool = allForSlot; // último recurso: catálogo muy chico para ese slot
-    const poner = opcion => setP(prev => ({ ...prev, meals: prev.meals.map((m, i) => i !== mealIdx ? m : { ...m, options: (m.options || []).map((o, j) => j === optIdx ? opcion : o) }) }));
-    if (conBorrador.current) { // un plan armado con el borrador: la opción nueva se elige y se cuadra con la misma regla que las demás
-      const lista = cbMenusQueCuadran(pool, cbMetaDeComida(p.meals, mm, p), eq, evitar), cerca = lista.slice(0, 3).filter(x => x.nivel === lista[0].nivel), otra = cerca[Math.floor(Math.random() * cerca.length)];
-      if (!otra) return;
-      recentlyShown.current[trackKey] = [...(recentlyShown.current[trackKey] || []), otra.id].slice(-20);
-      return poner(cbComoOpcion(otra.id, otra.r));
-    }
-
-    const norm = s => (s || '').toString().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
-    const scored = pool.map(x => ({
-      id: x.id,
-      baseKcal: menuMacros(x, 1).kcal,
-      // Igual que en "Generar menús": cuántos grupos requeridos le faltan a esta receta de
-      // por sí — priorizamos 0 huecos para que cuadre solo al escalar, sin rellenar.
-      missingGroupsCount: requiredGroups.filter(g => !(x.items || []).some(it => it.food && norm(it.food.category) === norm(g.key))).length,
-      choque: evitar.menu(x)
-    })).filter(x => x.baseKcal > 0).sort((a, b) => cbAlFinal(a) - cbAlFinal(b) || Math.abs(a.baseKcal - target) - Math.abs(b.baseKcal - target));
-    if (!scored.length) return;
-    // Elegimos al azar entre los 3 más cercanos al objetivo (no siempre el #1) — así "regenerar"
-    // de verdad da variedad, en vez de converger siempre al mismo resultado cuando el catálogo
-    // para esta comida tiene pocas opciones.
-    const bestFewOpts = scored.slice(0, 3).filter(x => scored[0].choque || !x.choque);
-    const best = bestFewOpts[Math.floor(Math.random() * bestFewOpts.length)];
-    recentlyShown.current[trackKey] = [...seen, best.id].slice(-20);
-
-    // Con porciones asignadas: construir directo de esos números (igual que "Generar menús"),
-    // siempre del catálogo — sin intentar reusar de la receta original (esa rama era la
-    // que fallaba de forma inconsistente).
-    let newOpt = {
-      id: best.id,
-      scale: Math.round(target / best.baseKcal * 100) / 100
-    };
-    if (requiredGroups.length) {
-      const menu = menuById(best.id);
-      const missingHere = [];
-      const customItemsMap = {};
-      requiredGroups.forEach(g => {
-        const portionsN = parseFloat(eq[g.key]) || 0;
-        const targetGroupKcal = portionsN * g.kcal;
-
-        // Igual que en generateMenus: si el grupo ya tiene alimento(s) en la receta, se
-        // escalan proporcionalmente (respetando la proporción original), no se reemplazan
-        // por uno solo. Solo se autocompleta del catálogo si el grupo está ausente.
-        const existingInGroup = menu ? (menu.items || []).filter(it => it && it.food && it.food.portion_g > 0 && norm(it.food.category) === norm(g.key)) : [];
-        if (existingInGroup.length) {
-          const baseGroupKcal = existingInGroup.reduce((s, it) => s + (it.food.kcal || 0) * (it.qty || 0) / 100, 0);
-          const factor = baseGroupKcal > 0 ? targetGroupKcal / baseGroupKcal : 0;
-          const scaledItems = existingInGroup.map(it => ({
-            foodId: it.foodId,
-            qty: round5(it.qty * factor)
-          })).filter(it => it.qty >= 5);
-          if (scaledItems.length) {
-            scaledItems.forEach(it => {
-              customItemsMap[it.foodId] = (customItemsMap[it.foodId] || 0) + it.qty;
-            });
-          } else {
-            missingHere.push(g.label);
-          }
-          return;
-        }
-        // Si el grupo no existe en la receta, YA NO se agrega un alimento ajeno del catálogo
-        // (podía salir algo sin relación con la receta) — se reporta como faltante y el coach
-        // decide manualmente qué agregar, si quiere, desde "Ajustar".
-        missingHere.push(g.label);
-      });
-      if (menu) {
-        (menu.items || []).forEach(it => {
-          if (!it || !it.food) return;
-          const belongsToRequired = requiredGroups.some(g => norm(it.food.category) === norm(g.key));
-          if (!belongsToRequired && !(it.foodId in customItemsMap)) {
-            customItemsMap[it.foodId] = it.qty;
-          }
-        });
-      }
-      if (missingHere.length) alert('Esta receta se dejó incompleta en: ' + missingHere.join(', ') + ' — no había ningún alimento de ese grupo ya en la receta (y ya no se agrega uno del catálogo automáticamente, para no meter algo que no pega). Agrégalo tú manualmente desde "Ajustar" si quieres completarlo.');
-      const customItems = Object.keys(customItemsMap).map(foodId => ({
-        foodId,
-        qty: customItemsMap[foodId]
-      }));
-      if (customItems.length) newOpt = {
-        id: best.id,
-        scale: 1,
-        customItems
-      };
-    }
-    poner(newOpt);
+    const lista = cbMenusQueCuadran(pool, metaDeComida(mm), eqDe(mm), evitar, null, true);
+    // Al azar entre las 3 mejores, para que de verdad dé variedad y no siempre la misma
+    const cerca = lista.slice(0, 3).filter(x => x.nivel === lista[0].nivel), otra = cerca[Math.floor(Math.random() * cerca.length)];
+    if (!otra) return;
+    recentlyShown.current[trackKey] = [...(recentlyShown.current[trackKey] || []), otra.id].slice(-20);
+    setP(prev => ({ ...prev, meals: prev.meals.map((m, i) => i !== mealIdx ? m : { ...m, options: (m.options || []).map((o, j) => j === optIdx ? cbComoOpcion(otra.id, otra.r) : o) }) }));
   };
-  const generateMenus = async () => {
+  // Arma las opciones de todas las comidas con la misma regla que el borrador. Cada comida apunta a sus porciones y no se quita nada: lo que le
+  // da alergia va al final y se avisa. Se arma solo con los alimentos que ya trae cada receta, sin esperar al catálogo.
+  const generateMenus = () => {
     if (!p.kcal) return alert('Primero calcula las calorías del plan en el dietocálculo.');
-    if (genBusy) return; // evita que un doble clic dispare dos generaciones a la vez
-    setGenBusy(true);
-    // Los menús se arman solo con los alimentos que cada receta ya trae: no hay que esperar al
-    // catálogo (antes se esperaba, y si no llegaba el botón se quedaba en "Generando" sin fin).
-    // Compara categorías sin importar mayúsculas/acentos — evita que una diferencia de
-    // captura (ej. "Proteína" vs "proteina") rompa el emparejamiento en silencio.
-    const norm = s => (s || '').toString().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
-    const missingWarnings = []; // { mealName, groupLabel } — grupos que no se pudieron completar y por qué
-    const diagnosticTraces = []; // TEMPORAL: rastro detallado por comida para diagnosticar el problema reportado
-
-    // Todo el cálculo se hace aquí, de forma normal (no dentro del actualizador de setP,
-    // que React puede ejecutar en otro momento) — así el aviso de abajo sí ve los datos reales.
-    const availableMenus = menus.filter(m => !exclusions.includes(m.id));
-    const weightOf = slot => slot === 'Colación' ? 0.4 : 1;
-    const sumW = p.meals.reduce((a, mm) => a + weightOf(slotOf(mm.name)), 0) || 1;
-    const newMeals = p.meals.map(mm => {
-      const slot = slotOf(mm.name);
-      const eq = mealEq[mm.id] || mealEq[mm.name] || {};
-      const hasEq = EQ_GROUPS.some(g => parseFloat(eq[g.key]) > 0);
-      const targetKcal = hasEq ? EQ_GROUPS.reduce((t, g) => t + (parseFloat(eq[g.key]) || 0) * g.kcal, 0) : p.kcal * weightOf(slot) / sumW;
-      const targetP = hasEq ? EQ_GROUPS.reduce((t, g) => t + (parseFloat(eq[g.key]) || 0) * g.p, 0) : null;
-      const targetC = hasEq ? EQ_GROUPS.reduce((t, g) => t + (parseFloat(eq[g.key]) || 0) * g.c, 0) : null;
-      const targetF = hasEq ? EQ_GROUPS.reduce((t, g) => t + (parseFloat(eq[g.key]) || 0) * g.f, 0) : null;
-      const cands = availableMenus.filter(x => x.slot === slot);
-      const requiredGroupsEarly = hasEq ? EQ_GROUPS.filter(g => parseFloat(eq[g.key]) > 0) : [];
-      const pool = cbVariar((cands.length ? cands : availableMenus).map(x => {
-        const base = menuMacros(x, 1);
-        if (!base.kcal) return null;
-        const scale = Math.round(targetKcal / base.kcal * 100) / 100;
-        const scaled = {
-          p: base.protein * scale,
-          c: base.carbs * scale,
-          f: base.fat * scale
-        };
-        const score = hasEq && targetP !== null ? Math.abs(scaled.p - targetP) * 3 + Math.abs(scaled.c - targetC) + Math.abs(scaled.f - targetF) : Math.abs(base.kcal - targetKcal);
-        // Cuántos de los grupos requeridos NO tiene esta receta de por sí (ej. le falta
-        // "fruta"). Priorizamos recetas con 0 huecos — así, al escalar, cuadra solo, sin
-        // tener que rellenar con nada del catálogo ni avisar que algo quedó incompleto.
-        const missingGroupsCount = requiredGroupsEarly.filter(g => !(x.items || []).some(it => it.food && norm(it.food.category) === norm(g.key))).length;
-        return {
-          id: x.id,
-          scale,
-          score,
-          missingGroupsCount,
-          choque: evitar.menu(x)
-        };
-      }).filter(Boolean).sort((a, b) => cbAlFinal(a) - cbAlFinal(b) || a.score - b.score), 5, x => menuById(x.id), cbAlFinal, slot);
-      const requiredGroups = requiredGroupsEarly;
-
-      const options = pool.map((x, xi) => {
-        if (!requiredGroups.length) return {
-          id: x.id,
-          scale: x.scale
-        };
-        const menu = menuById(x.id);
-        if (!menu) return {
-          id: x.id,
-          scale: x.scale
-        };
-        const trace = [];
-        const customItemsMap = {}; // foodId -> qty acumulada (defensivo por si dos grupos tocaran el mismo id)
-        requiredGroups.forEach(g => {
-          const portionsN = parseFloat(eq[g.key]) || 0;
-          const targetGroupKcal = portionsN * g.kcal;
-
-          // Alimentos que YA están en la receta y pertenecen a este grupo — pueden ser uno
-          // o varios (ej. tortilla + papa, ambos "carbohidrato"). Se escalan TODOS de forma
-          // proporcional a como ya venían en la receta original (respetando esa proporción,
-          // sin que el sistema decida el reparto), redondeando cada uno a múltiplos de 5g.
-          // Si un alimento cae por debajo de 5g al escalar hacia abajo, se elimina.
-          const existingInGroup = (menu.items || []).filter(it => it && it.food && it.food.portion_g > 0 && norm(it.food.category) === norm(g.key));
-          if (existingInGroup.length) {
-            const baseGroupKcal = existingInGroup.reduce((s, it) => s + (it.food.kcal || 0) * (it.qty || 0) / 100, 0);
-            const factor = baseGroupKcal > 0 ? targetGroupKcal / baseGroupKcal : 0;
-            const scaledItems = existingInGroup.map(it => ({
-              foodId: it.foodId,
-              name: it.food.name,
-              qty: Math.round(it.qty * factor / 5) * 5
-            })).filter(it => it.qty >= 5);
-            if (scaledItems.length) {
-              scaledItems.forEach(it => {
-                customItemsMap[it.foodId] = (customItemsMap[it.foodId] || 0) + it.qty;
-              });
-              trace.push(`  ${g.label} (necesita ${eq[g.key]} porc. / ${targetGroupKcal}kcal): escala \xD7${factor.toFixed(3)} sobre ${existingInGroup.length} alimento(s) ya en receta \u2192 ` + scaledItems.map(it => `${it.name} ${it.qty}g`).join(' + '));
-            } else {
-              if (!missingWarnings.some(w => w.mealName === mm.name && w.groupLabel === g.label)) {
-                missingWarnings.push({
-                  mealName: mm.name,
-                  groupLabel: g.label
-                });
-              }
-              trace.push(`  ${g.label}: los alimentos ya en receta escalaron a <5g (objetivo muy bajo) \u2192 grupo quedó vacío`);
-            }
-            return;
-          }
-
-          // El grupo no tiene NINGÚN alimento en la receta original. Antes aquí se autocompletaba
-          // con uno del catálogo, pero eso podía meter alimentos sin relación con la receta —
-          // ahora se reporta como faltante y el coach decide manualmente qué agregar (si quiere)
-          // desde "Ajustar", sin que el generador invente algo por su cuenta.
-          if (trace) trace.push(`  ${g.label} (necesita ${eq[g.key]} porc.): ausente en receta \u2192 NO se autocompleta, queda como faltante`);
-          if (!missingWarnings.some(w => w.mealName === mm.name && w.groupLabel === g.label)) {
-            missingWarnings.push({
-              mealName: mm.name,
-              groupLabel: g.label
-            });
-          }
-          return;
-        });
-
-        // Alimentos de la receta que no pertenecen a ningún grupo con equivalentes asignados
-        // (ej. sal, especias, "libres") se conservan tal cual — antes desaparecían del menú
-        // generado porque customItems solo incluía los grupos requeridos.
-        (menu.items || []).forEach(it => {
-          if (!it || !it.food) return;
-          const belongsToRequired = requiredGroups.some(g => norm(it.food.category) === norm(g.key));
-          if (!belongsToRequired && !(it.foodId in customItemsMap)) {
-            customItemsMap[it.foodId] = it.qty;
-          }
-        });
-
-        const customItems = Object.keys(customItemsMap).map(foodId => ({
-          foodId,
-          qty: customItemsMap[foodId]
-        }));
-        diagnosticTraces.push(`${mm.name} · Op.${xi + 1} "${menu.name}":\n` + trace.join('\n'));
-        return customItems.length ? {
-          id: x.id,
-          scale: 1,
-          customItems
-        } : {
-          id: x.id,
-          scale: x.scale
-        };
-      });
-      return {
-        ...mm,
-        options
-      };
-    });
-    setP(prev => ({
-      ...prev,
-      meals: newMeals
+    const { meals, armadas } = cbArmarComidas(p.meals, metaDeComida, eqDe, menus.filter(m => !exclusions.includes(m.id)), evitar, true);
+    setP(prev => ({ ...prev, meals }));
+    const choques = alergiasTxt ? conAlergia(cbPlatillos(meals, menus, porId)) : [];
+    const porRevisar = meals.flatMap((m, i) => !m.options.length ? ['• ' + m.name + ': no hay menús que le sirvan'] : m.options.flatMap((o, j) => {
+      const sin = leFalta(m, o).filter(f => f.nada && f.gap >= 1).map(f => f.g.label.toLowerCase());
+      return sin.length || armadas[i].van[j].lejos ? ['• ' + m.name + ', «' + menuById(o.id).name + '»: ' + (sin.length ? 'no lleva ' + sin.join(' ni ') : 'no llega bien a lo que le toca')] : [];
     }));
-    setGenBusy(false);
-    // Los avisos se retrasan un instante para que el navegador termine de pintar los
-    // menús generados ANTES de congelarse con la ventana emergente — si el alert()
-    // corre inmediato, puede interferir con el momento en que React guarda/muestra los datos.
-    const choquesNuevos = alergiasTxt ? conAlergia(cbPlatillos(newMeals, menus, porId)) : [];
+    // Un instante después, para que los menús ya estén pintados cuando salga la ventana
     setTimeout(() => {
-      if (choquesNuevos.length) alert('Revisa antes de activar: el expediente dice "' + alergiasTxt + '" y estas opciones podrían chocar:\n\n' + choquesNuevos.map(c => '• ' + c).join('\n') + '\n\nNo se quitó ninguna; tú decides.');
-      if (missingWarnings.length) {
-        const lines = [...new Set(missingWarnings.map(w => `• ${w.groupLabel} en ${w.mealName}`))].join('\n');
-        alert('Generé los menús, pero para estos grupos ninguna receta de tu catálogo (para ese tiempo de comida) trae ese tipo de alimento, así que se quedaron incompletos en vez de agregarles algo que no venía en la receta:\n\n' + lines + '\n\nSi quieres que cuadren, puedes: (a) agregar una receta a tu catálogo que sí incluya ese grupo para esa comida, o (b) completarlo tú manualmente en cada opción con el botón "Ajustar".');
-      }
-      if (diagnosticTraces.length) {
-        // Diagnóstico disponible en consola del navegador si algún día hace falta depurar
-        // (F12 → Console) — ya no se muestra como popup, el bug que motivó esto quedó resuelto.
-        console.log('DIAGNÓSTICO:\n\n' + diagnosticTraces.join('\n\n'));
-      }
+      if (choques.length) alert('Revisa antes de activar: el expediente dice "' + alergiasTxt + '" y estas opciones podrían chocar:\n\n' + choques.map(c => '• ' + c).join('\n') + '\n\nNo se quitó ninguna; tú decides.');
+      if (porRevisar.length) alert('Generé los menús. Revisa estas opciones:\n\n' + porRevisar.slice(0, 12).join('\n') + (porRevisar.length > 12 ? '\n• y ' + (porRevisar.length - 12) + ' más' : '') + '\n\nCambia sus cantidades con «Ajustar» o pide otra con «Generar otra opción».');
     }, 300);
   };
   const exportPDF = () => {
@@ -2272,8 +2054,7 @@ function PlanEditor({
   // El borrador llena de una vez la calculadora, las porciones y los menús. No guarda nada.
   const armarBorrador = (c, comidas, alergias) => {
     const r = computeCalc(c), macros = { kcal: r.planKcal, protein: r.gP, carbs: r.gC, fat: r.gF }, eq = porcionesDe(comidas, macros);
-    const quedo = cbArmarComidas(comidas, macros, eq, menus.filter(m => !exclusions.includes(m.id)), cbEvitar(alergias, gustosTxt));
-    conBorrador.current = true;
+    const quedo = cbArmarComidas(comidas, m => cbMetaDeComida(comidas, m, macros), m => eq[m.id], menus.filter(m => !exclusions.includes(m.id)), cbEvitar(alergias, gustosTxt));
     setMealEq(eq);
     setHecho(null);
     setP({ ...p, calc: c, ...macros, meals: quedo.meals });
@@ -3074,9 +2855,8 @@ function PlanEditor({
       size: "sm",
       variant: "secondary",
       onClick: generateMenus,
-      disabled: genBusy,
       title: "Asigna autom\xE1ticamente men\xFAs que se acerquen a las calor\xEDas del plan"
-    }, genBusy ? 'Generando…' : 'Generar menús'), /*#__PURE__*/React.createElement(Btn, {
+    }, 'Generar menús'), /*#__PURE__*/React.createElement(Btn, {
       size: "sm",
       variant: "outline",
       onClick: () => setMenuBuilder(true)
@@ -3427,42 +3207,7 @@ function PlanEditor({
     const totals = getEqTotals(eq);
     const hasEq = EQ_GROUPS.some(g => parseFloat(eq[g.key]) > 0);
 
-    // Cuánto de cada grupo entrega REALMENTE la opción activa del menú (como el
-    // volumen de entrenamiento: "te faltan X series" pero aquí con porciones).
-    const refOpt = (m.options || [])[0];
-    const refMenu = refOpt ? menuById(optId(refOpt)) : null;
-    const refCustom = refOpt && typeof refOpt === 'object' && refOpt.customItems || null;
-    const byIdRef = {};
-    if (refMenu) {
-      (refMenu.items || []).forEach(it => {
-        byIdRef[it.foodId] = it.food;
-      });
-      (allFoods || []).forEach(f => {
-        if (!byIdRef[f.id]) byIdRef[f.id] = f;
-      });
-    }
-    const rowsRef = refMenu ? refCustom && refCustom.length ? refCustom.map(ci => ({
-      qty: ci.qty,
-      food: byIdRef[ci.foodId]
-    })) : (refMenu.items || []).map(it => ({
-      qty: it.qty * optScale(refOpt),
-      food: it.food
-    })) : [];
-    const deliveredKcalByGroup = {};
-    rowsRef.forEach(r => {
-      if (!r.food) return;
-      const cat = r.food.category;
-      deliveredKcalByGroup[cat] = (deliveredKcalByGroup[cat] || 0) + (r.food.kcal || 0) * (r.qty / 100);
-    });
-    const gaps = hasEq && refMenu ? EQ_GROUPS.filter(g => parseFloat(eq[g.key]) > 0).map(g => {
-      const neededPortions = parseFloat(eq[g.key]) || 0;
-      const deliveredPortions = (deliveredKcalByGroup[g.key] || 0) / g.kcal;
-      const gap = Math.round((neededPortions - deliveredPortions) * 2) / 2; // a medias porciones
-      return {
-        g,
-        gap
-      };
-    }).filter(x => x.gap >= 0.5) : [];
+    const gaps = leFalta(m, (m.options || [])[0]);
     return /*#__PURE__*/React.createElement("div", {
       style: {
         marginTop: 12,
