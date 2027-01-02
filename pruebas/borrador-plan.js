@@ -28,6 +28,11 @@ const sumaDelDia = async (p, n) => {
   const ops = [...(await p.locator('#cb-comidas').innerText()).replace(/,/g, '').matchAll(/(\d+) kcal · P (\d+) · C (\d+) · G (\d+)/g)].map(x => x.slice(1).map(Number)), prom = [0, 1, 2, 3].map(i => ops.reduce((t, x) => t + x[i], 0) / n);
   cierto(dice.every(x => /^\d+$/.test(x)) && prom.every((x, i) => Math.abs(x - dice[i]) <= 3), 'la tarjeta dice ' + dice + ' y las opciones dan ' + prom);
 };
+// Las etiquetas "▼ Proteína: faltan 1" que están en pantalla, con los gramos que de verdad le faltan a la opción 1 contra lo asignado a esa comida
+const etiquetas = p => p.evaluate(() => [...document.querySelectorAll('#cb-comidas span[title^="El menú de la Op. 1 trae menos"]')].map(s => {
+  const bloque = s.parentElement.parentElement, lee = (x, re) => x.innerText.replace(/,/g, '').match(re).slice(1).map(Number), [P, C, G] = lee(bloque, / kcal · P(\d+)g C(\d+)g G(\d+)g/), [p, c, g] = lee(bloque.parentElement, / kcal · P (\d+) · C (\d+) · G (\d+)/);
+  const [, grupo, faltan] = s.innerText.match(/▼\s*(.+): faltan ([\d.]+)/); return { grupo, faltan: +faltan, gramos: { Proteína: P - p, Carbohidrato: C - c, Grasa: G - g }[grupo] };
+}));
 const escrito = p => p.evaluate(() => __writes.map(w => w[1]));
 const aNutricion = '#/clientes/p5/nutricion';
 
@@ -53,7 +58,7 @@ const pruebas = {
     const r = await p.evaluate(async () => {
       const menus = await CBS.listMenus(), malas = [], nada = { menu: () => null };
       for (const comidas of [['Desayuno', 'Comida', 'Cena'], ['Desayuno', 'Comida', 'Colación', 'Cena']]) for (const [kcal, protein, carbs, fat] of [[1400, 123, 140, 39], [1820, 137, 205, 51], [2200, 154, 275, 61], [2600, 180, 325, 72]]) {
-        const lista = comidas.map(name => ({ id: name, name })), por = Object.fromEntries(comidas.map(n => [n, { verdura: /Comida|Cena/.test(n) ? 2 : 0, fruta: /Des|Col/.test(n) ? 1 : 0 }])), { armadas } = cbArmarComidas(lista, { kcal, protein, carbs, fat }, por, menus, nada);
+        const lista = comidas.map(name => ({ id: name, name })), por = Object.fromEntries(comidas.map(n => [n, { verdura: /Comida|Cena/.test(n) ? 2 : 0, fruta: /Des|Col/.test(n) ? 1 : 0 }])), { armadas } = cbArmarComidas(lista, m => cbMetaDeComida(lista, m, { kcal, protein, carbs, fat }), m => por[m.id], menus, nada);
         const dia = k => armadas.reduce((t, a) => t + a.van[0].r.total[k], 0), que = comidas.length + ' comidas, ' + kcal;
         if (Math.abs(dia('kcal') / kcal - 1) > 0.05 || Math.abs(dia('protein') / protein - 1) > 0.08) malas.push(que + ': ' + Math.round(dia('kcal')) + ' kcal y ' + Math.round(dia('protein')) + ' g');
         armadas.forEach(a => { if (a.van.length < 3) malas.push(que + ': pocas opciones'); a.van.forEach(x => x.r.items.forEach(it => { if (/^(Huevo Entero|Tortilla de Maíz|Pan Blanco)$/.test(it.food.name) && it.qty % it.food.portion_g) malas.push(it.food.name + ' ' + it.qty); if (/^Aceite/.test(it.food.name) && it.qty > 15) malas.push('mucho aceite'); })); });
@@ -115,6 +120,35 @@ const pruebas = {
     for (let i = 0; i < 4; i++) { await p.getByTitle('Generar otra opción').first().click(); await p.waitForTimeout(60); vistas.push(await lee()); }
     cierto(vistas.every(x => Math.abs(x / meta - 1) < 0.25), 'proteína de las nuevas: ' + vistas + ' contra ' + Math.round(meta));
     await p.getByLabel('Calorías (kcal)').fill('2500'); await p.getByText(/Las metas del plan ya no son las de este borrador/).waitFor();
+  },
+
+  async '"Generar menús" llega a las metas del plan, con porciones y sin ellas'(abrir) {
+    const p = await abrir(aNutricion, ana({})); await nuevo(p);
+    for (const porciones of [false, true]) for (const meta of [[1750, 136, 193, 49], [2400, 180, 240, 80]]) {
+      for (const [i, n] of ['Calorías (kcal)', 'Proteína (g)', 'Carbohidratos (g)', 'Grasas (g)'].entries()) await p.getByLabel(n).fill(String(meta[i]));
+      if (porciones) await toca(p, 'Calcular automático');
+      await p.getByRole('button', { name: /^Generar menús/ }).click(); await p.waitForTimeout(100); igual(await opciones(p), 15, 'opciones');
+      const ops = [...(await p.locator('#cb-comidas').innerText()).replace(/,/g, '').matchAll(/(\d+) kcal · P (\d+) · C (\d+) · G (\d+)/g)].map(x => x.slice(1).map(Number)), veces = i => ops.reduce((t, x) => t + x[i], 0) / 5 / meta[i];
+      cierto(Math.abs(veces(0) - 1) < 0.05 && Math.abs(veces(1) - 1) < 0.08, (porciones ? 'con' : 'sin') + ' porciones, ' + meta + ': el día da ' + [0, 1, 2, 3].map(i => Math.round(veces(i) * meta[i])));
+    }
+  },
+
+  async '"Generar otra opción" no trae lo que le da alergia mientras haya otro platillo'(abrir) {
+    const p = await abrir(aNutricion, ana({}, { dieteticos: { alergias_alimentarias: 'Pescado, atún' } })); await nuevo(p); await p.getByLabel('Calorías (kcal)').fill('1800');
+    await p.getByRole('button', { name: /^Generar menús/ }).click(); await p.waitForTimeout(100);
+    const vistos = new Set(), cena = p.getByTitle('Generar otra opción').last(), peces = () => p.evaluate(() => [...document.querySelectorAll('#cb-comidas button[title*="Cambiar "]')].filter(b => /Atún|Tilapia|Salmón|Pescado/.test(b.title)).length);
+    for (let i = 0; i < 16; i++) { await cena.click(); await p.waitForTimeout(30); igual(await peces(), 0, 'toque ' + (i + 1)); vistos.add(await cena.locator('../..').innerText()); }
+    cierto(vistos.size >= 5, 'sigue dando variedad: ' + vistos.size);
+  },
+
+  async 'las etiquetas "faltan" solo salen cuando a la comida de verdad le falta'(abrir) {
+    const p = await abrir(aNutricion, ana({})); await nuevo(p);
+    for (const objetivo of ['Perder grasa y cuidar músculo', 'Perder peso', 'Ganar músculo']) {
+      await toca(p, objetivo); await p.getByRole('button', { name: /^(Volver a armar|Armar borrador)$/ }).click(); await p.getByText('Qué revisar').waitFor();
+      igual((await etiquetas(p)).filter(x => x.gramos < { Proteína: 2, Carbohidrato: 5, Grasa: 1 }[x.grupo]), [], objetivo + ', etiquetas falsas');
+    }
+    const casilla = p.locator('#cb-comidas').getByText('Proteína', { exact: true }).first().locator('xpath=following-sibling::div//input'); await casilla.fill(String(Number(await casilla.inputValue()) + 3));
+    const [x] = (await etiquetas(p)).filter(x => x.grupo === 'Proteína'); cierto(x && x.faltan >= 2 && x.faltan <= 4, 'si le asigna 3 porciones más, lo dice: ' + JSON.stringify(x));
   },
 
   async '"Calcular automático" da las mismas porciones de siempre'(abrir) {
