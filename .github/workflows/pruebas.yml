@@ -51,6 +51,8 @@ jobs:
         run: node pruebas/musculos-expediente.js
       - name: Recomienda movimientos que no se repiten en la semana
         run: node pruebas/movimientos.js
+      - name: Los PDF traen todo y dicen tal cual lo que se escribió
+        run: node pruebas/pdf.js
       - name: Abrir la app y probarla
         run: |
           APP="index.html sw.js supabase.js manifest.json bundle"

@@ -1,6 +1,23 @@
 /* CORBELLA BALANCE — Panel Admin: expediente de cliente
    (programación de nutrición/entreno, analítica de volumen, progreso, seguimiento) */
 
+/* ── Hojas para imprimir (PDF) ──
+   cbHoja`…${dato}…` arma la hoja. Cada dato entra como texto, tal cual se escribió, aunque traiga < o &. Solo una pieza hecha con
+   el mismo cbHoja`…`, o una lista de ellas, entra como diseño. Una hoja nueva se arma igual y se abre con cbImprimir. */
+class CbPieza {
+  constructor(html) { this.html = html; }
+}
+function cbHoja(partes, ...datos) {
+  const poner = d => Array.isArray(d) ? d.map(poner).join('') : d instanceof CbPieza ? d.html : String(d).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
+  return new CbPieza(partes.reduce((hoja, parte, i) => hoja + poner(datos[i - 1]) + parte));
+}
+function cbImprimir(hoja) {
+  const win = window.open('', '_blank');
+  win.document.write(hoja.html);
+  win.document.close();
+  setTimeout(() => win.print(), 500);
+}
+
 function ClientDetail({
   clientId,
   coachId,
@@ -1817,7 +1834,7 @@ function PlanEditor({
       Object.keys(t).forEach(k => t[k] = Math.round(t[k]));
       return t;
     };
-    const html = `<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"><title>Plan Nutricional · ${p.name}</title>
+    cbImprimir(cbHoja`<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"><title>Plan Nutricional · ${p.name}</title>
     <style>body{font-family:-apple-system,BlinkMacSystemFont,sans-serif;max-width:780px;margin:0 auto;padding:32px;color:#111}
     h1{font-size:24px;margin:0 0 4px}h2{font-size:16px;margin:20px 0 8px;color:#065F46;border-bottom:2px solid #D1FAE5;padding-bottom:4px}
     .meta{font-size:13px;color:#6B7280;margin-bottom:20px}.grid{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-bottom:20px}
@@ -1836,7 +1853,7 @@ function PlanEditor({
       <div class="stat"><div class="stat-val">${p.carbs}g</div><div class="stat-lbl">Carbohidratos</div></div>
       <div class="stat"><div class="stat-val">${p.fat}g</div><div class="stat-lbl">Grasas</div></div>
     </div>
-    ${(p.meals || []).map(m => `<h2>${m.name}${m.time ? ' · ' + m.time : ''}</h2>
+    ${(p.meals || []).map(m => cbHoja`<h2>${m.name}${m.time ? ' · ' + m.time : ''}</h2>
     <div class="meal">${(m.options || []).map((opt, oi) => {
       const mId = optId(opt);
       const scale = optScale(opt);
@@ -1857,22 +1874,18 @@ function PlanEditor({
         qty: Math.round(it.qty * scale / 5) * 5,
         food: it.food
       }));
-      return `<div class="opt"><div class="opt-name">Opción ${oi + 1}: ${(typeof opt === 'object' && opt.customName) || (menu ? menu.name : '—')}${customItems ? ' (personalizado)' : scale !== 1 ? ' (×' + scale + ')' : ''}</div>
-      ${mm ? `<div class="macros">${mm.kcal} kcal · P ${mm.protein}g · C ${mm.carbs}g · G ${mm.fat}g</div>` : ''}
+      return cbHoja`<div class="opt"><div class="opt-name">Opción ${oi + 1}: ${(typeof opt === 'object' && opt.customName) || (menu ? menu.name : '—')}${customItems ? ' (personalizado)' : scale !== 1 ? ' (×' + scale + ')' : ''}</div>
+      ${mm ? cbHoja`<div class="macros">${mm.kcal} kcal · P ${mm.protein}g · C ${mm.carbs}g · G ${mm.fat}g</div>` : ''}
       <div class="items">${rowItems.map(it => {
         const qty = customItems ? cbRedondearG(it.qty) : it.qty;
         const name = it.food ? it.food.name : '—';
         const unit = it.food ? it.food.base_unit : 'g';
         const measure = it.food ? foodMeasureText(it.food, qty) : null;
-        return `<div class="item-row"><span>${name}</span><span>${measure ? measure + ' <span style="color:#9CA3AF;font-size:10px">(' + qty + ' ' + unit + ')</span>' : qty + ' ' + unit}</span></div>`;
-      }).join('')}</div></div>`;
-    }).join('')}</div>`).join('')}
+        return cbHoja`<div class="item-row"><span>${name}</span><span>${measure ? cbHoja`${measure} <span style="color:#9CA3AF;font-size:10px">(${qty} ${unit})</span>` : qty + ' ' + unit}</span></div>`;
+      })}</div></div>`;
+    })}</div>`)}
     <p style="font-size:11px;color:#9CA3AF;margin-top:32px;text-align:center">Corbella Balance · Plan generado el ${CB.fmtDate(CB.TODAY)}</p>
-    </body></html>`;
-    const win = window.open('', '_blank');
-    win.document.write(html);
-    win.document.close();
-    setTimeout(() => win.print(), 500);
+    </body></html>`);
   };
   const [mealMode, setMealMode] = React.useState({}); // {mealId: 'menus'|'equivalentes'}
   const [mealEq, setMealEq] = React.useState({}); // {mealId: {carbohidrato:2, proteina:1,...}}
@@ -9781,18 +9794,18 @@ function ProgramEditorSupa({
       principal: 'Principal',
       enfriamiento: 'Enfriamiento'
     };
-    const exRow = dx => `<div class="ex-row"><span>${dx.name}</span><span>${dx.sets}×${dx.reps}${dx.rir != null ? ' · RIR ' + dx.rir : ''} · ${LOAD_LABEL[dx.load] || dx.load || ''} · ${dx.restSec || 60}s desc.</span></div>`;
+    const exRow = dx => cbHoja`<div class="ex-row"><span>${dx.name}</span><span>${dx.sets}×${dx.reps}${dx.rir != null ? ' · RIR ' + dx.rir : ''} · ${LOAD_LABEL[dx.load] || dx.load || ''} · ${dx.restSec || 60}s desc.</span></div>`;
     const dayBlock = day => {
       const warm = day.exercises.filter(dx => dx.section === 'calentamiento');
       const main = day.exercises.filter(dx => dx.section !== 'calentamiento' && dx.section !== 'enfriamiento');
       const cool = day.exercises.filter(dx => dx.section === 'enfriamiento');
-      return `<div class="day"><div class="day-hdr">${day.name}${day.estDurationMin ? ' · ' + day.estDurationMin + ' min' : ''}${day.cardio ? ' · ' + day.cardio : ''}</div>
-      ${warm.length ? `<div class="sec-lbl">${secLabel.calentamiento}</div>${warm.map(exRow).join('')}` : ''}
-      ${main.length ? main.map(exRow).join('') : '<div class="ex-row" style="color:#9CA3AF">Sin ejercicios.</div>'}
-      ${cool.length ? `<div class="sec-lbl">${secLabel.enfriamiento}</div>${cool.map(exRow).join('')}` : ''}
+      return cbHoja`<div class="day"><div class="day-hdr">${day.name}${day.estDurationMin ? ' · ' + day.estDurationMin + ' min' : ''}${day.cardio ? ' · ' + day.cardio : ''}</div>
+      ${warm.length ? cbHoja`<div class="sec-lbl">${secLabel.calentamiento}</div>${warm.map(exRow)}` : ''}
+      ${main.length ? main.map(exRow) : cbHoja`<div class="ex-row" style="color:#9CA3AF">Sin ejercicios.</div>`}
+      ${cool.length ? cbHoja`<div class="sec-lbl">${secLabel.enfriamiento}</div>${cool.map(exRow)}` : ''}
       </div>`;
     };
-    const html = `<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"><title>Rutina · ${client.full_name || client.name || ''}</title>
+    cbImprimir(cbHoja`<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"><title>Rutina · ${client.full_name || client.name || ''}</title>
     <style>body{font-family:-apple-system,BlinkMacSystemFont,sans-serif;max-width:780px;margin:0 auto;padding:32px;color:#111}
     h1{font-size:24px;margin:0 0 4px}h2{font-size:16px;margin:22px 0 8px;color:#065F46;border-bottom:2px solid #D1FAE5;padding-bottom:4px}
     .meta{font-size:13px;color:#6B7280;margin-bottom:16px}
@@ -9803,13 +9816,9 @@ function ProgramEditorSupa({
     @media print{body{padding:12px}}</style></head><body>
     <h1>Rutina de entrenamiento</h1>
     <div class="meta">${client.full_name || client.name || ''} · ${program.name || ''} · Generado el ${CB.fmtDate(CB.TODAY)}</div>
-    ${program.weeks.map(w => `<h2>Semana ${w.week}</h2>${w.days.map(dayBlock).join('')}`).join('')}
+    ${program.weeks.map(w => cbHoja`<h2>Semana ${w.week}</h2>${w.days.map(dayBlock)}`)}
     <p style="font-size:11px;color:#9CA3AF;margin-top:32px;text-align:center">Corbella Balance · Generado el ${CB.fmtDate(CB.TODAY)} · Registra lo que de verdad hiciste en la app cuando puedas</p>
-    </body></html>`;
-    const win = window.open('', '_blank');
-    win.document.write(html);
-    win.document.close();
-    setTimeout(() => win.print(), 500);
+    </body></html>`);
   };
   // Aviso (no automático) de preparación pre-sesión -- si el último cuestionario
   // de wellness del paciente (readiness_checks) está reciente (≤3 días) y en
@@ -14995,13 +15004,11 @@ function DTExpediente({
     setSavedAt(Date.now());
   };
   const exportPDF = () => {
-    const limpio = t => String(t).replace(/[&<>"]/g, c => '&#' + c.charCodeAt(0) + ';'); // lo escribe el cliente: va como texto, nunca como código
     const sectionHtml = s => {
       const val = f => [f.musculos ? interesTexto((data[s.key] || {}).musculos_interes) : '', (data[s.key] || {})[f.key]].filter(Boolean).join(' ') || '—';
-      const rows = s.fields.map(f => `<div class="row"><span class="lbl">${f.label}</span><span class="val">${limpio(val(f))}</span></div>`).join('');
-      return `<h2>${s.title}</h2><div class="section">${rows}</div>`;
+      return cbHoja`<h2>${s.title}</h2><div class="section">${s.fields.map(f => cbHoja`<div class="row"><span class="lbl">${f.label}</span><span class="val">${val(f)}</span></div>`)}</div>`;
     };
-    const html = `<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"><title>Expediente clínico · ${limpio(client.name)}</title>
+    cbImprimir(cbHoja`<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"><title>Expediente clínico · ${client.name}</title>
     <style>body{font-family:-apple-system,BlinkMacSystemFont,sans-serif;max-width:780px;margin:0 auto;padding:32px;color:#111}
     h1{font-size:22px;margin:0 0 4px}h2{font-size:15px;margin:20px 0 8px;color:#065F46;border-bottom:2px solid #D1FAE5;padding-bottom:4px}
     .meta{font-size:12.5px;color:#6B7280;margin-bottom:16px}
@@ -15010,15 +15017,11 @@ function DTExpediente({
     .row:first-child{border-top:none}.lbl{color:#6B7280;flex-shrink:0}.val{text-align:right;font-weight:600}
     @media print{body{padding:12px}}</style></head><body>
     <h1>Expediente clínico</h1>
-    <div class="meta">${limpio(client.name)} · Generado el ${CB.fmtDate(CB.TODAY)}</div>
-    ${visibleSections.map(sectionHtml).join('')}
-    ${data.notas_generales ? `<h2>Notas generales</h2><div class="section"><div class="row"><span class="val" style="text-align:left">${limpio(data.notas_generales)}</span></div></div>` : ''}
+    <div class="meta">${client.name} · Generado el ${CB.fmtDate(CB.TODAY)}</div>
+    ${visibleSections.map(sectionHtml)}
+    ${data.notas_generales ? cbHoja`<h2>Notas generales</h2><div class="section"><div class="row"><span class="val" style="text-align:left">${data.notas_generales}</span></div></div>` : ''}
     <p style="font-size:11px;color:#9CA3AF;margin-top:32px;text-align:center">Corbella Balance · Generado el ${CB.fmtDate(CB.TODAY)}</p>
-    </body></html>`;
-    const win = window.open('', '_blank');
-    win.document.write(html);
-    win.document.close();
-    setTimeout(() => win.print(), 500);
+    </body></html>`);
   };
   if (data === null) {
     return React.createElement(Card, null, React.createElement("div", {
@@ -15180,18 +15183,18 @@ function DTProgramosAnteriores({
       principal: 'Principal',
       enfriamiento: 'Enfriamiento'
     };
-    const exRow = dx => `<div class="ex-row"><span>${dx.name}</span><span>${dx.sets}×${dx.reps}${dx.rir != null ? ' · RIR ' + dx.rir : ''} · ${LOAD_LABEL[dx.load] || dx.load || ''} · ${dx.restSec || 60}s desc.</span></div>`;
+    const exRow = dx => cbHoja`<div class="ex-row"><span>${dx.name}</span><span>${dx.sets}×${dx.reps}${dx.rir != null ? ' · RIR ' + dx.rir : ''} · ${LOAD_LABEL[dx.load] || dx.load || ''} · ${dx.restSec || 60}s desc.</span></div>`;
     const dayBlock = day => {
       const warm = day.exercises.filter(dx => dx.section === 'calentamiento');
       const main = day.exercises.filter(dx => dx.section !== 'calentamiento' && dx.section !== 'enfriamiento');
       const cool = day.exercises.filter(dx => dx.section === 'enfriamiento');
-      return `<div class="day"><div class="day-hdr">${day.name}</div>
-      ${warm.length ? `<div class="sec-lbl">${secLabel.calentamiento}</div>${warm.map(exRow).join('')}` : ''}
-      ${main.length ? main.map(exRow).join('') : '<div class="ex-row" style="color:#9CA3AF">Sin ejercicios.</div>'}
-      ${cool.length ? `<div class="sec-lbl">${secLabel.enfriamiento}</div>${cool.map(exRow).join('')}` : ''}
+      return cbHoja`<div class="day"><div class="day-hdr">${day.name}</div>
+      ${warm.length ? cbHoja`<div class="sec-lbl">${secLabel.calentamiento}</div>${warm.map(exRow)}` : ''}
+      ${main.length ? main.map(exRow) : cbHoja`<div class="ex-row" style="color:#9CA3AF">Sin ejercicios.</div>`}
+      ${cool.length ? cbHoja`<div class="sec-lbl">${secLabel.enfriamiento}</div>${cool.map(exRow)}` : ''}
       </div>`;
     };
-    const html = `<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"><title>Rutina (archivo) · ${client.name}</title>
+    cbImprimir(cbHoja`<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"><title>Rutina (archivo) · ${client.name}</title>
     <style>body{font-family:-apple-system,BlinkMacSystemFont,sans-serif;max-width:780px;margin:0 auto;padding:32px;color:#111}
     h1{font-size:24px;margin:0 0 4px}h2{font-size:16px;margin:22px 0 8px;color:#065F46;border-bottom:2px solid #D1FAE5;padding-bottom:4px}
     .meta{font-size:13px;color:#6B7280;margin-bottom:16px}
@@ -15202,12 +15205,8 @@ function DTProgramosAnteriores({
     @media print{body{padding:12px}}</style></head><body>
     <h1>Rutina de entrenamiento (archivo)</h1>
     <div class="meta">${client.name} · ${prog.name} · Programa anterior</div>
-    ${prog.weeks.map(w => `<h2>Semana ${w.week}</h2>${w.days.map(dayBlock).join('')}`).join('')}
-    </body></html>`;
-    const win = window.open('', '_blank');
-    win.document.write(html);
-    win.document.close();
-    setTimeout(() => win.print(), 500);
+    ${prog.weeks.map(w => cbHoja`<h2>Semana ${w.week}</h2>${w.days.map(dayBlock)}`)}
+    </body></html>`);
   };
   if (programs === null) {
     return React.createElement(Card, null, React.createElement("div", {
