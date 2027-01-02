@@ -685,6 +685,46 @@ function CalcPorPartes({ calc, setCalc, kg, edad }) {
           h('button', { type: 'button', onClick: () => agregar([cbNuevaActividad(a.id)]), style: { display: 'block', width: '100%', textAlign: 'left', minHeight: 44, border: 0, borderBottom: '1px solid ' + cbColors.zinc100, background: 'none', color: cbColors.zinc700, fontFamily: 'inherit', fontSize: 13.5, cursor: 'pointer' } }, a.no))) : h('div', { style: { ...chico, padding: '10px 0' } }, 'No está en la lista. Elige la que más se parezca en esfuerzo.'))) : null),
     avisos.map(t => h('div', { key: t, style: { background: cbColors.amber100, color: cbColors.amber700, borderRadius: 12, padding: '9px 12px', fontSize: 12.5 } }, t)));
 }
+/* ── Ritmo estimado ──
+   Cuánto cambiaría el peso de la persona con las kcal del plan. Solo le informa al coach: no mueve ningún número ni se guarda.
+   Cuenta de Hall y Chow (Am J Clin Nutr 2011, doi 10.3945/ajcn.111.014399): unas 9,100 kcal de diferencia por kilo, y por cada kilo menos
+   gasta unas 22 kcal menos al día, por eso se va frenando. La regla de 7,700 no cuenta ese freno y promete de más. No incluye el agua de las
+   primeras semanas. `margen` es cuánto puede fallar el gasto calculado; `baja` y `sube`, el % de su peso por semana desde donde avisa. */
+const CB_RITMO = { kcalKg: 9100, freno: 22, margen: 0.1, baja: 1, sube: 0.5, semanas: [4, 12, 24] };
+const cbCambioPeso = (dif, semanas) => dif / CB_RITMO.freno * (1 - Math.exp(-CB_RITMO.freno * 7 * semanas / CB_RITMO.kcalKg));
+// El de las primeras 4 semanas, con su signo, y cómo va en las que siguen. null si no se sabe cuánto gasta o si es menor de edad.
+function cbRitmo({ get, kcal, kg, edad }) {
+  if (!(get > 0 && kcal > 0 && kg > 0) || edad < 18) return null;
+  const en = (dif, s) => (cbCambioPeso(dif, s) - cbCambioPeso(dif, s - 4)) / 4, dif = kcal - get, porSemana = en(dif, 4);
+  return { porSemana, pct: porSemana / kg * 100, entre: [-1, 1].map(x => en(dif + x * get * CB_RITMO.margen, 4)), casi: cbKgSemana(porSemana) < 0.1,
+    hitos: CB_RITMO.semanas.map(s => ({ s, kg: kg + cbCambioPeso(dif, s), porSemana: en(dif, s) })) };
+}
+const cbKgSemana = x => Math.round(Math.abs(x) * 20) / 20; // de 0.05 en 0.05: más fino sería fingir precisión
+const cbRitmoTexto = r => r.casi ? 'Su peso casi no cambia' : (r.porSemana < 0 ? 'Baja' : 'Sube') + ' unos ' + cbKgSemana(r.porSemana) + ' kg por semana';
+function RitmoEstimado({ r, kg, talla, pesaje, gestante, con, onEditarFicha }) {
+  const baja = r.porSemana < 0, chico = { fontSize: 12.5, lineHeight: 1.45, color: cbColors.zinc500 }, miles = CB_RITMO.kcalKg.toLocaleString('es-MX');
+  const imc = x => x / (talla / 100) ** 2, flaco = talla && baja && !r.casi ? [{ s: 0, kg }, ...r.hitos].find(x => imc(x.kg) < 18.5) : null;
+  // Hasta dónde puede llegar si su gasto no es el calculado. Con una diferencia chica puede quedar del otro lado: subir en vez de bajar.
+  const [poco, mucho] = r.entre.slice().sort((a, b) => Math.abs(a) - Math.abs(b)), nada = poco * mucho < 0 || !cbKgSemana(poco);
+  const avisos = [
+    gestante && 'Su expediente habla de embarazo o lactancia. Si es su caso ahora, esta cuenta no aplica.',
+    !r.casi && baja && -r.pct > CB_RITMO.baja && 'Es más de ' + CB_RITMO.baja + '% de su peso por semana: a ese ritmo cuesta más cuidar el músculo.',
+    !r.casi && !baja && r.pct > CB_RITMO.sube && 'Es más de ' + CB_RITMO.sube + '% de su peso por semana: buena parte sería grasa.',
+    flaco && (flaco.s ? 'En la semana ' + flaco.s + ' quedaría con bajo peso (IMC ' : 'Ya tiene bajo peso (IMC ') + imc(flaco.kg).toFixed(1) + ').'
+  ].filter(Boolean);
+  const celda = (i, pie) => ({ textAlign: i ? 'right' : 'left', padding: '6px 0', fontWeight: i === 1 && !pie ? 700 : 400, color: i === 1 && !pie ? cbColors.zinc900 : cbColors.zinc500, borderTop: pie ? 'none' : '1px solid ' + cbColors.zinc200 });
+  return cbE("div", { 'data-ritmo': true, style: { borderTop: '1px solid ' + cbColors.zinc200, marginTop: 4, paddingTop: 12 } },
+    cbE("div", { style: { display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'baseline', gap: '2px 12px' } }, cbE("span", { style: { fontWeight: 700 } }, 'Ritmo estimado' + (con ? ' con ' + con.toLocaleString() + ' kcal' : '')), cbE("b", { style: { fontSize: 17 } }, cbRitmoTexto(r))),
+    cbE("div", { style: { ...chico, marginTop: 4 } }, (r.casi ? '' : Math.abs(r.pct).toFixed(1) + '% de su peso. ') + 'Si su gasto real varía ' + CB_RITMO.margen * 100 + '%, ' + (r.casi ? 'puede subir o bajar hasta ' : 'sería de ' + (nada ? 'casi nada' : cbKgSemana(poco)) + ' a ') + cbKgSemana(mucho) + ' kg' + (r.casi ? ' por semana.' : '.')),
+    avisos.map(t => cbE("div", { key: t, role: 'status', style: { ...cbTonoMotivo('gusto'), borderRadius: 12, padding: '9px 12px', fontSize: 12.5, lineHeight: 1.45, marginTop: 8 } }, t)),
+    r.casi ? null : cbE("table", { style: { width: '100%', borderCollapse: 'collapse', fontSize: 13, marginTop: 8, fontVariantNumeric: 'tabular-nums' } },
+      cbE("thead", null, cbE("tr", null, ['Si cumple el plan', 'Pesaría', (baja ? 'Baja' : 'Sube') + ' por semana'].map((t, i) => cbE("th", { key: t, style: { ...celda(i, true), fontSize: 12, fontWeight: 600 } }, t)))),
+      cbE("tbody", null, r.hitos.map(x => cbE("tr", { key: x.s }, ['En ' + x.s + ' semanas', x.kg.toFixed(1) + ' kg', Math.abs(x.porSemana).toFixed(2) + ' kg'].map((t, i) => cbE("td", { key: i, style: celda(i) }, t)))))),
+    r.casi ? null : cbE("div", { style: { ...chico, marginTop: 6 } }, baja ? 'Las primeras semanas la báscula puede bajar más, por agua. Después se va frenando: al pesar menos, también gasta menos.' : 'Al subir es menos exacto: depende mucho de cómo entrene. Se va frenando porque al pesar más, también gasta más.'),
+    pesaje && Math.abs(pesaje.weightKg - kg) >= 1 ? cbE("div", { style: { ...chico, marginTop: 8 } }, 'Parte de los ' + kg + ' kg de su ficha, y su último peso es ' + pesaje.weightKg + ' kg (' + CB.fmtDate(pesaje.date) + '). ', cbE("button", { type: 'button', onClick: onEditarFicha, style: { border: 0, background: 'none', padding: '4px 0', color: cbColors.zinc900, fontWeight: 700, textDecoration: 'underline', fontFamily: 'inherit', fontSize: 12.5, cursor: 'pointer' } }, 'Abrir su ficha')) : null,
+    r.casi ? null : cbE("details", { style: chico }, cbE("summary", { style: { cursor: 'pointer', minHeight: 32, paddingTop: 8, boxSizing: 'border-box', fontWeight: 600 } }, 'Cómo se calcula'),
+      (baja ? 'Al comer menos, el cuerpo también gasta menos. Por eso bajar un kilo pide unas ' + miles + ' kcal de recorte y no 7,700, y cada kilo que baja le quita otras ' + CB_RITMO.freno + ' kcal al gasto de cada día.' : 'Al comer más, el cuerpo también gasta más. Por eso subir un kilo pide unas ' + miles + ' kcal extra y no 7,700, y cada kilo que sube le suma otras ' + CB_RITMO.freno + ' kcal al gasto de cada día.') + ' No cuenta el agua y no sirve en embarazo ni lactancia. Cuenta de ', enlacesPubMed([['Hall y Chow 2011', '10.3945/ajcn.111.014399']]), '.'));
+}
 const FORMULAS = {
   'Mifflin-St Jeor': (w, h, age, male) => 10 * w + 6.25 * h - 5 * age + (male ? 5 : -161),
   'Harris-Benedict': (w, h, age, male) => male ? 88.362 + 13.397 * w + 4.799 * h - 5.677 * age : 447.593 + 9.247 * w + 3.098 * h - 4.33 * age,
@@ -1232,13 +1272,13 @@ function BorradorPlan({ client, calc, calcular, faltanDatos, kg, talla, edad, se
     if (!aMano) cosas.push([verde < 400 ? 1 : 0, 'Verdura y fruta: unos ' + Math.round(verde / 10) * 10 + ' g al día' + (verde < 400 ? ', y la OMS pide al menos 400.' : '. La OMS pide al menos 400.')]);
     return cosas.sort((a, b) => b[0] - a[0]);
   };
-  const casilla = (t, k, unidad, grande, abajo) => cbE("div", { style: { border: '1px solid ' + cbColors.zinc200, borderRadius: 14, padding: '12px 14px' } }, cbE("div", { style: titulo }, t),
+  const casilla = (t, k, unidad, grande, abajo, mas) => cbE("div", { style: { border: '1px solid ' + cbColors.zinc200, borderRadius: 14, padding: '12px 14px' } }, cbE("div", { style: titulo }, t),
     k ? cbE("label", { style: { display: 'flex', alignItems: 'center', gap: 8, minHeight: 40, fontSize: 13, color: cbColors.zinc600 } }, cbE(NumInput, { value: num[k] ?? '', step: k === 'gkg' ? 0.1 : 1, 'aria-label': t + ', ' + unidad, onChange: e => setNum({ ...num, [k]: e.target.value }), style: { width: 72, flexShrink: 0 } }), unidad)
       : cbE("div", { style: { fontSize: 13, color: cbColors.zinc600, minHeight: 40, display: 'flex', alignItems: 'center' } }, unidad),
-    cbE("div", { style: { fontSize: 22, fontWeight: 800, color: cbColors.zinc900, marginTop: 8, fontVariantNumeric: 'tabular-nums' } }, grande), cbE("div", { style: { ...chico, fontSize: 12 } }, abajo));
+    cbE("div", { style: { fontSize: 22, fontWeight: 800, color: cbColors.zinc900, marginTop: 8, fontVariantNumeric: 'tabular-nums' } }, grande), cbE("div", { style: { ...chico, fontSize: 12 } }, abajo, mas));
   // Las cuatro en fila, o de dos en dos si no caben
   const pares = (...c) => cbE("div", { style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 380px), 1fr))', gap: 10, marginTop: 14 } }, [0, 2].map(i => cbE("div", { key: i, style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(165px, 1fr))', gap: 10 } }, ...c.slice(i, i + 2))));
-  const porKilo = g => kg ? (Math.round(g / kg * 10) / 10).toFixed(1) + ' g por kilo' : '', cambio = r ? r.planKcal - gasto : 0;
+  const porKilo = g => kg ? (Math.round(g / kg * 10) / 10).toFixed(1) + ' g por kilo' : '', cambio = r ? r.planKcal - gasto : 0, ritmo = r && cbRitmo({ get: gasto, kcal: r.planKcal, kg, edad });
   return cbE(Card, { style: { marginBottom: 14, border: '1.5px solid ' + cbColors.sel } },
     cbE(SectionTitle, { right: client.goal ? cbE("span", { style: chico }, 'En su ficha: ' + client.goal) : null }, "Armar borrador"),
     cbE("div", { style: { ...chico, fontSize: 13.5, marginBottom: 12 } }, "Elige el objetivo y se llenan calorías, macros, porciones y menús. Cambias lo que quieras y nada le llega hasta que toques «Guardar y activar»."),
@@ -1250,7 +1290,7 @@ function BorradorPlan({ client, calc, calcular, faltanDatos, kg, talla, edad, se
         cuidados(objetivo).length ? aviso(cbE(React.Fragment, null, 'Aquí no te propongo números: ', cbE("b", null, lista(cuidados(objetivo))), '. Ponlos tú y con ellos armo porciones y menús.'), boton('No es su caso, usar los de la tabla', () => { setVisto(true); setNum(conCifras(objetivo)); })) : null,
         objetivo ? cbE(React.Fragment, null,
           pares(
-            casilla('Calorías', 'kcal', '% contra su gasto', r ? miles(r.planKcal) + ' kcal' : '—', gasto == null ? 'Elige abajo una fórmula' : !r ? 'Gasta unas ' + miles(gasto) : cambio ? miles(Math.abs(cambio)) + (cambio < 0 ? ' menos' : ' más') + ' que su gasto (' + miles(gasto) + ')' : 'Lo mismo que gasta'),
+            casilla('Calorías', 'kcal', '% contra su gasto', r ? miles(r.planKcal) + ' kcal' : '—', gasto == null ? 'Elige abajo una fórmula' : !r ? 'Gasta unas ' + miles(gasto) : cambio ? miles(Math.abs(cambio)) + (cambio < 0 ? ' menos' : ' más') + ' que su gasto (' + miles(gasto) + ')' : 'Lo mismo que gasta', ritmo ? cbE("div", { style: { color: cbColors.zinc900, fontWeight: 600, marginTop: 2 } }, cbRitmoTexto(ritmo)) : null),
             casilla('Proteína', 'gkg', 'g por kilo', r ? r.gP + ' g' : '—', r ? nuevo.pctP + '% de las calorías' : ''),
             casilla('Grasa', 'grasa', '% de las calorías', r ? r.gF + ' g' : '—', r ? porKilo(r.gF) : ''),
             casilla('Carbohidratos', null, 'Lo que queda', r && !sinLugar ? r.gC + ' g' : '—', r && !sinLugar ? porKilo(r.gC) : '')),
@@ -1302,6 +1342,8 @@ function PlanEditor({
   const angosto = useCoachNarrow();
   const [cambio, setCambio] = React.useState(null); // el alimento que se está cambiando: { de, clave } o { de, ajuste: true }
   const [hecho, setHecho] = React.useState(null); // el último cambio, para poder deshacerlo
+  const [pesaje, setPesaje] = React.useState(null); // su último peso, para avisar si la ficha trae otro
+  const [gestante, setGestante] = React.useState(false); // su expediente habla de embarazo o lactancia
 
   // Normaliza una opción que puede ser string (legacy) u objeto {id, scale}
   const optId = o => typeof o === 'string' ? o : o.id;
@@ -1309,10 +1351,13 @@ function PlanEditor({
   React.useEffect(() => {
     window.CBS.listMenus().then(setMenus);
     window.CBS.listMenuExclusions(client.id).then(setExclusions);
+    window.CBS.listWeights(client.id, 60).then(ws => setPesaje(ws[ws.length - 1] || null));
     window.CBS.getClinicalRecord(client.id).then(rec => {
       const d = rec && rec.dieteticos || {};
       setGustosTxt((d.alimentos_no_le_gustan || '').trim());
       setAlergiasTxt((d.alergias_alimentarias || '').trim());
+      const c = rec && rec.clinicos || {};
+      setGestante(cbCuidados([c.antecedentes_patologicos, c.medicamentos_actuales].join('. ')).includes('embarazo o lactancia'));
     }).catch(() => setAlergiasTxt(''));
     if (plan.id && plan.meals && plan.meals.length) {
       plan.meals.forEach(m => {
@@ -1382,6 +1427,11 @@ function PlanEditor({
   const sinResultado = c => !!faltanDatos.length && c.formula !== 'kcal/día (manual)';
   const cc = computeCalc(calc);
   const kcalPlan = parseInt(p.kcal) || 0;
+  const sinActividad = !p.calc && !esNuevo; // plan viejo: la calculadora abre con «Moderada», que puede no ser la suya
+  const sinElegir = esNuevo && p.kcal === plan.kcal && kcalPlan !== cc.planKcal; // abre con 2,000 kcal que nadie eligió todavía
+  // Con las kcal del plan, que son las que va a comer, aunque la calculadora dé otras.
+  const ritmo = sinActividad || sinElegir ? null : cbRitmo({ get: cc.get, kcal: kcalPlan || cc.planKcal, kg: cw, edad: cage });
+  const sinRitmo = calc.formula === 'kcal/día (manual)' ? 'Con kcal manuales no se sabe cuánto gasta, así que no hay ritmo de peso estimado.' : !cc.get ? '' : cage < 18 ? 'El ritmo de peso estimado es solo para adultos.' : sinActividad ? 'Este plan no guardó con qué actividad se calculó. Cuando la elijas aquí, sale su ritmo de peso estimado.' : '';
   const setCalc = patch => {
     const nc = {
       ...calc,
@@ -2431,7 +2481,9 @@ function PlanEditor({
     variant: 'outline',
     // Guarda la diferencia como ajuste; no toca las kcal ni los macros del plan.
     onClick: () => setP({ ...p, calc: cbCalcConKcal(calc, kcalPlan - cc.planKcal) })
-  }, "Conservar ", kcalPlan.toLocaleString(), " como ajuste") : null)) : null)), /*#__PURE__*/React.createElement("div", {
+  }, "Conservar ", kcalPlan.toLocaleString(), " como ajuste") : null)) : null, ritmo ? cbE(RitmoEstimado, {
+    r: ritmo, kg: cw, talla: ch, pesaje, gestante, onEditarFicha, con: kcalPlan && kcalPlan !== cc.planKcal ? kcalPlan : null
+  }) : sinRitmo ? cbE("div", { style: { fontSize: 12.5, lineHeight: 1.45, color: cbColors.zinc500 } }, sinRitmo) : null)), /*#__PURE__*/React.createElement("div", {
     style: {
       marginTop: 14
     }
