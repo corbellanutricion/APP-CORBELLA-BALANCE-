@@ -37,10 +37,10 @@ const entreno = async p => { await p.getByRole('tab', { name: 'Entreno' }).click
 const sub = async (p, n) => { await p.getByRole('tab', { name: n, exact: true }).last().click(); };
 const modalidad = (p, n) => p.locator('button[aria-pressed=true]').filter({ hasText: n }); // la elegida al crear un programa
 const guarda = (p, n) => p.getByRole('switch', { name: n });
-// Lápiz del primer ejercicio con ese nombre
+// Lápiz del primer ejercicio con ese nombre en el programa (la revisión de la semana, arriba, también los nombra)
 const editar = async (p, nombre = 'Sentadilla') => {
   await p.waitForFunction(x => { const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT); let n; while ((n = w.nextNode())) if (n.data === x && n.parentElement.tagName !== 'OPTION') return true; }, nombre);
-  await p.evaluate(x => { const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT); let n; while ((n = w.nextNode())) if (n.data === x && n.parentElement.tagName !== 'OPTION') break; let e = n.parentElement; while (e.querySelectorAll('button').length < 4) e = e.parentElement; const b = e.querySelectorAll('button'); b[b.length - 3].click(); }, nombre);
+  await p.evaluate(x => { const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT); let n; while ((n = w.nextNode())) if (n.data === x && n.parentElement.tagName !== 'OPTION' && !n.parentElement.closest('[data-revision-semana]')) break; let e = n.parentElement; while (e.querySelectorAll('button').length < 4) e = e.parentElement; const b = e.querySelectorAll('button'); b[b.length - 3].click(); }, nombre);
   await p.getByText('Editar ejercicio').waitFor();
 };
 const foto = p => p.evaluate(() => JSON.stringify(__T));

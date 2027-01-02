@@ -329,8 +329,8 @@
           if (!data || data.length < 1000) return { error: null, data: out };
         }
       },
-      async getCoachWeek(patientIds, from) {
-        const all = async (table, sel, order, tweak, key, ids) => {
+      _leerDeVarios(patientIds) {
+        return async (table, sel, order, tweak, key, ids) => {
           const list = ids || patientIds;
           let out = [];
           for (let i = 0; i < list.length; i += 50) {
@@ -346,6 +346,28 @@
           }
           return out;
         };
+      },
+      // Para los avisos de semana concluida. Trae cuestionarios y check-ins, y además qué programas y sesiones existen: el
+      // programa y sus registros llegan vacíos si su lectura falla, y eso no debe verse como "no registró".
+      // `borradores`: el siguiente bloque ya armado y sin activar. Es posterior al activo y nadie ha entrenado con él.
+      async getCoachReview(patientIds, from) {
+        const all = this._leerDeVarios(patientIds), since = k => q => q.gte(k, from);
+        try {
+          const [todos, workouts, readiness, checkins] = await Promise.all([
+            all('programs', 'id, patient_id, name, status, created_at', ['id']),
+            all('workout_logs', 'id, patient_id, program_id', ['id'], since('date')),
+            all('readiness_checks', 'patient_id, date, total, soreness', ['patient_id', 'date'], since('date')),
+            all('checkins', 'id, patient_id, week_date, status, patient_difficult, patient_comment, checkin_answers(question_key, value)', ['id'], since('week_date')),
+          ]);
+          const programs = todos.filter(p => p.status === 'active'), posteriores = todos.filter(p => p.status !== 'active' && programs.some(a => a.patient_id === p.patient_id && a.created_at < p.created_at));
+          const usados = posteriores.length ? await all('workout_logs', 'id, program_id', ['id'], null, 'program_id', posteriores.map(p => p.id)) : [];
+          return { error: null, data: { programs, borradores: posteriores.filter(p => !usados.some(l => l.program_id === p.id)), workouts, readiness, checkins } };
+        } catch (e) {
+          return { error: (e && e.message) || 'Error de conexión', data: null };
+        }
+      },
+      async getCoachWeek(patientIds, from) {
+        const all = this._leerDeVarios(patientIds);
         const since = k => q => q.gte(k, from);
         const active = q => q.eq('status', 'active');
         try {

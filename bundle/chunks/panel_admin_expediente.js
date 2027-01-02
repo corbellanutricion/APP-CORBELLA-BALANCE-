@@ -4,6 +4,7 @@
 function ClientDetail({
   clientId,
   coachId,
+  go,
   onBack,
   refresh,
   initialTab,
@@ -76,7 +77,9 @@ function ClientDetail({
   }) : null, tab === 'entreno' ? /*#__PURE__*/React.createElement(DTEntreno, {
     client: client,
     coachId: coachId,
-    refresh: refresh
+    refresh: refresh,
+    go: go,
+    irATab: (t, foco) => { window.__cbSegFocus = foco || null; setTab(t); window.scrollTo(0, 0); }
   }) : null, tab === 'habitos' ? /*#__PURE__*/React.createElement(DTHabitos, {
     client: client,
     coachId: coachId,
@@ -4990,7 +4993,9 @@ function PerfilClienteModal({ client, program, datos, extras, onClose, onSaved }
 function DTEntreno({
   client,
   coachId,
-  refresh
+  refresh,
+  go,
+  irATab
 }) {
   const [program, setProgram] = React.useState(undefined); // undefined = cargando
   const [sub, setSub] = React.useState('programa');
@@ -5014,6 +5019,15 @@ function DTEntreno({
     verDatos();
   }, [client.id]);
   const [guia, setGuia] = React.useState(null); // id del programa que se está armando paso a paso
+  // Desde la revisión de la semana: a qué semana ir, o qué fases proponer
+  const [destino, setDestino] = React.useState(null); // { n, semana, fases, desde }
+  const barra = React.useRef(null);
+  const irDesdeRevision = (id, d) => {
+    setGuia(null);
+    setSub(id);
+    setDestino(x => ({ n: (x ? x.n : 0) + 1, ...d }));
+    setTimeout(() => barra.current && barra.current.scrollIntoView({ block: 'start', behavior: 'smooth' }), 60);
+  };
   const onCreated = async armar => {
     await load();
     refresh();
@@ -5076,8 +5090,15 @@ function DTEntreno({
       setExtras(lista);
       load();
     }
+  }) : null, client.status === 'active' && program.status === 'active' ? React.createElement(RevisionSemana, {
+    key: 'revision-' + program.id, client, program, go, irATab, // no la misma que Dosificación, su hermana: React la repetiría
+    onIr: (id, semana) => irDesdeRevision(id, { semana }),
+    onFases: (fases, desde) => irDesdeRevision('dosificacion', { fases, desde }),
+    onNuevo: () => setCreating(true)
   }) : null, /*#__PURE__*/React.createElement("div", {
+    ref: barra,
     style: {
+      scrollMarginTop: 12,
       display: 'flex',
       justifyContent: 'space-between',
       alignItems: 'center',
@@ -5177,6 +5198,7 @@ function DTEntreno({
     active: vista,
     onChange: id => {
       setGuia(null);
+      setDestino(null);
       setSub(id);
     }
   }), /*#__PURE__*/React.createElement(Btn, {
@@ -5195,6 +5217,7 @@ function DTEntreno({
     client: client,
     coachId: coachId,
     onChanged: load,
+    destino: destino,
     verVelocidad: ver('velocidad'),
     verCompetencias: ver('competencias')
   }) : null, vista === 'calendario' ? /*#__PURE__*/React.createElement(DTCalendarioSupa, {
@@ -5203,7 +5226,8 @@ function DTEntreno({
     onChanged: load,
     verCompetencias: ver('competencias')
   }) : null, vista === 'dosificacion' ? /*#__PURE__*/React.createElement(DTDosificacionSupa, {
-    key: program.id,
+    key: program.id + (destino ? '-' + destino.n : ''), // cada propuesta de la revisión la abre de nuevo
+    destino: destino,
     program: program,
     coachId: coachId,
     onChanged: load,
@@ -5299,6 +5323,21 @@ const parchesDeCarga = (program, semana, exId, kg) => {
   }));
   return out;
 };
+// ── Sobrecarga progresiva: ejercicios donde, en las ÚLTIMAS 2 SESIONES
+// CONSECUTIVAS registradas (no solo la más reciente -- una sola sesión buena
+// puede ser ruido), TODAS las series reales llegaron al tope del rango de reps
+// prescrito (bloque pesada/moderada/ligera) sin bajar del RIR objetivo en
+// ninguna de las dos -- señal de que se puede subir el peso sin salirse de ese
+// RIR. Modelo de doble progresión: ACSM position stand (Ratamess et al. 2009,
+// Med Sci Sports Exerc 41(3):687-708, "2-for-2 rule": 2 reps o más sobre el
+// objetivo en 2 sesiones consecutivas) y Plotkin, Coleman et al. 2022, PeerJ
+// 10:e14142 (10.7717/peerj.14142) -- progresar vía reps o vía carga son ambas
+// estrategias válidas de sobrecarga progresiva. Deliberadamente informativo:
+// nunca cambia `load`/weight_ref por su cuenta, el coach decide.
+const listosParaSubir = porEjercicio => Object.entries(porEjercicio).filter(([, ex]) => ex.sessions.length > 1 && ex.sessions.slice(0, 2).every(s => s.passes)).map(([id, ex]) => {
+  const [ult, ant] = ex.sessions; // ya vienen de la más reciente a la más antigua
+  return { id, kg: ult.top, name: ex.name, load: ult.load, targetRir: ult.targetRir, sessions: [ant, ult] };
+});
 // El coach ya le puso peso a la próxima sesión pendiente: no se le vuelve a proponer.
 const cargaPuesta = (program, semana, exId) => { const p = parchesDeCarga(program, semana, exId, 0)[0]; return !!p && program.weeks.some(w => w.days.some(d => d.exercises.some(e => e.id === p.id && pesoDelCoach(e)))); };
 // Sin avanzar: sus últimas 3 sesiones no pasaron por más de 1% de la mejor marca que ya traía (Epley, mismo 1% que usa el aviso de fase)
@@ -5619,49 +5658,11 @@ function DTAnaliticaSupa({
   const prItems = Object.entries(prByExercise).sort((a, b) => b[1].maxE - a[1].maxE);
   const prRecentCutoff = CB.addDays(CB.TODAY, -7);
   const prThisWeek = prItems.filter(([, p]) => p.superaE && p.maxEDate >= prRecentCutoff || p.superaW && p.maxWDate >= prRecentCutoff);
-  // ── Sobrecarga progresiva: ejercicios donde, en las ÚLTIMAS 2 SESIONES
-  // CONSECUTIVAS registradas (no solo la más reciente -- una sola sesión buena
-  // puede ser ruido), TODAS las series reales llegaron al tope del rango de reps
-  // prescrito (bloque pesada/moderada/ligera) sin bajar del RIR objetivo en
-  // ninguna de las dos -- señal de que se puede subir el peso sin salirse de ese
-  // RIR. Modelo de doble progresión: ACSM position stand (Ratamess et al. 2009,
-  // Med Sci Sports Exerc 41(3):687-708, "2-for-2 rule": 2 reps o más sobre el
-  // objetivo en 2 sesiones consecutivas) y Plotkin, Coleman et al. 2022, PeerJ
-  // 10:e14142 (10.7717/peerj.14142) -- progresar vía reps o vía carga son ambas
-  // estrategias válidas de sobrecarga progresiva. Deliberadamente informativo:
-  // nunca cambia `load`/weight_ref por su cuenta, el coach decide.
   // Historial por ejercicio (sesiones más reciente primero) -- base compartida
   // para la alerta de "listo para subir carga" (overloadReady) y para la de
   // "en progresión" (repsProgressing) de abajo.
   const exerciseSessionLog = sesionesPorEjercicio(sinDescargas(program, logs));
-  // ── Sobrecarga progresiva: ejercicios donde, en las ÚLTIMAS 2 SESIONES
-  // CONSECUTIVAS registradas (no solo la más reciente -- una sola sesión buena
-  // puede ser ruido), TODAS las series reales llegaron al tope del rango de reps
-  // prescrito (bloque pesada/moderada/ligera) sin bajar del RIR objetivo en
-  // ninguna de las dos -- señal de que se puede subir el peso sin salirse de ese
-  // RIR. Modelo de doble progresión: ACSM position stand (Ratamess et al. 2009,
-  // Med Sci Sports Exerc 41(3):687-708, "2-for-2 rule": 2 reps o más sobre el
-  // objetivo en 2 sesiones consecutivas) y Plotkin, Coleman et al. 2022, PeerJ
-  // 10:e14142 (10.7717/peerj.14142) -- progresar vía reps o vía carga son ambas
-  // estrategias válidas de sobrecarga progresiva. Deliberadamente informativo:
-  // nunca cambia `load`/weight_ref por su cuenta, el coach decide.
-  const overloadReady = (() => {
-    const result = [];
-    Object.entries(exerciseSessionLog).forEach(([id, ex]) => {
-      const last2 = ex.sessions.slice(0, 2); // las 2 más recientes (sessions ya viene más-reciente-primero)
-      if (last2.length < 2 || !last2.every(s => s.passes)) return;
-      result.push({
-        id,
-        kg: last2[0].top,
-        name: ex.name,
-        load: last2[0].load,
-        targetRir: last2[0].targetRir,
-        // orden cronológico (más antigua primero) para mostrar la tendencia, no solo el último dato
-        sessions: last2.slice().reverse()
-      });
-    });
-    return result;
-  })();
+  const overloadReady = listosParaSubir(exerciseSessionLog);
   // ── En progresión: todavía no llega al tope del rango, pero a LA MISMA CARGA
   // (incluida en overloadReady si ya topó) las reps promedio por sesión vienen
   // subiendo de forma sostenida -- la otra mitad de la sobrecarga progresiva
@@ -6946,6 +6947,7 @@ function DTDosificacionSupa({
   onChanged,
   guia,
   onListo,
+  destino,
   verCompetencias
 }) {
   const groups = VOL_GROUPS;
@@ -6953,13 +6955,13 @@ function DTDosificacionSupa({
   const data = P.data;
   const curWeek = Math.min(Math.max(1, Math.floor((new Date(CB.TODAY) - new Date(program.startDate)) / 6048e5) + 1), program.weeksTotal);
   const [view, setView] = React.useState('dia');
-  const [week, setWeek] = React.useState(curWeek);
+  const [week, setWeek] = React.useState(destino && destino.semana || curWeek);
   const [err, setErr] = React.useState('');
   const [editCell, setEditCell] = React.useState(null); // {g, w} -- celda grupo×semana en edición (vista semanal)
   const [confirmClone, setConfirmClone] = React.useState(false); // modal propio en vez de window.confirm -- Chrome puede suprimir confirms nativos repetidos sin avisar
   const rirIni = React.useRef(false);
-  const [fasesIni, setFasesIni] = React.useState(null); // fases propuestas por el aviso
-  const [fasesOpen, setFasesOpen] = React.useState(!!guia); // propuesta de volumen por fases
+  const [fasesIni, setFasesIni] = React.useState(destino && destino.fases || null); // fases propuestas al revisar la semana
+  const [fasesOpen, setFasesOpen] = React.useState(!!guia || !!fasesIni); // propuesta de volumen por fases
   const [genOpen, setGenOpen] = React.useState(false); // armar las sesiones con la receta
   const [receta, setReceta] = React.useState(leerReceta);
   const toggleFrac = () => { const r = { ...leerReceta(), verFrac: !receta.verFrac }; setReceta(r); try { localStorage.setItem('cb_receta_sesion', JSON.stringify(r)); } catch (e) {} };
@@ -8050,8 +8052,9 @@ function DTDosificacionSupa({
       margin: 0
     }
   }, "Vas a clonar el reparto de series de la Semana ", week, " (tal cual, incluyendo los grupos en 0) hacia todas las semanas siguientes. Esto reemplaza lo que ya tengan esas semanas. El incremento de volumen semana a semana lo haces despu\xE9s a mano, desde la vista “Por semana”.")) : null;
-  return /*#__PURE__*/React.createElement(React.Fragment, null, program.goal === 'rendimiento' ? null : React.createElement(AvisoFase, { program, curWeek, onProponer: f => { setFasesIni(f); setFasesOpen(true); } }), mainContent, program.goal === 'rendimiento' ? null : React.createElement(PorcionesSemana, { week: program.weeks.find(w => w.week === week) || program.weeks[0] }), editCellModal, cloneConfirmModal, fasesOpen && interes ? /*#__PURE__*/React.createElement(VolumenFasesModal, {
-    program, coachId, groups, curWeek, week, targetOf, fasesIni, conDeporte: verCompetencias, antes: P.alDia, interes, delExpediente, onLeerInteres: () => cargarInteres(program.patient_id).then(setInteres),
+  return /*#__PURE__*/React.createElement(React.Fragment, null, mainContent, program.goal === 'rendimiento' ? null : React.createElement(PorcionesSemana, { week: program.weeks.find(w => w.week === week) || program.weeks[0] }), editCellModal, cloneConfirmModal, fasesOpen && interes ? /*#__PURE__*/React.createElement(VolumenFasesModal, {
+    // La propuesta parte de la última semana que entrenó: si la que sigue no ha empezado, también entra.
+    program, coachId, groups, curWeek: fasesIni ? destino.desde : curWeek, week, targetOf, fasesIni, conDeporte: verCompetencias, antes: P.alDia, interes, delExpediente, onLeerInteres: () => cargarInteres(program.patient_id).then(setInteres),
     planDe: g => planes[g], tienePlan: g => Object.values(data.dayPlan).some(x => x[g] != null),
     onClose: () => { setFasesOpen(false); setFasesIni(null); },
     onApplied: async conSeries => {
@@ -8129,32 +8132,6 @@ function BloqueResumen({ fases, weeks, totals, level, programId }) {
       return h("div", { key: k, style: { background: cbColors.zinc50, borderRadius: 10, padding: 10, fontSize: 13, lineHeight: 1.5 } }, h("div", { style: { fontWeight: 700, fontSize: 14, color: PHASE_COLOR[t.f] } }, FASE_CORTA[t.f] || t.f), h("div", null, (uno === fin ? 'Semana ' + weeks[uno].week : 'Semanas ' + weeks[uno].week + ' a ' + weeks[fin].week) + ', ' + (Math.min(...s) === Math.max(...s) ? s[0] : s[0] + ' a ' + s[s.length - 1]) + ' series'), h("div", null, 'RIR ' + rirs(uno) + (rirs(fin) !== rirs(uno) ? ', al final ' + rirs(fin) : '')), t.f === 'descarga' && receta.descPeso ? h("div", null, 'Peso: ' + receta.descPeso + '% menos') : null, PASA_CUANDO[t.f] ? h("div", { style: { color: cbColors.zinc500 } }, PASA_CUANDO[t.f]) : null);
     })));
   }), h("div", { style: { fontSize: 13, color: cbColors.zinc500, lineHeight: 1.5 } }, receta.rirCarga ? 'El RIR va en orden: pesada / moderada / ligera. ' : '', 'La estructura, los porcentajes de carga y el escalón de RIR son criterio práctico. En estudios, de 5 a 30 repeticiones crecen parecido si la serie queda cerca del fallo (', enlacesPubMed([['Lopez 2021', '10.1249/MSS.0000000000002585']]), ').'));
-}
-/* ── Aviso para cambiar de fase según lo registrado. No cambia nada solo: abre la propuesta y el coach aplica. ── */
-function AvisoFase({ program, curWeek, onProponer }) {
-  const h = React.createElement;
-  const [logs, setLogs] = React.useState(null);
-  React.useEffect(() => {
-    let alive = true;
-    window.CBS.listWorkoutLogs(program.id).then(l => alive && setLogs(l)).catch(() => {});
-    return () => { alive = false; };
-  }, [program]);
-  if (!logs || !program.weeks.some(w => w.phase)) return null;
-  const r = leerFase(program, logs, curWeek);
-  const pct = x => (x > 0 ? '+' : '') + (Math.round(x * 10) / 10) + '%';
-  const con = r.ejercicios.filter(e => e.total != null).sort((a, b) => a.total - b.total);
-  if (!con.length) return null;
-  const sugiere = e => {
-    const v = r.semanas.map(w => e.cambio[w]).filter(x => x != null);
-    if (v.length < 2) return 'Mantener, faltan datos';
-    if (v.every(x => x <= AVISO_FASE.caida)) return 'Cambiar por otro del mismo movimiento';
-    if (v.every(x => x <= AVISO_FASE.estancado)) return 'Ajustar técnica, carga o RIR';
-    return 'Mantener';
-  };
-  const ultima = curWeek >= program.weeks[program.weeks.length - 1].week;
-  const titulo = r.paso === 'descarga' ? 'El rendimiento cayó: revisa si toca descarga' : r.paso === 'mantenimiento' ? 'Lleva 2 semanas sin avanzar: revisa si toca mantenimiento' : r.quietos.length ? 'Sigue en ' + (FASE_CORTA[r.fase] || 'su fase').toLowerCase() + ', con ' + (r.quietos.length === 1 ? 'un músculo quieto' : r.quietos.length + ' músculos quietos') : 'Va avanzando en ' + (FASE_CORTA[r.fase] || 'su fase').toLowerCase();
-  const texto = r.paso === 'descarga' ? 'En promedio levantó ' + pct(r.caida) + ' contra su mejor semana.' : r.quietos.length ? 'Sin avance en las últimas 2 semanas: ' + r.quietos.map(m => m.g.toLowerCase()).join(', ') + '. ' + (r.fase === 'acumulacion' ? 'A esos no les subas series todavía.' : '') : '';
-  return h(Card, { style: { marginBottom: 14, border: r.paso ? '2px solid ' + cbColors.amber300 : undefined } }, h("div", { style: { fontSize: 15, fontWeight: 700 } }, titulo), texto ? h("div", { style: { fontSize: 13.5, color: cbColors.zinc600, lineHeight: 1.5, marginTop: 4 } }, texto) : null, r.paso && !ultima ? h(Btn, { onClick: () => onProponer(fasesConPaso(program, curWeek, r.paso)), style: { marginTop: 10, minHeight: 44 } }, 'Ver cómo quedaría con ' + (r.paso === 'descarga' ? 'descarga' : 'mantenimiento')) : null, h("details", null, h("summary", { style: { cursor: 'pointer', minHeight: 44, padding: '12px 0', fontSize: 13.5, fontWeight: 700 } }, 'Cómo va cada ejercicio en este bloque'), h("div", { style: { overflowX: 'auto' } }, h("table", { style: { width: '100%', borderCollapse: 'collapse', fontSize: 13 } }, h("thead", null, h("tr", null, ['Ejercicio', 'Cambio', 'RIR real', 'Idea'].map(t => h("th", { key: t, style: { textAlign: 'left', padding: '6px 6px 6px 0', color: cbColors.zinc500 } }, t)))), h("tbody", null, con.map(e => h("tr", { key: e.id }, [e.name, pct(e.total), e.difRir == null ? 'Sin dato' : Math.abs(e.difRir) < 0.5 ? 'Como lo pediste' : (Math.abs(Math.round(e.difRir * 10) / 10)) + (e.difRir > 0 ? ' más del pedido' : ' menos del pedido'), sugiere(e)].map((v, i) => h("td", { key: i, style: { padding: '7px 6px 7px 0', borderTop: '1px solid ' + cbColors.zinc100, fontWeight: i ? 400 : 700 } }, v))))))), h("div", { style: { fontSize: 12.5, color: cbColors.zinc500, lineHeight: 1.5, marginTop: 8 } }, 'Se compara el 1RM estimado con peso, repeticiones y RIR. Cuento como estancado hasta +' + AVISO_FASE.estancado + '% y como caída desde ' + AVISO_FASE.caida + '%. Son cortes propuestos, falta que los valides. La fatiga y el sueño los ves en su monitoreo.')));
 }
 /* ── Guía de la técnica elegida, en el editor del ejercicio ── */
 function GuiaTecnica({ dx, fase, nivel, onNotes }) {
@@ -8396,6 +8373,11 @@ function VolumenFasesModal({ program, coachId, groups, curWeek, week, targetOf, 
   const sem = i => 'S' + program.weeks[i].week;
   // "Pecho 1 a 2" si cambia la semana que se ve; si no, en qué semanas cambia
   const resumen = movidos.map(g => { const a = sumaFila(base[g][verI]), d = plan[g][verI], en = future.filter(i => cambiaEn(g, i)); return g + (a !== d ? ' de ' + a + ' a ' + d : ' en ' + sem(en[0]) + (en.length > 1 ? ' a ' + sem(en[en.length - 1]) : '')); });
+  // Viene de revisar la semana: primero qué cambia, semana por semana. Lo de abajo es para ajustarlo.
+  const suma = de => i => groups.reduce((a, g) => a + (de ? sumaFila(de[g][i]) : plan[g][i]), 0), deHoy = suma(base), nuevas = suma(), fase = (l, i) => FASE_CORTA[l[i]] || 'Sin fase';
+  const cambian = fasesIni ? future.filter(i => i > hoy && (fases[i] !== fasesHoy[i] || deHoy(i) !== nuevas(i))) : [];
+  const celda = { padding: '7px 10px 7px 0', borderTop: '1px solid ' + cbColors.zinc200, textAlign: 'left', verticalAlign: 'top' };
+  const propuesta = !fasesIni ? null : h("div", { 'data-propuesta': true, style: { border: '1px solid ' + cbColors.zinc200, borderRadius: 14, padding: '14px 16px 10px', marginBottom: 18 } }, h("div", { style: { fontSize: 16, fontWeight: 700 } }, 'Así quedaría'), h("div", { style: { fontSize: 13.5, color: cbColors.zinc600, lineHeight: 1.5, margin: '2px 0 8px' } }, 'Todavía no cambia nada. Si te parece, toca "Aplicar al plan". Lo de abajo es para ajustarlo.'), cambian.length ? h("table", { style: { width: '100%', maxWidth: 620, borderCollapse: 'collapse', fontSize: 13.5, lineHeight: 1.4 } }, h("thead", null, h("tr", null, ['Semana', 'Hoy', 'Propuesta'].map(t => h("th", { key: t, style: { padding: '0 10px 6px 0', textAlign: 'left', fontWeight: 600, color: cbColors.zinc500 } }, t)))), h("tbody", null, cambian.map(i => h("tr", { key: i }, h("td", { style: { ...celda, fontWeight: 700 } }, program.weeks[i].week), h("td", { style: { ...celda, color: cbColors.zinc600 } }, fase(fasesHoy, i) + ', ' + deHoy(i) + ' series'), h("td", { style: { ...celda, fontWeight: 700 } }, fase(fases, i) + ', ' + nuevas(i) + ' series'))))) : null);
   return h(Modal, {
     title: 'Prioridades y volumen',
     width: 1080,
@@ -8403,7 +8385,7 @@ function VolumenFasesModal({ program, coachId, groups, curWeek, week, targetOf, 
     footer: h(React.Fragment, null, h("div", { role: 'status', style: { flex: '1 1 220px', alignSelf: 'center', fontSize: 13, lineHeight: 1.4, color: cbColors.zinc600 } }, movidos.length ? 'Cambia ' + enLista(movidos) + '. Lo demás se queda como está en tu tabla.' : hayCambios ? 'Las series se quedan como están en tu tabla.' : 'Son las mismas series de tu tabla. Mueve algo para aplicarlo.'), h(Btn, { variant: 'outline', onClick: onlyPriorities, disabled: busy || !changed.length }, 'Solo prioridades'), h(Btn, {
       onClick: apply, disabled: busy || !hayCambios || !!noDays.length
     }, busy ? 'Guardando…' : 'Aplicar al plan'))
-  }, h("div", { style: { fontSize: 13.5, color: cbColors.zinc600, marginBottom: 12, lineHeight: 1.5 } }, h("b", null, '1. '), 'Elige una prioridad y con cuántas series arranca. ', h("b", null, '2. '), 'Toca los músculos que van en ella. ', h("b", null, '3. '), 'Toca "Aplicar al plan". Las series son por semana y cuentan directas más indirectas.'), h(AvisoInteres, { interes, groups, rows, onAssign: assign, onRetry: onLeerInteres }), h(PrioridadesEnGrupo, {
+  }, propuesta, h("div", { style: { fontSize: 13.5, color: cbColors.zinc600, marginBottom: 12, lineHeight: 1.5 } }, h("b", null, '1. '), 'Elige una prioridad y con cuántas series arranca. ', h("b", null, '2. '), 'Toca los músculos que van en ella. ', h("b", null, '3. '), 'Toca "Aplicar al plan". Las series son por semana y cuentan directas más indirectas.'), h(AvisoInteres, { interes, groups, rows, onAssign: assign, onRetry: onLeerInteres }), h(PrioridadesEnGrupo, {
     groups, rows, plan, fases, weeks: program.weeks, i0, coachId, program, arranqueDe: k => arranqueDe(b, k), elegido: b.arr, onArranque: ponerArranque, onSeries: (g, v) => ponerFila(g, conInicio(b, g, v), 'start ' + g), onAssign: assign, onUndo: hist.length ? deshacer : null
   }), aMano.length ? note('No llevan la progresión de las fases, porque alguna semana se ajustó a mano: ' + enLista(aMano.map(g => {
     const otras = plan[g].filter((_, i) => i > i0 && !esSuave(fases[i]));
@@ -9089,10 +9071,12 @@ function ProgramEditorSupa({
   client,
   coachId,
   onChanged,
+  destino,
   verVelocidad,
   verCompetencias
 }) {
   const [week, setWeek] = React.useState(Math.min(Math.max(1, Math.floor((new Date(CB.TODAY) - new Date(program.startDate)) / 6048e5) + 1), program.weeksTotal));
+  React.useEffect(() => { if (destino && destino.semana) setWeek(destino.semana); }, [destino]);
   const [editEx, setEditEx] = React.useState(null); // { dayId, dx }
   const [alcance, setAlcance] = React.useState('semana'); // a qué semanas llegan los cambios rápidos
   const [undos, setUndos] = React.useState([]); // [{ text, op }] -- vive mientras la pantalla está abierta
@@ -11894,23 +11878,25 @@ const repartirCargas = (items, meta, maxPesadas) => {
 };
 const pctCargas = items => { const t = items.reduce((a, x) => a + x.sets, 0); return CARGAS.map(c => t ? Math.round(100 * items.reduce((a, x) => a + (x.load === c ? x.sets : 0), 0) / t) : 0); };
 /* Avisos para cambiar de fase, con lo que el atleta registró. Umbrales PROPUESTOS, sin validar por Azael.
-   Compara el mejor 1RM estimado de cada ejercicio (peso, repeticiones y RIR) contra su mejor semana anterior. */
+   Compara la mejor serie de cada ejercicio (peso y repeticiones, `fuerzaDe`) contra su mejor semana anterior del bloque.
+   El RIR no entra: la app lo llena con el que pidió el programa, que baja a propósito de una fase a otra, y sumarlo hacía
+   ver una caída con el mismo peso y las mismas repeticiones. En un ejercicio asistido más kilos es más ayuda: no se compara. */
 const AVISO_FASE = { estancado: 1, caida: -5 }; // %
 const progresoDeBloque = (logs, desde = 1) => {
   const ex = {};
   (logs || []).filter(l => l.week_number >= desde).forEach(l => (l.sets || []).forEach(s => {
-    const kg = parseFloat(s.weight_kg), reps = parseInt(s.reps);
-    if (!(kg > 0) || !(reps > 0)) return;
-    const e = ex[s.exercise_id] = ex[s.exercise_id] || { id: s.exercise_id, name: s.exercises && s.exercises.name || s.exercise_id, g: s.exercises && s.exercises.muscle_group || '', wk: {}, dif: [] };
-    e.wk[l.week_number] = Math.max(e.wk[l.week_number] || 0, kg * (1 + (reps + (parseInt(s.rir) || 0)) / 30));
+    const x = { kg: parseFloat(s.weight_kg), reps: parseInt(s.reps) }, f = fuerzaDe(x), nombre = s.exercises && s.exercises.name || s.exercise_id;
+    if (!f || esAsistido(nombre)) return;
+    const e = ex[s.exercise_id] = ex[s.exercise_id] || { id: s.exercise_id, name: nombre, g: s.exercises && s.exercises.muscle_group || '', wk: {}, serie: {}, dif: [] };
+    if (f > (e.wk[l.week_number] || 0)) { e.wk[l.week_number] = f; e.serie[l.week_number] = x; }
     const rx = l.rxByExercise && l.rxByExercise[s.exercise_id];
     if (rx && rx.rir != null && s.rir != null) e.dif.push(s.rir - rx.rir);
   }));
   return Object.values(ex).map(e => {
     const ws = Object.keys(e.wk).map(Number).sort((a, b) => a - b);
-    const cambio = {};
-    ws.slice(1).forEach(w => { cambio[w] = 100 * (e.wk[w] / Math.max(...ws.filter(z => z < w).map(z => e.wk[z])) - 1); });
-    return { ...e, ws, cambio, total: ws.length > 1 ? 100 * (e.wk[ws[ws.length - 1]] / e.wk[ws[0]] - 1) : null, difRir: e.dif.length ? e.dif.reduce((a, b) => a + b, 0) / e.dif.length : null };
+    const cambio = {}, antes = {}; // contra qué semana se comparó
+    ws.slice(1).forEach(w => { antes[w] = ws.filter(z => z < w).reduce((a, z) => e.wk[z] > e.wk[a] ? z : a, ws[0]); cambio[w] = 100 * (e.wk[w] / e.wk[antes[w]] - 1); });
+    return { ...e, ws, cambio, antes, total: ws.length > 1 ? 100 * (e.wk[ws[ws.length - 1]] / e.wk[ws[0]] - 1) : null, difRir: e.dif.length ? e.dif.reduce((a, b) => a + b, 0) / e.dif.length : null };
   });
 };
 const leerFase = (program, logs, curWeek) => {
@@ -11929,7 +11915,8 @@ const leerFase = (program, logs, curWeek) => {
   }).filter(m => m.v.some(x => x != null));
   const ult = semanas[1];
   const lista = ejercicios.filter(e => ult && e.cambio[ult] != null);
-  const caida = lista.length >= 3 ? media(lista.map(e => e.cambio[ult])) : null;
+  // Al menos 3 ejercicios y que baje la mitad: uno solo que cambió de máquina no es una caída
+  const caida = lista.length >= 3 && lista.filter(e => e.cambio[ult] < -AVISO_FASE.estancado).length >= lista.length / 2 ? media(lista.map(e => e.cambio[ult])) : null;
   const quietos = musculos.filter(m => m.estancado);
   const fase = fases[i];
   let paso = null;
@@ -11945,8 +11932,9 @@ const fasesConPaso = (program, curWeek, paso) => {
     for (let k = n; k < fases.length && fases[k] === 'acumulacion'; k++) fases[k] = 'mantenimiento';
     return fases;
   }
+  // Con 2 semanas o menos por delante no cabe otro bloque con su descarga: serían dos descargas con una semana de trabajo en medio.
   const resto = fases.length - n - 1;
-  return [...fases.slice(0, n), ...(n < fases.length ? ['descarga'] : []), ...(resto > 0 ? resto === 1 ? ['introduccion'] : fasesDeBloque(resto, false) : [])];
+  return [...fases.slice(0, n), ...(n < fases.length ? ['descarga'] : []), ...(resto > 2 ? fasesDeBloque(resto, false) : ['introduccion', 'acumulacion'].slice(0, Math.max(0, resto)))];
 };
 /* Fatiga según el sistema del coach: carga pesada (5 a 10 reps) = alta, moderada (10 a 15) = media y
    ligera (15 a 20) = baja. Sale de las repeticiones programadas; si no se pueden leer, de la carga. */
