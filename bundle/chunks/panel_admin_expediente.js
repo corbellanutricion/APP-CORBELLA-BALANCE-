@@ -1154,7 +1154,7 @@ async function cbDatosBorrador(client, anterior) {
 }
 /* La tarjeta. `calc` y `calcular` son los de la calculadora del editor; `anterior`, su último plan. `onEmpezar` pone en la calculadora lo
    que ya se sabe de su actividad y `onArmar(calc, comidas, alergias)` llena el plan y regresa lo que quedó. */
-function BorradorPlan({ client, calc, calcular, faltanDatos, kg, talla, edad, sexo, plan, dia, menus, evitar, anterior, onEmpezar, onArmar, onEditarFicha }) {
+function BorradorPlan({ client, calc, calcular, faltanDatos, kg, talla, edad, sexo, plan, platillos, menus, evitar, anterior, onEmpezar, onArmar, onEditarFicha }) {
   const [datos, setDatos] = React.useState(null), [cual, setCual] = React.useState(''), [num, setNum] = React.useState({});
   const [n, setN] = React.useState(0), [visto, setVisto] = React.useState(false), [listo, setListo] = React.useState(null);
   const resultado = React.useRef(null);
@@ -1164,6 +1164,9 @@ function BorradorPlan({ client, calc, calcular, faltanDatos, kg, talla, edad, se
   const miles = x => Math.round(x).toLocaleString('es-MX'), objetivo = CB_BORRADOR.find(x => x.id === cual), cuantas = n || plan.meals.length;
   const gasto = faltanDatos.length ? null : calcular(calc).get, v = { kcal: parseFloat(num.kcal), gkg: parseFloat(num.gkg), grasa: parseFloat(num.grasa) };
   const imc = kg && talla ? kg / (talla / 100) ** 2 : null;
+  // Lo que suma un día con sus platillos: el promedio de las opciones de cada comida, porque la persona va rotando entre ellas.
+  const dia = { kcal: 0, protein: 0, carbs: 0, fat: 0 };
+  plan.meals.forEach((m, i) => { const suyos = platillos.filter(x => x.clave.startsWith(i + '-')); suyos.forEach(x => x.filas.forEach(f => f.food && CB_MACROS.forEach(k => { dia[k] += (+f.food[k] || 0) * f.qty / 100 / suyos.length; }))); });
   // Cuándo no propone números: los pone el coach, o dice que no es su caso (leyó mal el expediente) y quiere los de la tabla.
   const cuidados = x => visto || !x ? [] : [...datos.cuidado.map(c => 'su expediente habla de ' + c), ...(edad < 18 ? ['tiene ' + edad + ' años y la tabla es para adultos'] : []), ...(imc && imc < 18.5 && x.kcal < 0 ? ['su IMC es ' + imc.toFixed(1) + ', bajo peso'] : [])];
   const conCifras = x => ({ kcal: x.kcal, gkg: x.gkg, grasa: x.grasa });
@@ -1259,7 +1262,7 @@ function BorradorPlan({ client, calc, calcular, faltanDatos, kg, talla, edad, se
             cbE("span", { style: { ...chico, flex: '1 1 260px' } }, !menus.length ? 'Cargando tus menús…' : sinLugar ? 'Con esa proteína y esa grasa no queda lugar para carbohidratos.' : gasto == null ? 'Elige abajo una fórmula para saber cuánto gasta.' : !r ? 'Escribe las tres cifras para armarlo. Las calorías van de -60 a 60%.' : listo && !mismos ? 'Cambiaste los números: los menús siguen como estaban hasta que lo vuelvas a armar.' : listo && !mismasMetas ? 'Las metas del plan ya no son las de este borrador. Si lo vuelves a armar, regresan a ' + miles(suyos.kcal) + ' kcal.' : 'No uses estos números tal cual en embarazo, lactancia, menores de 18, enfermedad del riñón, diabetes con insulina ni trastornos alimentarios.'))) : null,
         listo ? cbE("div", { ref: resultado, role: 'status', style: { scrollMargin: '80px 0', borderTop: '1px solid ' + cbColors.zinc200, marginTop: 16, paddingTop: 14 } },
           cbE("div", { style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 10 } },
-            cbE("div", { style: { fontSize: 14, color: cbColors.zinc800, lineHeight: 1.5 } }, cbE("b", null, 'Listo. '), 'Un día con la opción 1 da ', cbE("b", null, miles(dia.kcal) + ' kcal'), ' · P ' + dia.protein + ' · C ' + dia.carbs + ' · G ' + dia.fat + '. Falta guardarlo.'),
+            cbE("div", { style: { fontSize: 14, color: cbColors.zinc800, lineHeight: 1.5 } }, cbE("b", null, 'Listo. '), 'Un día con sus platillos da en promedio ', cbE("b", null, miles(dia.kcal) + ' kcal'), ' · P ' + Math.round(dia.protein) + ' · C ' + Math.round(dia.carbs) + ' · G ' + Math.round(dia.fat) + '. Falta guardarlo.'),
             boton('Ver los menús', () => ir('cb-comidas'))),
           cbE("div", { style: { ...titulo, marginTop: 14 } }, 'Qué revisar'),
           cbE("ul", { style: { listStyle: 'none', margin: 0, padding: 0 } }, revisar().map(([importa, texto, b]) => cbE("li", { key: texto, style: { display: 'flex', alignItems: 'center', gap: 10, padding: '8px 0', borderTop: '1px solid ' + cbColors.zinc100, fontSize: 13.5, lineHeight: 1.45, color: cbColors.zinc700 } },
@@ -2415,7 +2418,7 @@ function PlanEditor({
       borderRadius: 12
     }
   }, err) : null, esNuevo ? cbE(BorradorPlan, {
-    client, calc, calcular: computeCalc, faltanDatos, kg: cw, talla: ch, edad: cage, sexo, plan: p, dia: tot, menus, evitar, anterior, onEmpezar: empezarBorrador, onArmar: armarBorrador, onEditarFicha
+    client, calc, calcular: computeCalc, faltanDatos, kg: cw, talla: ch, edad: cage, sexo, plan: p, platillos, menus, evitar, anterior, onEmpezar: empezarBorrador, onArmar: armarBorrador, onEditarFicha
   }) : null, /*#__PURE__*/React.createElement(Card, {
     id: 'cb-dietocalculo',
     style: {

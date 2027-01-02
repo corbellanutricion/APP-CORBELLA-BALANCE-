@@ -22,6 +22,12 @@ const cifras = async p => { const r = []; for (const n of ['Calorías, % contra 
 const gasto = p => p.getByText('GET (gasto total)').locator('..').innerText().then(t => Number(t.replace(/\D/g, '')));
 const revisar = p => p.locator('li').allInnerTexts().then(l => l.join('\n'));
 const opciones = p => p.locator('button[title="Ajustar este menú"]').count();
+// Lo que dice la tarjeta que da un día contra el promedio de las opciones que están en pantalla, con `n` opciones por comida
+const sumaDelDia = async (p, n) => {
+  const dice = (await p.getByText('Un día con sus platillos da').innerText()).replace(/,/g, '').match(/([\d.]+) kcal · P ([\d.]+) · C ([\d.]+) · G ([\d.]+)\./).slice(1);
+  const ops = [...(await p.locator('#cb-comidas').innerText()).replace(/,/g, '').matchAll(/(\d+) kcal · P (\d+) · C (\d+) · G (\d+)/g)].map(x => x.slice(1).map(Number)), prom = [0, 1, 2, 3].map(i => ops.reduce((t, x) => t + x[i], 0) / n);
+  cierto(dice.every(x => /^\d+$/.test(x)) && prom.every((x, i) => Math.abs(x - dice[i]) <= 3), 'la tarjeta dice ' + dice + ' y las opciones dan ' + prom);
+};
 const escrito = p => p.evaluate(() => __writes.map(w => w[1]));
 const aNutricion = '#/clientes/p5/nutricion';
 
@@ -33,7 +39,7 @@ const pruebas = {
       await p.getByRole('button', { name: /^(Volver a armar|Armar borrador)$/ }).click(); await p.getByText('Qué revisar').waitFor();
       const g = await gasto(p), [k, P, C, F] = await metas(p);
       igual(k, Math.round(g * (1 + kcal / 100) / 10) * 10, objetivo + ', kcal'); cierto(Math.abs(P - gkg * 68) <= k * 0.005 / 4 + 1, objetivo + ', proteína ' + P); cierto(Math.abs(F - k * grasa / 900) <= 1, objetivo + ', grasa ' + F); cierto(Math.abs(P * 4 + C * 4 + F * 9 - k) <= 10, objetivo + ', los macros suman');
-      await p.getByText('Suma 100%').waitFor(); igual(await opciones(p), 15, objetivo + ', opciones');
+      await p.getByText('Suma 100%').waitFor(); igual(await opciones(p), 15, objetivo + ', opciones'); await sumaDelDia(p, 5);
     }
     igual(await escrito(p), [], 'antes de guardar');
     await toca(p, 'Guardar borrador'); await p.getByRole('button', { name: '+ Nuevo plan nutricional' }).waitFor();
