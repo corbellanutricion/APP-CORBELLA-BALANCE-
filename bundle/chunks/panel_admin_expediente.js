@@ -5354,7 +5354,7 @@ function DTEntreno({
       fontSize: 12.5,
       padding: 0
     }
-  }, "Cancelar")) : /*#__PURE__*/React.createElement(React.Fragment, null, "inici\xF3 ", CB.fmtDate(program.startDate), /*#__PURE__*/React.createElement("button", {
+  }, "Cancelar")) : program.status !== 'active' ? 'sin empezar' : /*#__PURE__*/React.createElement(React.Fragment, null, "inici\xF3 ", CB.fmtDate(program.startDate), /*#__PURE__*/React.createElement("button", {
     onClick: startEditStart,
     title: "Editar fecha de inicio",
     style: {
@@ -5422,6 +5422,7 @@ function DTEntreno({
     client: client,
     onClose: () => setExcluding(false)
   }) : null, vista === 'programa' ? /*#__PURE__*/React.createElement(ProgramEditorSupa, {
+    key: program.id, // otro programa empieza en su propia semana, no en la que se estaba viendo
     program: program,
     client: client,
     coachId: coachId,

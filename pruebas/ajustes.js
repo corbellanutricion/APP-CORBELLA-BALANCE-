@@ -92,8 +92,11 @@ const pruebas = {
 
   async 'el bloque nuevo nace en borrador: la persona conserva el suyo y el check-in no se esconde'(abrir) {
     const p = await abrir({ url: '#/clientes/p1/entreno' });
-    await p.getByRole('button', { name: '+ Nuevo' }).first().click(); await p.getByRole('button', { name: /^Crear y armar/ }).click();
-    await p.waitForFunction(() => __T.programs.filter(x => x.patient_id === 'p1').length === 2);
+    const semana = () => p.evaluate(() => [...document.querySelectorAll('button')].filter(b => /^\d+$/.test(b.innerText) && getComputedStyle(b).color === 'rgb(255, 255, 255)').map(b => b.innerText).join());
+    await p.getByText(/^inició/).or(p.getByText(/· inició/)).first().waitFor(); const iba = await semana();
+    await p.getByRole('button', { name: '+ Nuevo' }).first().click(); await p.getByRole('button', { name: 'Crear vacío' }).click();
+    await p.waitForFunction(() => __T.programs.filter(x => x.patient_id === 'p1').length === 2); await p.getByText(/· sin empezar/).first().waitFor();
+    igual([iba > 1, await semana()], [true, '1'], 'el borrador se abre en su semana 1, no en la que iba la persona');
     const activo = () => p.evaluate(async () => (await CBS.getActiveProgram('p1')).name), sesiones = () => p.evaluate(() => __T.workout_logs.filter(l => l.program_id === 'pr0').length), antes = await sesiones(), suyo = await activo();
     igual([(await bloques(p)).map(x => x.split(' ').pop()), suyo], [['active', 'archived'], 'Bloque de fuerza'], 'en borrador');
     await p.getByRole('button', { name: 'Activar', exact: true }).first().waitFor();
