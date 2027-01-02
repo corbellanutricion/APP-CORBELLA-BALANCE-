@@ -541,7 +541,7 @@ Object.assign(pruebas, {
     const caja = await editarPlan(abrir);
     await caja.getByText('Faltan 6 nutrientes importantes', { exact: true }).waitFor();
     await caja.getByText(/^Calcio \(11% de la meta\) — agrega: /).waitFor();
-    igual([await caja.getByText(/Quizá|No se sabe|al menos/).count(), await textoDe(caja.getByText('Vitamina A', { exact: true }).last().locator('..'))], [0, 'Vitamina A 109.25 mcg meta 900 mcg · 12%'], 'sin dudas');
+    igual([await caja.getByText(/Quizá|No se sabe|\bal menos/).count(), await textoDe(caja.getByText('Vitamina A', { exact: true }).last().locator('..'))], [0, 'Vitamina A 109.25 mcg meta 900 mcg · 12%'], 'sin dudas');
   }
 });
 
