@@ -142,6 +142,7 @@ function DTResumen({
   const [cmpW, cmpPrevW] = cbSemanasComparables(program, logs, weeks);
   const cmpTon = cmpW != null ? byWeek[cmpW].tonnage : null;
   const prevTon = cmpPrevW != null ? byWeek[cmpPrevW].tonnage : null;
+  const cambioTon = cmpTon != null && prevTon ? Math.round((cmpTon - prevTon) / prevTon * 100) : null;
   const tonnageData = weeks.map(w => ({
     x: 'S' + w,
     y: Math.round(byWeek[w].tonnage)
@@ -170,7 +171,8 @@ function DTResumen({
     icon: 'peso',
     value: lastTon != null ? (lastTon / 1000).toFixed(1) + ' t' : '—',
     label: "Tonelaje \xFAltima semana",
-    delta: cmpW === lastW && cmpTon != null && prevTon != null ? (cmpTon >= prevTon ? '+' : '') + Math.round((cmpTon - prevTon) / (prevTon || 1) * 100) + '%' : null
+    delta: cmpW === lastW && cambioTon != null ? (cambioTon >= 0 ? '+' : '') + cambioTon + '%' : null,
+    deltaColor: cbColorTonelaje(program, [cmpW, cmpPrevW], cambioTon)
   }), /*#__PURE__*/React.createElement(Stat, {
     icon: 'persona',
     value: lastWeight ? lastWeight.weightKg + ' kg' : client.weightKg ? client.weightKg + ' kg' : '—',
@@ -246,7 +248,7 @@ function DTNutricion({
   const [plans, setPlans] = React.useState(null);
   const [editing, setEditing] = React.useState(null);
   const [busy, setBusy] = React.useState(false);
-  const [adherence, setAdherence] = React.useState([]);
+  const [registros, setRegistros] = React.useState([]); // comidas registradas en los últimos 30 días
   const load = async () => {
     const ps = await window.CBS.listNutritionPlans(client.id);
     const menus = await window.CBS.listMenus();
@@ -254,7 +256,7 @@ function DTNutricion({
       p.meals = await window.CBS.getNutritionPlanWithMeals(p.id, menus);
     }
     setPlans(ps);
-    window.CBS.listNutritionAdherence(client.id, CB.addDays(CB.TODAY, -29)).then(setAdherence);
+    window.CBS.getNutritionLogsRange(client.id, cbAdherenciaDesde(), CB.TODAY).then(setRegistros);
   };
   React.useEffect(() => {
     load();
@@ -320,9 +322,10 @@ function DTNutricion({
       color: cbColors.zinc400
     }
   }, "Cargando\u2026"));
-  const adherenceDays = adherence.length;
-  const adherencePct = Math.round(adherenceDays / 30 * 100);
-  const adherenceColor = adherencePct >= 70 ? cbColors.ok600 : adherencePct >= 40 ? cbColors.amber700 : cbColors.red700;
+  const adh = cbAdherenciaPlan(plans.find(p => p.status === 'active'), registros);
+  const porDia = {};
+  registros.forEach(l => { porDia[l.date] = (porDia[l.date] || 0) + 1; });
+  const diasConRegistro = Object.keys(porDia).length;
   return /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("div", {
     style: {
       display: 'flex',
@@ -331,7 +334,7 @@ function DTNutricion({
     }
   }, /*#__PURE__*/React.createElement(Btn, {
     onClick: newPlan
-  }, "+ Nuevo plan nutricional")), adherence.length > 0 || plans.some(p => p.status === 'active') ? /*#__PURE__*/React.createElement(Card, {
+  }, "+ Nuevo plan nutricional")), registros.length > 0 || adh.plan ? /*#__PURE__*/React.createElement(Card, {
     style: {
       marginBottom: 14
     }
@@ -350,14 +353,14 @@ function DTNutricion({
     style: {
       fontSize: 36,
       fontWeight: 800,
-      color: adherenceColor
+      color: cbAdherenciaColor(adh.plan ? adh.pct : null)
     }
-  }, adherencePct, "%"), /*#__PURE__*/React.createElement("div", {
+  }, cbAdherenciaTexto(adh.plan ? adh.pct : null)), /*#__PURE__*/React.createElement("div", {
     style: {
       fontSize: 12,
-      color: cbColors.zinc400
+      color: cbColors.zinc500
     }
-  }, adherenceDays, " de 30 d\xEDas con registro")), /*#__PURE__*/React.createElement("div", {
+  }, adh.plan ? adh.hechas + ' de ' + adh.tocaban + ' comidas del plan' : 'Sin plan activo')), /*#__PURE__*/React.createElement("div", {
     style: {
       flex: 1,
       display: 'flex',
@@ -368,7 +371,7 @@ function DTNutricion({
     length: 30
   }).map((_, i) => {
     const date = CB.addDays(CB.TODAY, -(29 - i));
-    const log = adherence.find(a => a.date === date);
+    const comidas = porDia[date];
     return /*#__PURE__*/React.createElement("div", {
       key: i,
       title: date,
@@ -376,7 +379,7 @@ function DTNutricion({
         width: 18,
         height: 18,
         borderRadius: 4,
-        background: log ? log.count >= 3 ? cbColors.ok500 : cbColors.ok200 : cbColors.zinc100
+        background: comidas ? comidas >= 3 ? cbColors.ok500 : cbColors.ok200 : cbColors.zinc100
       }
     });
   }))), /*#__PURE__*/React.createElement("div", {
@@ -414,7 +417,9 @@ function DTNutricion({
       marginLeft: 12,
       marginRight: 4
     }
-  }), "Sin registro")) : null, !plans.length ? /*#__PURE__*/React.createElement(Card, null, /*#__PURE__*/React.createElement(Empty, {
+  }), "Sin registro", /*#__PURE__*/React.createElement("div", {
+    style: { marginTop: 4 }
+  }, 'Registró algo ' + diasConRegistro + ' de 30 días.'))) : null, !plans.length ? /*#__PURE__*/React.createElement(Card, null, /*#__PURE__*/React.createElement(Empty, {
     icon: 'nutricion',
     title: "Sin planes",
     sub: "Crea el primer plan nutricional para este cliente.",
@@ -939,6 +944,213 @@ function cbCambiarEnOpcion(o, menu, filas, de, por) {
   const { customName, ...resto } = typeof o === 'string' ? { id: o } : o, antes = customName || menu.name, nombre = por && !ya ? cbRenombrarPlatillo(antes, de, por, filas) : antes;
   return { ...resto, scale: 1, customItems, ...(nombre !== menu.name ? { customName: nombre } : {}) };
 }
+// Lo que vale una porción de cada grupo en la tabla de porciones del plan.
+const CB_PORCIONES = [
+  { key: 'carbohidrato', label: 'Carbohidrato', kcal: 70, p: 2, c: 15, f: 0 },
+  { key: 'proteina', label: 'Proteína', kcal: 55, p: 7, c: 0, f: 3 },
+  { key: 'lacteo', label: 'Lácteo', kcal: 95, p: 9, c: 12, f: 2 },
+  { key: 'grasa', label: 'Grasa', kcal: 45, p: 0, c: 0, f: 5 },
+  { key: 'verdura', label: 'Verdura', kcal: 25, p: 2, c: 4, f: 0 },
+  { key: 'fruta', label: 'Fruta', kcal: 60, p: 0, c: 15, f: 0 },
+  { key: 'azucar', label: 'Azúcar', kcal: 40, p: 0, c: 10, f: 0 }
+];
+/* ── Mismos platillos, otros gramos ──
+   Al cambiar la meta, los platillos se quedaban con los gramos de antes. Aquí se calcula cuánto poner de lo que ya llevan, sin quitar ni
+   agregar nada: no se mueven la proteína, los lácteos ni la verdura; se mueven el cereal, la grasa y el azúcar, y la fruta solo si con
+   eso no alcanza. PROPUESTA por validar por el coach: qué se mueve y hasta dónde. Nada se guarda sin que él vea el antes y el después. */
+const CB_SE_MUEVE = ['carbohidrato', 'grasa', 'azucar'];
+// Hasta dónde se mueve cada cosa, de menos a más: [grupos, lo menos, lo más]. Se pasa al siguiente solo si no alcanzó.
+const CB_CUANTO_SE_MUEVE = [[CB_SE_MUEVE, 0.7, 1.4], [[...CB_SE_MUEVE, 'fruta'], 0.7, 1.4], [[...CB_SE_MUEVE, 'fruta'], 0.5, 1.75]];
+const cbSumar = (xs, de) => xs.reduce((s, x, i) => s + de(x, i), 0);
+const cbMiles = n => Math.round(n).toLocaleString('es-MX');
+// De a cuánto se mueve un alimento: por pieza entera en tortilla o rebanada, por media en lo grande (papa, plátano) y lo demás como se
+// pesa en casa: de 5 en 5 gramos, o de 1 en 1 si es poco.
+function cbPasoDeAjuste(f, g) {
+  const base = cbMedidaBase(f), leida = base && cbLeerMedida(base.medida), una = leida && CB_SE_CUENTA.test(cbSinAcentos(leida[1])) ? base.g / leida[0] : 0;
+  return una >= 3 ? una > 60 || g < una ? una / 2 : una : g < 20 ? 1 : 5;
+}
+/* Mueve las cosas de un platillo hasta dar `meta` kcal. `cosas` = [{ grupo, qty, paso, kcal, protein }], con lo que aporta hoy cada una.
+   `proteina` = cuántas veces la de hoy (1 = no se toca). Regresa cuánto va de cada cosa, en el mismo orden. */
+function cbMoverHasta(cosas, meta, proteina) {
+  const van = cosas.map(x => ({ ...x, va: x.qty })), kcal = x => x.kcal * x.va / x.qty;
+  const poner = (x, veces, sube, min = 0.5, max = 1.75) => {
+    // Los topes se cuentan en pasos completos: de 2 tortillas y media se baja a 2, no a 1. Y si baja, ninguna cosa sube.
+    const pasos = Math.max(1, Math.ceil(x.qty * min / x.paso - 0.01), Math.min(Math.floor(x.qty * max / x.paso + 0.01), Math.round(x.qty * veces / x.paso)));
+    x.va = (sube ? Math.max : Math.min)(x.qty, Math.round(pasos * x.paso * 10) / 10);
+  };
+  const carnes = van.filter(x => x.grupo === 'proteina'), suya = cbSumar(carnes, x => x.protein);
+  if (proteina !== 1 && suya > 0) carnes.forEach(x => poner(x, 1 + cbSumar(van, y => y.protein) * (proteina - 1) / suya, proteina > 1));
+  // Primero lo que va por pieza, que se mueve a saltos; lo que se pesa cierra la cuenta.
+  const cerrar = (grupos, min, max) => {
+    const mueven = van.filter(x => x.kcal > 0 && grupos.includes(x.grupo));
+    mueven.forEach(x => { x.va = x.qty; });
+    const sube = meta > cbSumar(van, kcal);
+    let falta = meta - cbSumar(van.filter(x => !mueven.includes(x)), kcal), queda = cbSumar(mueven, x => x.kcal);
+    mueven.sort((a, b) => b.kcal * b.paso / b.qty - a.kcal * a.paso / a.qty).forEach(x => {
+      poner(x, falta / queda, sube, min, max);
+      falta -= kcal(x);
+      queda -= x.kcal;
+    });
+    return Math.abs(meta - cbSumar(van, kcal)) <= Math.max(15, meta * 0.04);
+  };
+  CB_CUANTO_SE_MUEVE.some(x => cerrar(...x));
+  return van.map(x => x.va);
+}
+/* Todo el día: el mismo cambio para todos, en proporción a su tamaño, hasta que el promedio del día dé la meta. `platillos` =
+   [{ comida, cosas }]; un día es la suma del promedio de las opciones de cada comida, porque la persona va rotando. `proteina` = los gramos
+   que debe sumar el día, o null para no tocarla. Regresa { va: [cantidades por platillo], kcal: [por platillo] }. */
+function cbAjustarDia(platillos, meta, proteina) {
+  const cuantas = {};
+  platillos.forEach(x => { cuantas[x.comida] = (cuantas[x.comida] || 0) + 1; });
+  const delDia = v => cbSumar(platillos, (x, i) => v[i] / cuantas[x.comida]), de = (k, va) => platillos.map((x, i) => cbSumar(x.cosas, (c, j) => c[k] * (va ? va[i][j] / c.qty : 1)));
+  const hoy = de('kcal'), parejo = meta / delDia(hoy);
+  const ajustar = veces => {
+    const probar = f => {
+      const va = platillos.map((x, i) => cbMoverHasta(x.cosas, hoy[i] * f, veces)), kcal = de('kcal', va);
+      return { va, kcal, lejos: Math.abs(delDia(kcal) - meta) };
+    };
+    // Las piezas enteras y los platillos que no pueden moverse dejan un resto: se reparte entre los demás sin alejarse de lo parejo.
+    let mejor = probar(parejo);
+    for (let d = 1; d <= 20 && mejor.lejos > 5; d++) [-d, d].forEach(n => { const r = probar(parejo + n / 200); if (r.lejos < mejor.lejos - 3) mejor = r; });
+    return mejor;
+  };
+  let veces = proteina / delDia(de('protein'));
+  if (!(veces > 0 && veces < Infinity)) return ajustar(1);
+  let r = ajustar(veces);
+  for (let i = 0; i < 2; i++) { veces *= proteina / delDia(de('protein', r.va)); r = ajustar(veces); } // el cereal también trae proteína
+  return r;
+}
+// Las metas con otras calorías: la proteína es la que se pide, y lo que queda se reparte entre carbohidratos y grasa como estaba.
+function cbRepartirMacros(antes, kcal, protein) {
+  const c = (+antes.carbs || 0) * 4, f = (+antes.fat || 0) * 9, queda = kcal - protein * 4, parte = c + f ? c / (c + f) : 0.6;
+  return { kcal, protein, carbs: Math.round(Math.max(0, queda) * parte / 4), fat: Math.round(Math.max(0, queda) * (1 - parte) / 9), alcanza: queda > 0 };
+}
+// La calculadora del plan con los porcentajes de esas metas: al moverla después no regresa la proteína de antes.
+function cbConPorcentajes(calc, { protein, carbs, fat }) {
+  const t = protein * 4 + carbs * 4 + fat * 9, pctP = Math.round(protein * 400 / t), pctF = Math.round(fat * 900 / t);
+  return t ? { ...calc, pctP, pctC: 100 - pctP - pctF, pctF } : calc;
+}
+/* ── Ventana para ajustar los platillos a otra meta ──
+   Enseña el antes y el después de cada platillo; solo se aplica con su botón. `meta` = la del plan { kcal, protein, carbs, fat };
+   `kcal` = las calorías nuevas; `porciones` = [por comida, { grupo: porciones } o null].
+   `aLaMeta` lleva los platillos a la meta; sin él se mueven lo mismo que ella, sin pasarse. `soloMeta` = deja cambiar
+   la meta sin tocar los platillos.
+   onAplicar({ meta, meals, porciones, n }): `meals` y `porciones` son null cuando solo cambia la meta. */
+function AjustarPlatillos({ meta, kcal: kcalInicial, minimo, aLaMeta, peso, extra, meals, menus, porId, porciones, cargando, soloMeta, nota, onAplicar, onClose }) {
+  const [kcalTxt, setKcal] = React.useState(String(kcalInicial)), [protTxt, setProt] = React.useState(String(meta.protein || ''));
+  const [otroTanto, setOtroTanto] = React.useState(false), [conProteina, setConProteina] = React.useState(false), [guardando, setGuardando] = React.useState(false), [error, setError] = React.useState('');
+  const angosta = useCoachNarrow();
+  React.useEffect(() => {
+    const esc = e => e.key === 'Escape' && !guardando && onClose();
+    document.addEventListener('keydown', esc);
+    return () => document.removeEventListener('keydown', esc);
+  }, [guardando]);
+  const kcal = Math.max(minimo || 1, Math.round(+kcalTxt || 0)), prot = Math.round(+protTxt || 0), otra = prot !== (meta.protein || 0), moverProt = otra || conProteina;
+  const cuadra = Math.abs((+meta.protein || 0) * 4 + (+meta.carbs || 0) * 4 + (+meta.fat || 0) * 9 - kcal) <= kcal * 0.03;
+  const nueva = !otra && cuadra ? { ...meta, kcal, alcanza: true } : cbRepartirMacros(meta, kcal, prot); // si ya suman lo nuevo, se respetan los que él puso
+  const falta = !prot && meta.protein > 0 ? 'Escribe cuánta proteína quieres cuidar.' : !nueva.alcanza ? 'Con esa proteína no queda lugar para carbohidratos ni grasa.' : '', sirve = !falta && kcal > 0;
+  const platillos = React.useMemo(() => cbPlatillos(meals, menus, porId).map(x => ({
+    ...x, comida: x.clave.split('-')[0], completo: x.filas.length > 0 && x.filas.every(f => f.food),
+    cosas: x.filas.every(f => f.food) ? x.filas.filter(f => f.qty > 0).map(f => ({
+      fila: f, grupo: cbSinAcentos(f.food.category), qty: f.qty, paso: cbPasoDeAjuste(f.food, f.qty), kcal: (f.food.kcal || 0) * f.qty / 100, protein: (f.food.protein || 0) * f.qty / 100
+    })) : []
+  })), [meals, menus, porId]);
+  const r = React.useMemo(() => {
+    const van = platillos.filter(x => x.cosas.length), veces = {};
+    van.forEach(x => { veces[x.comida] = (veces[x.comida] || 0) + 1; });
+    const dia = (k, va) => cbSumar(van, (x, i) => cbSumar(x.cosas, (c, j) => c[k] * (va ? va[i][j] / c.qty : 1)) / veces[x.comida]), extremo = (fn, v) => cbSumar(Object.keys(veces), c => fn(...van.map((x, i) => x.comida === c ? v[i] : null).filter(n => n != null)));
+    const hoy = dia('kcal'), protHoy = dia('protein'), pedido = kcal - (meta.kcal || 0);
+    // Lo que se les mueve: lo mismo que a la meta, pero sin pasarse de ella si ya andaban más cerca (bajar 150 a unos platillos que ya
+    // estaban 137 abajo sería de más). La otra opción queda a un toque.
+    const propuesto = suma => {
+      const n = pedido < 0 ? Math.max(pedido, Math.min(0, kcal - suma)) : Math.min(pedido, Math.max(0, kcal - suma));
+      return aLaMeta ? kcal - suma : Math.abs(n) < 25 ? 0 : n; // por menos de 25 kcal no vale la pena mover 5 g de arroz
+    };
+    const suyo = propuesto(hoy), otro = suyo === pedido ? kcal - hoy : pedido, pide = hoy + (otroTanto ? otro : suyo);
+    const tabla = (porciones || []).map(eq => eq && Object.values(eq).some(n => +n > 0) ? eq : null);
+    const eqs = tabla.flatMap((eq, comida) => eq ? [{ comida, cosas: CB_PORCIONES.filter(g => +eq[g.key] > 0).map(g => ({ grupo: g.key, label: g.label, qty: +eq[g.key], paso: 0.5, kcal: eq[g.key] * g.kcal, protein: eq[g.key] * g.p })) }] : []);
+    const a = van.length && sirve && pide > 0 ? cbAjustarDia(van, pide, moverProt ? prot : null) : null;
+    // La tabla de porciones se mueve en la misma proporción que los platillos: muchas no suman lo mismo que la meta, y llevarla de golpe cambiaría de más.
+    const sumaTabla = k => cbSumar(eqs, x => cbSumar(x.cosas, c => c[k])), enTabla = sumaTabla('kcal');
+    const b = eqs.length && sirve ? cbAjustarDia(eqs, van.length ? enTabla * pide / hoy : enTabla + propuesto(enTabla), moverProt ? sumaTabla('protein') * prot / (van.length ? protHoy : meta.protein) : null) : null;
+    return {
+      van, hoy, suyo, otro, pedido, protHoy, a, kcalDe: van.map(x => cbSumar(x.cosas, c => c.kcal)),
+      queda: a && dia('kcal', a.va), protQueda: a && dia('protein', a.va), pide, desde: a && extremo(Math.min, a.kcal), hasta: a && extremo(Math.max, a.kcal),
+      porciones: b && eqs.map((x, i) => ({ comida: x.comida, eq: { ...tabla[x.comida], ...Object.fromEntries(x.cosas.map((c, j) => [c.grupo, b.va[i][j]])) }, cambios: x.cosas.flatMap((c, j) => b.va[i][j] !== c.qty ? [c.label + ' ' + c.qty + ' → ' + b.va[i][j]] : []) }))
+    };
+  }, [platillos, porciones, kcal, prot, moverProt, otroTanto, sirve]);
+  const cambiados = r.a ? r.van.flatMap((x, i) => x.cosas.some((c, j) => r.a.va[i][j] !== c.qty) ? [i] : []) : [], n = cambiados.length;
+  const hayTabla = !!r.porciones && r.porciones.some(x => x.cambios.length);
+  const aplicar = async conPlatillos => {
+    const nuevas = new Map(cambiados.map(i => {
+      const { o, filas, cosas, clave } = r.van[i], suya = typeof o === 'string' ? { id: o } : o, receta = !(suya.customItems || []).length && (suya.scale ?? 1) !== 1;
+      const va = new Map(cosas.map((c, j) => [c.fila.foodId, r.a.va[i][j] !== c.qty ? r.a.va[i][j] : receta ? Math.max(1, cbRedondearG(c.qty)) : c.qty]));
+      return [clave, { ...suya, scale: 1, customItems: filas.map(f => ({ foodId: f.foodId, qty: va.has(f.foodId) ? va.get(f.foodId) : f.qty })) }];
+    }));
+    const { alcanza, ...metaNueva } = nueva;
+    setGuardando(true);
+    setError('');
+    const res = await onAplicar({
+      meta: metaNueva, n: conPlatillos ? n : 0,
+      meals: conPlatillos && n ? meals.map((m, mi) => ({ ...m, options: (m.options || []).map((o, oi) => nuevas.get(mi + '-' + oi) || o) })) : null,
+      porciones: conPlatillos && hayTabla ? (porciones || []).map((eq, mi) => (r.porciones.find(x => x.comida === mi) || {}).eq || eq) : null
+    });
+    if (res && res.error) { setError(res.error); setGuardando(false); }
+  };
+  const gris = { fontSize: 12.5, lineHeight: 1.45, color: cbColors.zinc500 }, aviso = (texto, hijo) => cbE("div", { role: 'status', style: { ...cbTonoMotivo('gusto'), display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px 12px', borderRadius: 12, padding: '9px 13px', fontSize: 13, lineHeight: 1.45, marginTop: 10 } }, cbE("span", { style: { flex: '1 1 260px' } }, texto), hijo || null);
+  const gramos = (f, de, a) => {
+    const g = x => cbGramosTexto(f, x).replace(/ \S+$/, ''), m1 = foodMeasureText(f, de), m2 = foodMeasureText(f, a);
+    return g(de) + ' → ' + cbGramosTexto(f, a) + (m1 && m2 && m1 !== m2 ? ' (' + m1.split(' ')[0] + ' → ' + m2 + ')' : '');
+  };
+  const renglon = (x, i) => {
+    const va = r.a ? r.a.va[i] : x.cosas.map(c => c.qty), mueve = x.cosas.flatMap((c, j) => va[j] !== c.qty ? [{ c, a: va[j] }] : []);
+    return cbE("div", { key: x.clave, style: { padding: '9px 0', borderTop: '1px solid ' + cbColors.zinc100 } },
+      cbE("div", { style: { display: 'flex', justifyContent: 'space-between', gap: 12, fontSize: 13.5 } }, cbE("span", { style: { minWidth: 0, fontWeight: 600, overflowWrap: 'anywhere' } }, x.nombre),
+        cbE("span", { style: { flexShrink: 0, color: cbColors.zinc500 } }, cbMiles(r.kcalDe[i]), mueve.length ? cbE(React.Fragment, null, ' → ', cbE("b", { style: { color: cbColors.zinc900 } }, cbMiles(r.a.kcal[i]))) : null, ' kcal')),
+      cbE("div", { style: { ...gris, marginTop: 3 } }, mueve.length ? mueve.map(({ c, a }) => cbNombreCorto(c.fila.food) + ' ' + gramos(c.fila.food, c.qty, a)).join(' · ')
+        : x.cosas.some(c => CB_SE_MUEVE.includes(c.grupo)) ? 'Se queda igual.' : 'Se queda igual: no lleva cereal ni grasa que mover.'));
+  };
+  const comidas = (meals || []).flatMap((m, mi) => {
+    const suyos = r.van.flatMap((x, i) => x.comida === String(mi) ? [renglon(x, i)] : []), tabla = r.porciones && r.porciones.find(x => x.comida === mi && x.cambios.length);
+    return suyos.length || tabla ? [cbE("div", { key: mi, style: { marginTop: 16 } }, cbE("div", { style: { fontSize: 12, fontWeight: 700, color: cbColors.zinc500, marginBottom: 6 } }, m.name),
+      suyos, tabla ? cbE("div", { style: { ...gris, padding: '9px 0', borderTop: '1px solid ' + cbColors.zinc100 } }, cbE("b", { style: { color: cbColors.zinc700 } }, 'Porciones: '), tabla.cambios.join(' · ')) : null)] : [];
+  });
+  const sinAlimento = platillos.filter(x => x.filas.length && !x.completo).length, desfase = r.hoy - (meta.kcal || 0), lejos = !aLaMeta && r.van.length && r.pedido && Math.abs(desfase) > meta.kcal * 0.05 && Math.abs(r.suyo - r.otro) > 20;
+  const mover = n => (n < 0 ? 'Bajarles ' : 'Subirles ') + cbMiles(Math.abs(n)) + ' kcal', boton = (texto, alTocar) => cbE(Btn, { size: 'sm', variant: 'outline', onClick: alTocar }, texto);
+  const resto = r.a ? Math.round(r.queda - r.pide) : 0, ya = meta.protein ? Math.round((r.protHoy / meta.protein - 1) * 100) : 0;
+  const campo = (label, valor, cambiar, abajo) => cbE(Field, { label, style: { flex: '1 1 130px', maxWidth: angosta ? 'none' : 190 } }, cbE(NumInput, { value: valor, min: 0, step: 5, onChange: e => cambiar(e.target.value), 'aria-label': label }), cbE("div", { style: { ...gris, fontSize: 12, marginTop: 5, fontWeight: 400 } }, abajo));
+  return cbE(Modal, {
+    title: 'Mismos platillos, otros gramos', width: 720, onClose: guardando ? () => {} : onClose,
+    footer: cbE(React.Fragment, null, soloMeta && r.van.length ? cbE(Btn, { variant: 'outline', disabled: guardando || !sirve, onClick: () => aplicar(false) }, 'Solo cambiar la meta') : null,
+      cbE(Btn, { disabled: guardando || cargando || !sirve || !soloMeta && !n && !hayTabla, onClick: () => aplicar(true) }, guardando ? 'Guardando…' : n ? 'Ajustar ' + n + (n === 1 ? ' platillo' : ' platillos') : hayTabla ? 'Ajustar porciones' : 'Cambiar la meta'))
+  }, cbE("div", { style: { display: 'flex', flexWrap: 'wrap', gap: 14, alignItems: 'flex-start' } },
+    campo('Calorías al día', kcalTxt, setKcal, minimo && +kcalTxt < minimo ? 'La app no baja de ' + cbMiles(minimo) + '.' : meta.kcal && meta.kcal !== kcal ? 'Hoy son ' + cbMiles(meta.kcal) + '.' : 'Es la meta del plan.'),
+    campo('Proteína a cuidar (g)', protTxt, setProt, (peso && prot ? Math.round(prot / peso * 10) / 10 + ' g por kilo. ' : '') + (otra ? 'El plan tenía ' + (meta.protein || 0) + ' g.' : 'Propuesta, por validar: la que ya tiene su plan.')),
+    cbE("div", { style: { flex: angosta ? '1 1 100%' : '2 1 220px', fontSize: 13.5, lineHeight: 1.5, paddingTop: angosta ? 0 : 20 } }, falta ? cbE("span", { role: 'alert', style: { color: cbColors.red700 } }, falta) : cbE(React.Fragment, null, 'Quedan ', cbE("b", null, nueva.carbs + ' g de carbohidratos'), ' y ', cbE("b", null, nueva.fat + ' g de grasa'), '.'), extra ? cbE("div", null, extra) : null)),
+  cargando ? cbE("div", { role: 'status', style: { ...gris, marginTop: 16 } }, 'Cargando sus alimentos…') : null,
+  r.a ? cbE("div", { style: { marginTop: 14, padding: '11px 14px', borderRadius: 12, background: cbColors.zinc50, fontSize: 13.5, lineHeight: 1.5 } },
+    cbE("div", null, 'Un día con sus platillos: ', cbMiles(r.hoy), ' → ', cbE("b", null, cbMiles(r.queda) + ' kcal'), ' y ', Math.round(r.protHoy) === Math.round(r.protQueda) ? null : Math.round(r.protHoy) + ' → ', cbE("b", null, Math.round(r.protQueda) + ' g de proteína'), '.'),
+    cbE("div", { style: gris }, (Math.round(r.hasta - r.desde) > 20 ? 'Es el promedio: según lo que elija, de ' + cbMiles(r.desde) + ' a ' + cbMiles(r.hasta) + ' kcal. ' : '') + (moverProt ? 'No se mueven los lácteos ni la verdura.' : 'No se mueven la proteína, los lácteos ni la verdura.'))) : null,
+  lejos ? aviso('Sus platillos ya sumaban ' + cbMiles(Math.abs(desfase)) + ' kcal ' + (desfase > 0 ? 'más' : 'menos') + ' que la meta. ' + (otroTanto ? '' : r.suyo === r.pedido ? 'Se mueven lo mismo que ella, así que esa diferencia sigue.'
+    : Math.round(r.suyo) ? 'Con ' + mover(r.suyo).toLowerCase() + ' quedan en la nueva.' : 'Con la nueva ya no hace falta moverlos.'), boton(otroTanto ? 'Regresar a lo propuesto' : mover(r.otro) + (r.otro === r.pedido ? '' : ' y llevarlos a la meta'), () => setOtroTanto(v => !v))) : null,
+  r.a && r.queda < 1000 && r.hoy >= 1000 ? aviso('Con esto, un día con sus platillos baja de 1,000 kcal.') : null,
+  Math.abs(resto) > Math.max(40, r.pide * 0.03) ? aviso('No alcanza: el día queda ' + cbMiles(Math.abs(resto)) + ' kcal ' + (resto > 0 ? 'arriba' : 'abajo') + ' de lo que pediste. Para más, hay que cambiar platillos.') : null,
+  r.a && !otra && (conProteina || Math.abs(ya) >= 10) ? aviso(conProteina ? 'La proteína de sus platillos va a ' + prot + ' g, la de la meta.' : 'Sus platillos traen ' + Math.round(r.protHoy) + ' g de proteína, ' + Math.abs(ya) + '% ' + (ya > 0 ? 'más' : 'menos') + ' que la meta, y eso no se mueve.',
+    boton(conProteina ? 'Dejar la proteína como estaba' : (ya > 0 ? 'Bajarla' : 'Subirla') + ' a ' + prot + ' g', () => setConProteina(v => !v))) : null,
+  sinAlimento && !cargando ? aviso(sinAlimento === 1 ? 'Un platillo lleva un alimento que no está en tu catálogo: se queda igual.' : sinAlimento + ' platillos llevan alimentos que no están en tu catálogo: se quedan igual.') : null,
+  error ? cbE("div", { role: 'alert', style: { ...cbTonoMotivo('alergia'), borderRadius: 12, padding: '9px 13px', fontSize: 13, lineHeight: 1.45, marginTop: 10 } }, error) : null, comidas, cbE("div", { style: { ...gris, marginTop: 14 } }, nota));
+}
+// La barra de abajo con lo que se acaba de cambiar y su "Deshacer". `children` = otros botones.
+function BarraDeshacer({ texto, ocupada, onDeshacer, onCerrar, children }) {
+  const angosta = useCoachNarrow();
+  return cbE("div", {
+    role: 'status',
+    style: { position: 'fixed', left: '50%', transform: 'translateX(-50%)', bottom: angosta ? 'calc(74px + env(safe-area-inset-bottom))' : 20, zIndex: 80, width: 'max-content', maxWidth: 'min(640px, calc(100vw - 24px))', boxSizing: 'border-box', background: cbColors.modalBg, color: cbColors.zinc900, border: '1px solid ' + cbColors.zinc300, borderRadius: 16, padding: '12px 16px', fontSize: 13.5, lineHeight: 1.45, boxShadow: '0 12px 36px rgba(0,0,0,0.22)' }
+  }, cbE("div", { style: { display: 'flex', alignItems: 'flex-start', gap: 12 } }, cbE("div", { style: { flex: 1 } }, texto), cbE("button", {
+    type: 'button', 'aria-label': 'Cerrar', onClick: onCerrar, style: { border: 'none', background: 'none', cursor: 'pointer', color: cbColors.zinc500, padding: 2, lineHeight: 0 }
+  }, cbE(CbIcon, { name: 'cerrar', size: 16 }))), cbE("div", { style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, marginTop: 10 } },
+    cbE(Btn, { size: 'sm', variant: 'outline', disabled: ocupada, onClick: onDeshacer }, cbE(CbIcon, { name: 'deshacer', size: 15 }), ocupada ? 'Deshaciendo…' : 'Deshacer'), children));
+}
 /* ── Ventana para cambiar un alimento ──
    Enseña primero los más parecidos, con su cantidad ya calculada, y un buscador para cualquier otro. `platillos` son los que lo
    llevan y `clave` el que se tocó. Sin clave, o si el alimento no va con la persona, el cambio es en todos. */
@@ -1302,6 +1514,8 @@ function PlanEditor({
   const angosto = useCoachNarrow();
   const [cambio, setCambio] = React.useState(null); // el alimento que se está cambiando: { de, clave } o { de, ajuste: true }
   const [hecho, setHecho] = React.useState(null); // el último cambio, para poder deshacerlo
+  const [ajustando, setAjustando] = React.useState(false); // la ventana para llevar los platillos a la meta
+  const [ajustado, setAjustado] = React.useState(null); // lo que había antes del ajuste, para poder deshacerlo
 
   // Normaliza una opción que puede ser string (legacy) u objeto {id, scale}
   const optId = o => typeof o === 'string' ? o : o.id;
@@ -1488,27 +1702,13 @@ function PlanEditor({
     Object.keys(t).forEach(k => t[k] = Math.round(t[k] * s));
     return t;
   };
-  const tot = (() => {
-    const t = {
-      kcal: 0,
-      protein: 0,
-      carbs: 0,
-      fat: 0
-    };
-    (p.meals || []).forEach(m => {
-      const o0 = m.options[0];
-      if (!o0) return;
-      const menu = menuById(optId(o0));
-      if (!menu) return;
-      const mm = menuMacros(menu, optScale(o0), typeof o0 === 'object' && o0.customItems || null);
-      Object.keys(t).forEach(k => t[k] += mm[k]);
-    });
-    return t;
-  })();
-  // Micronutrientes: promedio de TODAS las opciones de cada comida (no solo la
-  // opción 1 como los macros de arriba) -- en la práctica el paciente va
-  // rotando entre las opciones que le damos, así que el promedio refleja
-  // mejor lo que realmente come en conjunto.
+  // Lo que suma un día con sus platillos: el promedio de las opciones de cada comida, porque la persona va rotando entre ellas.
+  const tot = { kcal: 0, protein: 0, carbs: 0, fat: 0 };
+  (p.meals || []).forEach((m, mi) => {
+    const suyos = platillos.filter(x => x.clave.startsWith(mi + '-'));
+    suyos.forEach(x => x.filas.forEach(f => f.food && Object.keys(tot).forEach(k => { tot[k] += (f.food[k] || 0) * f.qty / 100 / suyos.length; })));
+  });
+  // Micronutrientes: también con el promedio de las opciones de cada comida.
   const totMicros = cbJuntarMicros((p.meals || []).map(m => {
     const opciones = (m.options || []).filter(o => o && menuById(optId(o))).map(o => cbMicros(cbFilasDeOpcion(o, menuById(optId(o)), porId)));
     return cbJuntarMicros(opciones, opciones.length);
@@ -1876,63 +2076,7 @@ function PlanEditor({
   };
   const [mealMode, setMealMode] = React.useState({}); // {mealId: 'menus'|'equivalentes'}
   const [mealEq, setMealEq] = React.useState({}); // {mealId: {carbohidrato:2, proteina:1,...}}
-  const EQ_GROUPS = [{
-    key: 'carbohidrato',
-    label: 'Carbohidrato',
-    kcal: 70,
-    p: 2,
-    c: 15,
-    f: 0,
-    color: cbColors.amber
-  }, {
-    key: 'proteina',
-    label: 'Proteína',
-    kcal: 55,
-    p: 7,
-    c: 0,
-    f: 3,
-    color: cbColors.blue
-  }, {
-    key: 'lacteo',
-    label: 'Lácteo',
-    kcal: 95,
-    p: 9,
-    c: 12,
-    f: 2,
-    color: cbColors.violet600
-  }, {
-    key: 'grasa',
-    label: 'Grasa',
-    kcal: 45,
-    p: 0,
-    c: 0,
-    f: 5,
-    color: cbColors.ok600
-  }, {
-    key: 'verdura',
-    label: 'Verdura',
-    kcal: 25,
-    p: 2,
-    c: 4,
-    f: 0,
-    color: '#16A34A'
-  }, {
-    key: 'fruta',
-    label: 'Fruta',
-    kcal: 60,
-    p: 0,
-    c: 15,
-    f: 0,
-    color: '#EA580C'
-  }, {
-    key: 'azucar',
-    label: 'Azúcar',
-    kcal: 40,
-    p: 0,
-    c: 10,
-    f: 0,
-    color: '#DB2777'
-  }];
+  const EQ_GROUPS = CB_PORCIONES.map((g, i) => ({ ...g, color: [cbColors.amber, cbColors.blue, cbColors.violet600, cbColors.ok600, '#16A34A', '#EA580C', '#DB2777'][i] }));
   const getEqTotals = eq => EQ_GROUPS.reduce((t, g) => {
     const n = parseFloat(eq[g.key]) || 0;
     return {
@@ -2136,15 +2280,35 @@ function PlanEditor({
     onElegir: cambio.ajuste ? cambiarEnAjuste : (por, claves) => cambiarAlimento(cambio.de, por, claves)
   });
   const otros = reciente ? losQueLlevan(reciente.de.id).filter(x => reciente.por || x.filas.length > 1) : [];
-  const barraCambio = !reciente ? null : cbE("div", {
-    role: 'status',
-    style: { position: 'fixed', left: '50%', transform: 'translateX(-50%)', bottom: angosto ? 'calc(74px + env(safe-area-inset-bottom))' : 20, zIndex: 80, width: 'max-content', maxWidth: 'min(640px, calc(100vw - 24px))', boxSizing: 'border-box', background: cbColors.modalBg, color: cbColors.zinc900, border: '1px solid ' + cbColors.zinc300, borderRadius: 16, padding: '12px 16px', fontSize: 13.5, lineHeight: 1.45, boxShadow: '0 12px 36px rgba(0,0,0,0.22)' }
-  }, cbE("div", { style: { display: 'flex', alignItems: 'flex-start', gap: 12 } }, cbE("div", { style: { flex: 1 } }, cbE("b", null, reciente.por ? 'Cambié ' + cbNombreCorto(reciente.de) + ' por ' + cbNombreCorto(reciente.por) : 'Quité ' + cbNombreCorto(reciente.de)), (reciente.por ? ' en ' : ' de ') + contarPlatillos(reciente.claves.length) + '. Falta guardar el plan.'), cbE("button", {
-    type: 'button', 'aria-label': 'Cerrar', onClick: () => setHecho(null), style: { border: 'none', background: 'none', cursor: 'pointer', color: cbColors.zinc500, padding: 2, lineHeight: 0 }
-  }, cbE(CbIcon, { name: 'cerrar', size: 16 }))), cbE("div", { style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, marginTop: 10 } },
-    cbE(Btn, { size: 'sm', variant: 'outline', onClick: () => { setP({ ...p, meals: reciente.antes }); setHecho(null); } }, cbE(CbIcon, { name: 'deshacer', size: 15 }), 'Deshacer'),
-    otros.length ? cbE(Btn, { size: 'sm', variant: 'outline', onClick: () => cambiarAlimento(reciente.de, reciente.por, otros.map(x => x.clave), true) }, (reciente.por ? 'Cambiarlo' : 'Quitarlo') + ' también en ' + (otros.length === 1 ? 'el otro' : 'los otros ' + otros.length)) : null,
-    reciente.anotado ? cbE("span", { style: { fontWeight: 600, color: cbColors.ok600 } }, 'Anotado en su expediente.') : evitar.alimento(reciente.de.name) ? null : cbE(Btn, { size: 'sm', variant: 'outline', onClick: () => anotarGusto(reciente.de) }, 'Anotar que no le gusta')));
+  const barraCambio = reciente ? cbE(BarraDeshacer, {
+    texto: cbE(React.Fragment, null, cbE("b", null, reciente.por ? 'Cambié ' + cbNombreCorto(reciente.de) + ' por ' + cbNombreCorto(reciente.por) : 'Quité ' + cbNombreCorto(reciente.de)), (reciente.por ? ' en ' : ' de ') + contarPlatillos(reciente.claves.length) + '. Falta guardar el plan.'),
+    onCerrar: () => setHecho(null), onDeshacer: () => { setP({ ...p, meals: reciente.antes }); setHecho(null); }
+  }, otros.length ? cbE(Btn, { size: 'sm', variant: 'outline', onClick: () => cambiarAlimento(reciente.de, reciente.por, otros.map(x => x.clave), true) }, (reciente.por ? 'Cambiarlo' : 'Quitarlo') + ' también en ' + (otros.length === 1 ? 'el otro' : 'los otros ' + otros.length)) : null,
+  reciente.anotado ? cbE("span", { style: { fontWeight: 600, color: cbColors.ok600 } }, 'Anotado en su expediente.') : evitar.alimento(reciente.de.name) ? null : cbE(Btn, { size: 'sm', variant: 'outline', onClick: () => anotarGusto(reciente.de) }, 'Anotar que no le gusta'))
+    : ajustado && ajustado.despues === p.meals ? cbE(BarraDeshacer, {
+      texto: cbE(React.Fragment, null, cbE("b", null, ajustado.n ? 'Ajusté los gramos de ' + contarPlatillos(ajustado.n) : 'Ajusté las porciones'), ' a ' + cbMiles(p.kcal) + ' kcal. Falta guardar el plan.'),
+      onCerrar: () => setAjustado(null), onDeshacer: () => { setP({ ...p, ...ajustado.antes }); setMealEq(ajustado.eq); setAjustado(null); }
+    }) : null;
+  /* ── Cuando los platillos ya no suman lo que pide la meta ── */
+  // Solo con el plan completo. Si él acaba de mover la meta, se ofrece de inmediato; en un plan que no ha tocado, desde 5% de diferencia.
+  const deMas = tot.kcal - p.kcal, recienMovida = plan.id && p.kcal !== plan.kcal, completo = p.meals.length && p.meals.every((m, mi) => platillos.some(x => x.clave.startsWith(mi + '-')));
+  const fueraDeMeta = !alimentosSinCargar && completo && p.kcal > 0 && Math.abs(deMas) > (recienMovida ? 25 : p.kcal * 0.05) && tot.kcal > p.kcal * 0.6 && tot.kcal < p.kcal * 1.7;
+  const avisoMeta = !fueraDeMeta ? null : cbE("div", { role: 'status', style: { ...cbTonoMotivo('gusto'), borderRadius: 12, padding: '10px 13px', fontSize: 13, lineHeight: 1.45, marginTop: 10 } },
+    'Sus platillos suman ' + cbMiles(Math.abs(deMas)) + ' kcal ' + (deMas > 0 ? 'más' : 'menos') + ' que la meta.',
+    cbE("div", { style: { marginTop: 8 } }, cbE(Btn, { size: 'sm', variant: 'outline', onClick: () => setAjustando(true) }, 'Ajustar sus gramos')));
+  // Al bajar las calorías, la proteína que se propone cuidar es la que ya tenía el plan guardado, no la que dejó la calculadora.
+  const protAntes = plan.id && p.kcal < plan.kcal ? Math.max(plan.protein || 0, p.protein || 0) : p.protein || 0;
+  const ventanaAjuste = !ajustando ? null : cbE(AjustarPlatillos, {
+    meta: { kcal: p.kcal, protein: protAntes, carbs: p.carbs, fat: p.fat }, kcal: p.kcal, aLaMeta: true, peso: cw, meals: p.meals, menus, porId,
+    porciones: p.meals.map(m => mealEq[m.id] || mealEq[m.name] || null), cargando: !!alimentosSinCargar, nota: 'Nada se guarda hasta que guardes el plan.', onClose: () => setAjustando(false),
+    onAplicar: ({ meta, meals, porciones, n }) => {
+      const despues = meals || p.meals, { kcal, protein, carbs, fat } = p;
+      setAjustado({ n, antes: { kcal, protein, carbs, fat, calc: p.calc, meals: p.meals }, eq: mealEq, despues });
+      setP({ ...p, ...meta, calc: p.calc && cc.planKcal === meta.kcal ? cbConPorcentajes(p.calc, meta) : p.calc, meals: despues });
+      if (porciones) setMealEq(prev => p.meals.reduce((o, m, i) => porciones[i] ? { ...o, [m.id]: porciones[i], [m.name]: porciones[i] } : o, prev));
+      setAjustando(false);
+    }
+  });
   return /*#__PURE__*/React.createElement("div", {
     "data-screen-label": "Admin \xB7 Editor de plan"
   }, /*#__PURE__*/React.createElement("div", {
@@ -2604,11 +2768,7 @@ function PlanEditor({
       fontSize: 12.5,
       color: cbColors.zinc500
     }
-  }, "D\xEDa tipo con opci\xF3n 1: ", /*#__PURE__*/React.createElement("b", {
-    style: {
-      color: cbColors.zinc900
-    }
-  }, tot.kcal, " kcal"), " \xB7 P ", tot.protein, " \xB7 C ", tot.carbs, " \xB7 G ", tot.fat), /*#__PURE__*/React.createElement(MicroAlert, {
+  }, "Un d\xEDa con sus platillos: ", cbE("b", { style: { color: cbColors.zinc900 } }, cbMiles(tot.kcal), " kcal"), " \xB7 P ", Math.round(tot.protein), " \xB7 C ", Math.round(tot.carbs), " \xB7 G ", Math.round(tot.fat), ", en promedio"), avisoMeta, /*#__PURE__*/React.createElement(MicroAlert, {
     micros: totMicros,
     targets: driTargetsFor(cage, client.sex),
     allFoods: catalogo.estado === 'completo' ? allFoods : null
@@ -3783,7 +3943,7 @@ function PlanEditor({
         marginTop: 4
       }
     }, "Objetivo de ", mm2Meal.name, ": P ", Math.round(target.protein), " \xB7 C ", Math.round(target.carbs), " \xB7 G ", Math.round(target.fat)) : null));
-  })() : null, ventanaCambio, barraCambio, /*#__PURE__*/React.createElement(Card, {
+  })() : null, ventanaCambio, ventanaAjuste, barraCambio, /*#__PURE__*/React.createElement(Card, {
     style: {
       marginTop: 14
     }
@@ -3916,9 +4076,19 @@ function scaffoldProgram(client, cfg) {
   };
 }
 const ultimoPrograma = ps => ps.find(p => p.status === 'active') || ps[0];
+// El bloque nuevo nace en borrador: antes, al crearlo, la persona perdía el que estaba usando y veía sesiones vacías mientras se armaba.
+function CuandoLoVe({ borrador, onChange, nombre, activo }) {
+  const ops = [[true, 'Cuando yo lo active', activo ? nombre + ' sigue con «' + activo.name + '» mientras armas este.' : nombre + ' no lo ve mientras lo armas.'], [false, 'Desde ya', activo ? 'Deja de ver «' + activo.name + '» en cuanto crees este, aunque falten ejercicios.' : 'Ve las sesiones aunque todavía no tengan ejercicios.']];
+  return cbE("div", { role: 'radiogroup', 'aria-label': '¿Cuándo lo ve?', style: { gridColumn: '1/-1' } }, cbE("div", { style: { fontSize: 12, fontWeight: 600, color: cbColors.zinc500, marginBottom: 5, letterSpacing: '0.02em' } }, '¿Cuándo lo ve ' + nombre + '?'),
+    cbE("div", { style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 8 } }, ops.map(([v, t, sub]) => cbE("button", {
+      key: t, type: 'button', role: 'radio', 'aria-checked': borrador === v, onClick: () => onChange(v),
+      style: { textAlign: 'left', cursor: 'pointer', fontFamily: 'inherit', borderRadius: 14, padding: '11px 14px', background: borrador === v ? cbColors.zinc50 : cbColors.cardBg, border: '2px solid ' + (borrador === v ? cbColors.sel : cbColors.zinc200) }
+    }, cbE("div", { style: { fontWeight: 700, fontSize: 14, color: cbColors.zinc900 } }, t), cbE("div", { style: { fontSize: 12.5, color: cbColors.zinc500, marginTop: 2, lineHeight: 1.4 } }, sub)))));
+}
 function NewProgramForm({
   client,
   coachId,
+  borradores = [],
   onClose,
   onCreated
 }) {
@@ -3945,6 +4115,7 @@ function NewProgramForm({
   const previo = ultimoPrograma(prevPrograms);
   const [err, setErr] = React.useState('');
   const [busy, setBusy] = React.useState(false);
+  const [borrador, setBorrador] = React.useState(true); // se arma sin que la persona lo vea, hasta que el coach lo activa
   // Usar como plantilla un programa de otro cliente: se copia su semana con más series, sin pesos ni notas
   const [ajenos, setAjenos] = React.useState([]);
   const [plant, setPlant] = React.useState(null); // { id, name, days }
@@ -3988,7 +4159,8 @@ function NewProgramForm({
       daysPerWeek: +f.daysPerWeek,
       weeksTotal: +f.weeksTotal,
       dayNames: names,
-      duplicateFromProgramId: f.duplicateFrom || null
+      duplicateFromProgramId: f.duplicateFrom || null,
+      borrador
     });
     if (!res.error && plant) {
       const r = await copiarPlantilla(res.programId);
@@ -4002,7 +4174,7 @@ function NewProgramForm({
       setErr(res.error);
       return;
     }
-    onCreated(armar === true ? res.programId : null);
+    onCreated(res.programId, armar === true);
     onClose();
   };
   return /*#__PURE__*/React.createElement(Modal, {
@@ -4099,7 +4271,7 @@ function NewProgramForm({
       gridColumn: '1/-1'
     }
   }, /*#__PURE__*/React.createElement(Select, {
-    options: [['', 'Empezar en blanco'], ...prevPrograms.map(p => [p.id, p.name + ' (' + p.weeks_total + ' sem. \xB7 ' + (p.status === 'active' ? 'activo' : 'archivado') + ')'])],
+    options: [['', 'Empezar en blanco'], ...prevPrograms.map(p => [p.id, p.name + ' (' + p.weeks_total + ' sem. \xB7 ' + (p.status === 'active' ? 'activo' : borradores.some(b => b.id === p.id) ? 'borrador' : 'archivado') + ')'])],
     value: f.duplicateFrom,
     onChange: e => {
       const src = prevPrograms.find(p => p.id === e.target.value);
@@ -4185,7 +4357,7 @@ function NewProgramForm({
       notes: e.target.value
     }),
     placeholder: "Indicaciones, semanas de descarga, etc."
-  }))), /*#__PURE__*/React.createElement("div", {
+  })), cbE(CuandoLoVe, { borrador, onChange: setBorrador, nombre: client.name.split(' ')[0], activo: prevPrograms.find(p => p.status === 'active') })), /*#__PURE__*/React.createElement("div", {
     style: {
       marginTop: 14,
       background: cbColors.emerald50,
@@ -5000,6 +5172,37 @@ function PerfilClienteModal({ client, program, datos, extras, onClose, onSaved }
   err ? h("div", { role: 'alert', style: { marginTop: 10, background: cbColors.red100, color: cbColors.red700, fontSize: 13.5, padding: '10px 12px', borderRadius: 10 } }, err) : null);
 }
 
+/* ── Bloque en borrador: se arma sin que la persona pierda el que está usando (ver CBS.getBloques) ── */
+function TiraBorrador({ program, bloques, nombre, onAbrir, onActivar }) {
+  const { activo, borradores } = bloques, esBorrador = program.status !== 'active';
+  if (!esBorrador && !borradores.length) return null;
+  return cbE("div", { role: 'status', style: { display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '10px 14px', marginBottom: 14, padding: '12px 16px', borderRadius: 14, background: esBorrador ? cbColors.amber100 : cbColors.zinc50, border: '1px solid ' + (esBorrador ? 'transparent' : cbColors.zinc200) } },
+    cbE("div", { style: { flex: '1 1 260px', fontSize: 13.5, lineHeight: 1.45, color: esBorrador ? cbColors.amber700 : cbColors.zinc700 } }, esBorrador ? cbE(React.Fragment, null, cbE("b", null, 'Borrador. '), activo ? nombre + ' sigue con «' + activo.name + '» hasta que actives este.' : nombre + ' todavía no ve este programa.') : borradores.length === 1 ? 'Tienes un bloque en borrador: «' + borradores[0].name + '». ' + nombre + ' todavía no lo ve.' : 'Tienes ' + borradores.length + ' bloques en borrador. ' + nombre + ' todavía no los ve.'),
+    esBorrador ? cbE(React.Fragment, null, activo ? cbE(Btn, { size: 'sm', variant: 'outline', onClick: () => onAbrir(null) }, 'Ver el actual') : null, cbE(Btn, { size: 'sm', onClick: onActivar }, 'Activar')) : borradores.map(b => cbE(Btn, { key: b.id, size: 'sm', variant: 'outline', onClick: () => onAbrir(b.id) }, 'Abrir «' + b.name + '»')));
+}
+function ActivarBloque({ programa, activo, client, onClose, onListo }) {
+  const nombre = client.name.split(' ')[0], nuevo = !!programa.weeks; // de Anteriores llega solo el renglón: es uno que ya usó
+  const desde = String(programa.start_date || '').slice(0, 10);
+  const [inicio, setInicio] = React.useState(nuevo && !(desde >= CB.TODAY) || !desde ? CB.TODAY : desde);
+  const [busy, setBusy] = React.useState(false), [err, setErr] = React.useState('');
+  const dias = nuevo ? programa.weeks.flatMap(w => w.days).filter(d => d.sessionType !== 'deporte' && d.sessionType !== 'recuperacion') : [];
+  const vacias = dias.filter(d => !d.exercises.length && !d.cardio).length;
+  const activar = async () => {
+    setBusy(true);
+    setErr('');
+    const r = await window.CBS.activarPrograma(programa.id, client.id, inicio);
+    setBusy(false);
+    if (r.error) return setErr('No se activó: ' + r.error);
+    onListo();
+  };
+  const linea = (t, estilo) => cbE("div", { style: { fontSize: 14, lineHeight: 1.5, color: cbColors.zinc700, marginBottom: 12, ...estilo } }, t);
+  return cbE(Modal, { title: 'Activar «' + programa.name + '»', width: 460, onClose, footer: cbE(React.Fragment, null, cbE(Btn, { variant: 'outline', onClick: onClose }, 'Cancelar'), cbE(Btn, { onClick: activar, disabled: busy || !inicio }, busy ? 'Activando…' : 'Activar')) },
+    linea(activo ? nombre + ' deja de ver «' + activo.name + '» y empieza este. El de ahora queda en Anteriores con todo lo que registró, y desde ahí puedes regresarlo.' : nombre + ' va a ver este programa en su app.'),
+    vacias ? linea(vacias === dias.length ? 'Ojo: todavía no tiene ejercicios.' : 'Ojo: ' + (vacias === 1 ? 'una sesión no tiene' : vacias + ' de ' + dias.length + ' sesiones no tienen') + ' ejercicios.', { background: cbColors.amber100, color: cbColors.amber700, borderRadius: 12, padding: '10px 14px' }) : null,
+    cbE(Field, { label: 'Su semana 1 empieza el' }, cbE(TextInput, { type: 'date', value: inicio, onChange: e => setInicio(e.target.value) })),
+    nuevo ? null : linea('Deja la fecha como está para que siga en la semana en la que iba.', { fontSize: 12.5, color: cbColors.zinc500, margin: '8px 0 0' }),
+    err ? cbE("div", { role: 'alert', style: { marginTop: 12, background: cbColors.red100, color: cbColors.red700, fontSize: 13, padding: '9px 13px', borderRadius: 12 } }, err) : null);
+}
 function DTEntreno({
   client,
   coachId,
@@ -5012,8 +5215,26 @@ function DTEntreno({
   const [startDraft, setStartDraft] = React.useState('');
   const [savingStart, setSavingStart] = React.useState(false);
   const [excluding, setExcluding] = React.useState(false);
-  const load = async () => setProgram(await window.CBS.getActiveProgram(client.id));
+  const viendo = React.useRef(null); // id del borrador abierto; sin él se abre el programa activo
+  const [bloques, setBloques] = React.useState({ activo: null, borradores: [] });
+  const load = async () => {
+    const id = viendo.current;
+    const [b, p] = await Promise.all([window.CBS.getBloques(client.id), id ? window.CBS.getProgramById(id, client.id) : window.CBS.getActiveProgram(client.id)]);
+    const solo = !p && b.borradores[0]; // todavía no tiene programa activo: se abre el que se está armando
+    if (solo) viendo.current = solo.id;
+    setBloques(b);
+    setProgram(solo ? await window.CBS.getProgramById(solo.id, client.id) : p);
+  };
+  const abrirBloque = async id => {
+    viendo.current = id;
+    setGuia(null);
+    setSub('programa');
+    setProgram(undefined);
+    await load();
+  };
+  const [activando, setActivando] = React.useState(null); // programa que se va a activar
   React.useEffect(() => {
+    viendo.current = null;
     load();
   }, [client.id]);
   // Perfil: qué secciones especiales se ven para esta persona (ver CB_PERFILES)
@@ -5027,10 +5248,11 @@ function DTEntreno({
     verDatos();
   }, [client.id]);
   const [guia, setGuia] = React.useState(null); // id del programa que se está armando paso a paso
-  const onCreated = async armar => {
+  const onCreated = async (id, armar) => {
+    viendo.current = id;
     await load();
     refresh();
-    setGuia(armar || null);
+    setGuia(armar ? id : null);
     setSub(armar ? 'dosificacion' : 'programa');
   };
   const startEditStart = () => {
@@ -5072,6 +5294,7 @@ function DTEntreno({
     })), creating ? /*#__PURE__*/React.createElement(NewProgramForm, {
       client: client,
       coachId: coachId,
+      borradores: bloques.borradores,
       onClose: () => setCreating(false),
       onCreated: onCreated
     }) : null);
@@ -5144,7 +5367,7 @@ function DTEntreno({
       fontSize: 12.5,
       padding: 0
     }
-  }, "Cancelar")) : /*#__PURE__*/React.createElement(React.Fragment, null, "inici\xF3 ", CB.fmtDate(program.startDate), /*#__PURE__*/React.createElement("button", {
+  }, "Cancelar")) : program.status !== 'active' ? 'sin empezar' : /*#__PURE__*/React.createElement(React.Fragment, null, "inici\xF3 ", CB.fmtDate(program.startDate), /*#__PURE__*/React.createElement("button", {
     onClick: startEditStart,
     title: "Editar fecha de inicio",
     style: {
@@ -5200,10 +5423,19 @@ function DTEntreno({
     size: "sm",
     variant: "outline",
     onClick: () => setCreating(true)
-  }, "+ Nuevo"))), excluding ? /*#__PURE__*/React.createElement(ExcludedExercisesModal, {
+  }, "+ Nuevo"))), React.createElement(TiraBorrador, {
+    program, bloques, nombre: client.name.split(' ')[0], onAbrir: abrirBloque, onActivar: () => setActivando(program)
+  }), activando ? React.createElement(ActivarBloque, {
+    programa: activando, activo: bloques.activo, client, onClose: () => setActivando(null), onListo: () => {
+      setActivando(null);
+      refresh();
+      return abrirBloque(null);
+    }
+  }) : null, excluding ? /*#__PURE__*/React.createElement(ExcludedExercisesModal, {
     client: client,
     onClose: () => setExcluding(false)
   }) : null, vista === 'programa' ? /*#__PURE__*/React.createElement(ProgramEditorSupa, {
+    key: program.id, // otro programa empieza en su propia semana, no en la que se estaba viendo
     program: program,
     client: client,
     coachId: coachId,
@@ -5235,10 +5467,15 @@ function DTEntreno({
     client: client,
     coachId: coachId
   }) : null, vista === 'anteriores' ? /*#__PURE__*/React.createElement(DTProgramosAnteriores, {
-    client: client
+    client: client,
+    borradores: bloques.borradores,
+    onAbrir: abrirBloque,
+    onActivar: setActivando,
+    onBorrado: id => id === viendo.current ? abrirBloque(null) : load()
   }) : null, creating ? /*#__PURE__*/React.createElement(NewProgramForm, {
     client: client,
     coachId: coachId,
+    borradores: bloques.borradores,
     onClose: () => setCreating(false),
     onCreated: onCreated
   }) : null);
@@ -6517,7 +6754,7 @@ function DTHistorialSupa({
   const cmpTon = tonByWeek[cmpW];
   const prevTon = tonByWeek[cmpPrevW];
   const progPct = cmpTon && prevTon ? Math.round((cmpTon - prevTon) / prevTon * 100) : null;
-  const progColor = progPct == null ? cbColors.zinc400 : progPct >= 5 ? cbColors.ok600 : progPct >= 0 ? cbColors.amber : cbColors.red;
+  const progColor = cbColorTonelaje(program, [cmpW, cmpPrevW], progPct);
   const progLabel = progPct == null ? '—' : progPct > 0 ? '+' + progPct + '%' : progPct + '%';
   // La misma cuenta que ve el cliente en "Fuerza": mejor serie de cada sesión, sin descargas, de todos sus bloques
   const todos = ((historial.find(e => e.id === selectedEx) || {}).sesiones || []).filter(s => !s.descarga && mejorSerie(s.series)).map(s => ({ ...s, f: fuerzaDe(mejorSerie(s.series)) }));
@@ -14039,12 +14276,18 @@ function DTSeguimiento({
   coachId,
   refresh
 }) {
-  const [checkins, setCheckins] = React.useState(null);
+  const [todosCk, setTodosCk] = React.useState(null);
+  const checkins = todosCk && todosCk.filter(c => c.actual); // los del bloque activo
+  const deAntes = (todosCk || []).filter(c => !c.actual);
+  const [verAntes, setVerAntes] = React.useState(false);
   const [msgs, setMsgs] = React.useState(null);
   const [text, setText] = React.useState('');
   const [busy, setBusy] = React.useState(false);
   const [adj, setAdj] = React.useState({});
   const [openCk, setOpenCk] = React.useState({}); // check-ins abiertos; los ya revisados empiezan cerrados
+  const [ajuste, setAjuste] = React.useState(null); // el plan que se está ajustando desde un check-in, con lo que escribió el coach
+  const [aplicado, setAplicado] = React.useState(null); // lo último que se aplicó, para poder deshacerlo
+  const [ocupado, setOcupado] = React.useState(''); // 'abrir' | 'deshacer'
   const bottomRef = React.useRef(null);
   // Solo se mueve la caja del chat: antes se movía la página entera y, al entrar a revisar
   // un check-in, la pantalla brincaba hasta los mensajes.
@@ -14055,7 +14298,7 @@ function DTSeguimiento({
     if (window.__cbSegFocus === 'mensajes') box.scrollIntoView({ block: 'center' });
     window.__cbSegFocus = null;
   }, 50);
-  const loadCheckins = () => window.CBS.listCheckins(client.id).then(setCheckins);
+  const loadCheckins = () => window.CBS.listCheckins(client.id).then(setTodosCk);
   React.useEffect(() => {
     loadCheckins();
     // Carga inicial de mensajes
@@ -14095,8 +14338,49 @@ function DTSeguimiento({
       setMsgs(prev => (prev || []).filter(x => x.id !== id));
     });
   };
+  /* ── Del check-in al plan ──
+     Lee los cuadros de calorías y pasos y abre la ventana con el antes y el después de cada platillo. */
+  const calDe = c => ((adj[c.id] || {}).cal ?? c.coach_adj_nutrition ?? '').trim();
+  const ponerEnPlan = async (x, a) => {
+    const res = await window.CBS.cambiarPlanActivo(client.id, coachId, x.plan, a);
+    if (!res.error) { setAplicado({ ...x, a }); setAjuste(null); }
+    return res;
+  };
+  const aplicarAlPlan = async c => {
+    const kcal = cbLeerAjusteKcal(calDe(c)), leidos = cbLeerPasos((adj[c.id] || {}).pasos ?? c.coach_adj_steps ?? ''), pasos = leidos.pasos;
+    const errores = [kcal.error, leidos.error].filter(Boolean);
+    if (errores.length) return alert(errores.join('\n\n') + '\n\nNo se cambió nada en el plan.');
+    if (!kcal.delta && !pasos) return alert('Escribe primero el ajuste de calorías o pasos antes de aplicar.');
+    setOcupado('abrir');
+    const res = await window.CBS.planParaAjustar(client.id);
+    setOcupado('');
+    if (res.error) return alert(res.error + ' No se cambió nada.');
+    const { plan } = res, x = { ...res, c, cal: calDe(c), pasos, antes: plan.kcal || 2000, peso: +c.weight || client.weightKg || null };
+    if (kcal.delta) return setAjuste({ ...x, kcal: Math.max(1000, x.antes + kcal.delta) });
+    if (!window.confirm('¿Aplicar esto al plan activo?\n\nPasos: ' + (plan.steps ? cbMiles(plan.steps) : 'sin meta') + ' → ' + cbMiles(pasos) + ' al día')) return;
+    const hecho = await ponerEnPlan(x, { meta: { steps: pasos } });
+    if (hecho.error) alert(hecho.error);
+  };
+  const aplicarPlatillos = ({ meta, meals, porciones, n }) => {
+    const { plan, antes, pasos } = ajuste, campo = plan.calc && (plan.calc.formula === 'kcal/día (manual)' ? 'manualKcal' : 'adjustKcal');
+    // El cambio también queda en la calculadora del plan: si no, al moverla después se perdía.
+    const calc = campo ? { calc: { ...cbConPorcentajes(plan.calc, meta), [campo]: (parseInt(plan.calc[campo]) || 0) + meta.kcal - antes } } : {};
+    return ponerEnPlan({ ...ajuste, n }, { meta: { ...meta, ...calc, ...(pasos ? { steps: pasos } : {}) }, meals, porciones });
+  };
+  const deshacerAplicado = async () => {
+    const { plan, a } = aplicado;
+    setOcupado('deshacer');
+    const res = await window.CBS.cambiarPlanActivo(client.id, coachId, { ...plan, meals: a.meals || plan.meals, porciones: a.porciones || plan.porciones },
+      { meta: Object.fromEntries(Object.keys(a.meta).map(k => [k, plan[k] ?? null])), meals: a.meals && plan.meals, porciones: a.porciones && plan.porciones });
+    setOcupado('');
+    if (res.error) return alert(res.error);
+    setAplicado(null);
+  };
   const saveAdj = c => {
-    const patch = adj[c.id] || {};
+    const patch = adj[c.id] || {}, cal = calDe(c);
+    // El paciente lee el ajuste: si dice "-150" y el plan sigue igual, se contradicen.
+    if (cbAjustesVisibles(Date.now()) && cal !== (c.coach_adj_nutrition || '').trim() && cbLeerAjusteKcal(cal).delta && !(aplicado && aplicado.c.id === c.id && aplicado.cal === cal)
+      && !window.confirm('Escribiste "' + cal + '" en calorías y todavía no se lo aplicas al plan. Si guardas así, ' + client.name.split(' ')[0] + ' lee el ajuste, pero sus platillos siguen con las mismas cantidades.\n\n¿Guardar de todos modos?')) return;
     window.CBS.saveCheckinAdjustments(c.id, {
       coach_adj_nutrition: patch.cal ?? c.coach_adj_nutrition ?? '',
       coach_adj_steps: patch.pasos ?? c.coach_adj_steps ?? '',
@@ -14116,13 +14400,23 @@ function DTSeguimiento({
     });
   };
   const scoreColor = (v, invert) => v == null ? cbColors.zinc300 : (invert ? v <= 2 : v >= 4) ? cbColors.ok600 : v === 3 ? cbColors.amber : cbColors.red;
+  const ventanaAjuste = !ajuste ? null : cbE(AjustarPlatillos, {
+    meta: { kcal: ajuste.antes, protein: ajuste.plan.protein, carbs: ajuste.plan.carbs, fat: ajuste.plan.fat }, kcal: ajuste.kcal, minimo: 1000, peso: ajuste.peso, soloMeta: true, nota: 'Al ajustar se guarda en su plan, y ' + client.name.split(' ')[0] + ' lo ve en Nutrición.',
+    extra: ajuste.pasos ? 'Pasos: ' + (ajuste.plan.steps ? cbMiles(ajuste.plan.steps) : 'sin meta') + ' → ' + cbMiles(ajuste.pasos) + ' al día.' : null,
+    meals: ajuste.plan.meals, menus: ajuste.menus, porId: ajuste.porId, porciones: ajuste.plan.porciones, onAplicar: aplicarPlatillos, onClose: () => setAjuste(null)
+  });
+  const barraAplicado = !aplicado ? null : cbE(BarraDeshacer, {
+    texto: cbE(React.Fragment, null, cbE("b", null, 'Plan actualizado. '), [aplicado.a.meta.kcal ? cbMiles(aplicado.antes) + ' → ' + cbMiles(aplicado.a.meta.kcal) + ' kcal' : '', aplicado.n ? aplicado.n + (aplicado.n === 1 ? ' platillo ajustado' : ' platillos ajustados') : '',
+      aplicado.pasos ? cbMiles(aplicado.pasos) + ' pasos al día' : ''].filter(Boolean).join(' · ') + '.'),
+    ocupada: ocupado === 'deshacer', onDeshacer: deshacerAplicado, onCerrar: () => setAplicado(a => a && { ...a, cerrada: true })
+  });
   return /*#__PURE__*/React.createElement("div", {
     style: {
       display: 'flex',
       flexDirection: 'column',
       gap: 14
     }
-  }, checkins && checkins.length >= 2 ? /*#__PURE__*/React.createElement(Card, null, /*#__PURE__*/React.createElement(SectionTitle, null, "Tendencias \xB7 \xFAltimas ", Math.min(checkins.length, 12), " semanas"), /*#__PURE__*/React.createElement("div", {
+  }, ventanaAjuste, aplicado && !aplicado.cerrada ? barraAplicado : null, checkins && checkins.length >= 2 ? /*#__PURE__*/React.createElement(Card, null, /*#__PURE__*/React.createElement(SectionTitle, null, "Tendencias \xB7 \xFAltimas ", Math.min(checkins.length, 12), " semanas"), /*#__PURE__*/React.createElement("div", {
     style: {
       overflowX: 'auto'
     }
@@ -14321,11 +14615,11 @@ function DTSeguimiento({
       textAlign: 'center',
       color: cbColors.zinc400
     }
-  }, "Cargando\u2026")) : null, checkins && !checkins.length ? /*#__PURE__*/React.createElement(Card, null, /*#__PURE__*/React.createElement(Empty, {
+  }, "Cargando\u2026")) : null, checkins && !checkins.length && !deAntes.some(c => c.status === 'submitted') ? /*#__PURE__*/React.createElement(Card, null, /*#__PURE__*/React.createElement(Empty, {
     icon: 'checkin',
-    title: "Sin check-ins todav\xEDa",
+    title: deAntes.length ? "Sin check-ins en este bloque" : "Sin check-ins todav\xEDa",
     sub: "Aparecer\xE1n aqu\xED en cuanto el cliente env\xEDe el primero desde su app."
-  })) : null, (checkins || []).map(c => {
+  })) : null, [...deAntes.filter(c => c.status === 'submitted'), ...(checkins || []), ...(verAntes ? deAntes.filter(c => c.status !== 'submitted') : [])].map(c => {
     const pending = c.status === 'submitted';
     const flags = checkinFlagsCoach(c.scores);
     const a = adj[c.id] || {};
@@ -14350,7 +14644,7 @@ function DTSeguimiento({
         fontWeight: 700,
         fontSize: 14
       }
-    }, "Semana ", c.week_number, " \xB7 ", CB.fmtDate(c.week_date)), /*#__PURE__*/React.createElement("div", {
+    }, "Semana ", c.week_number, " \xB7 ", CB.fmtDate(c.week_date), c.actual ? null : cbE("span", { style: { fontWeight: 500, color: cbColors.zinc500 } }, " \xB7 bloque anterior")), /*#__PURE__*/React.createElement("div", {
       style: {
         display: 'flex',
         alignItems: 'center',
@@ -14369,7 +14663,7 @@ function DTSeguimiento({
             alert('No se pudo borrar: ' + res.error);
             return;
           }
-          setCheckins(prev => (prev || []).filter(x => x.id !== c.id));
+          setTodosCk(prev => (prev || []).filter(x => x.id !== c.id));
         });
       },
       title: "Borrar check-in",
@@ -14432,7 +14726,7 @@ function DTSeguimiento({
         marginBottom: 8,
         color: cbColors.zinc600
       }
-    }, "\u201C", c.patient_comment, "\u201D") : null, /*#__PURE__*/React.createElement("div", {
+    }, "\u201C", c.patient_comment, "\u201D") : null, cbE("div", { style: { fontSize: 12.5, fontWeight: 600, color: cbColors.zinc600, margin: '12px 0 8px' } }, cbAjustesVisibles(Date.now()) ? 'Al guardar, ' + client.name.split(' ')[0] + ' lee estos cinco cuadros en su pantalla de Hoy.' : null), /*#__PURE__*/React.createElement("div", {
       style: {
         display: 'grid',
         gridTemplateColumns: '1fr 1fr',
@@ -14443,6 +14737,7 @@ function DTSeguimiento({
       label: "Ajuste calor\xEDas/nutrici\xF3n"
     }, /*#__PURE__*/React.createElement(TextInput, {
       value: a.cal ?? c.coach_adj_nutrition ?? '',
+      placeholder: 'Ej. -150',
       onChange: e => setAdj({
         ...adj,
         [c.id]: {
@@ -14454,6 +14749,7 @@ function DTSeguimiento({
       label: "Ajuste pasos/NEAT"
     }, /*#__PURE__*/React.createElement(TextInput, {
       value: a.pasos ?? c.coach_adj_steps ?? '',
+      placeholder: 'Ej. 9000',
       onChange: e => setAdj({
         ...adj,
         [c.id]: {
@@ -14507,37 +14803,15 @@ function DTSeguimiento({
     }, /*#__PURE__*/React.createElement(Btn, {
       size: "sm",
       variant: "outline",
-      onClick: async () => {
-        const calStr = a.cal ?? c.coach_adj_nutrition ?? '';
-        const pasosStr = a.pasos ?? c.coach_adj_steps ?? '';
-        const kcalLeidas = cbLeerAjusteKcal(calStr);
-        const pasosLeidos = cbLeerPasos(pasosStr);
-        const errores = [kcalLeidas.error, pasosLeidos.error].filter(Boolean);
-        if (errores.length) return alert(errores.join('\n\n') + '\n\nNo se cambió nada en el plan.');
-        const kcalDelta = kcalLeidas.delta;
-        const newSteps = pasosLeidos.pasos;
-        if (!kcalDelta && !newSteps) return alert('Escribe primero el ajuste de calorías o pasos antes de aplicar.');
-        const planActivo = await window.CBS.getActiveNutritionPlan(client.id);
-        if (!planActivo) return alert('No encontré un plan nutricional activo para este paciente, o no se pudo leer. No se cambió nada.');
-        // Mismo cálculo que applyCheckinToPlan, para enseñar el resultado antes de guardarlo.
-        const kcalAntes = planActivo.kcal || 2000;
-        const kcalDespues = Math.max(1000, kcalAntes + kcalDelta);
-        const cambios = [];
-        if (kcalDelta) cambios.push('Calorías: ' + kcalAntes + ' → ' + kcalDespues + ' kcal (' + (kcalDespues >= kcalAntes ? '+' : '') + (kcalDespues - kcalAntes) + ')' + (kcalAntes + kcalDelta < 1000 ? '. La app no baja de 1000.' : ''));
-        if (newSteps) cambios.push('Pasos: ' + (planActivo.steps || 'sin meta') + ' → ' + newSteps + ' al día');
-        if (!window.confirm('¿Aplicar esto al plan activo?\n\n' + cambios.join('\n') + (kcalDelta ? '\n\nCambia la meta de calorías y macros. Las porciones de los menús no cambian: ajústalas en Nutrición.' : ''))) return;
-        const res = await window.CBS.applyCheckinToPlan(client.id, kcalDelta, newSteps);
-        if (res.error) {
-          alert('Error: ' + res.error);
-          return;
-        }
-        alert(`Plan actualizado: ${res.oldKcal} → ${res.newKcal} kcal${newSteps ? ' · ' + newSteps + ' pasos' : ''}`);
-      }
-    }, "Aplicar al plan activo"), /*#__PURE__*/React.createElement(Btn, {
+      disabled: !!ocupado,
+      onClick: () => aplicarAlPlan(c)
+    }, ocupado === 'abrir' ? 'Abriendo…' : 'Aplicar al plan activo'), /*#__PURE__*/React.createElement(Btn, {
       size: "sm",
       onClick: () => saveAdj(c)
     }, pending ? 'Guardar y marcar revisado' : 'Guardar cambios')))));
-  })), /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement(SectionTitle, {
+  }), deAntes.some(c => c.status !== 'submitted') ? cbE(Btn, {
+    size: 'sm', variant: 'outline', onClick: () => setVerAntes(v => !v), style: { alignSelf: 'flex-start' }
+  }, verAntes ? 'Ocultar los de bloques anteriores' : 'Ver los de bloques anteriores (' + deAntes.filter(c => c.status !== 'submitted').length + ')') : null), /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement(SectionTitle, {
     style: {
       margin: '0 0 12px 2px'
     }
@@ -15146,7 +15420,11 @@ function DTExpediente({
   }, err) : null, visibleSections.map(renderSection), notesCard);
 }
 function DTProgramosAnteriores({
-  client
+  client,
+  borradores,
+  onAbrir,
+  onActivar,
+  onBorrado
 }) {
   const [programs, setPrograms] = React.useState(null);
   const [openId, setOpenId] = React.useState(null);
@@ -15166,6 +15444,7 @@ function DTProgramosAnteriores({
       return;
     }
     setPrograms(prev => prev.filter(x => x.id !== p.id));
+    onBorrado(p.id);
   };
   const openDetail = async id => {
     setOpenId(id);
@@ -15226,9 +15505,12 @@ function DTProgramosAnteriores({
     }));
   }
   const renderProgramCard = p => {
+    const esBorrador = borradores.some(b => b.id === p.id);
     const badge = p.status === 'active' ? React.createElement(Badge, {
       tone: "success"
-    }, "Activo actualmente") : React.createElement(Badge, {
+    }, "Activo actualmente") : esBorrador ? React.createElement(Badge, {
+      tone: "warning"
+    }, "Borrador") : React.createElement(Badge, {
       tone: "neutral"
     }, "Archivado");
     const head = React.createElement("div", {
@@ -15249,15 +15531,24 @@ function DTProgramosAnteriores({
         fontSize: 12,
         color: cbColors.zinc500
       }
-    }, p.weeks_total, " semanas · Empezó ", CB.fmtDate(p.start_date));
+    }, p.weeks_total, esBorrador ? " semanas · Empieza " : " semanas · Empezó ", CB.fmtDate(p.start_date));
     const btn = React.createElement(Btn, {
       size: "sm",
       variant: "outline",
-      onClick: () => openDetail(p.id),
+      onClick: () => esBorrador ? onAbrir(p.id) : openDetail(p.id),
       style: {
         marginTop: 10
       }
-    }, "Ver detalle →");
+    }, esBorrador ? "Abrir borrador" : "Ver detalle →");
+    const actBtn = p.status === 'active' || esBorrador ? null : React.createElement(Btn, {
+      size: "sm",
+      variant: "outline",
+      onClick: () => onActivar(p),
+      style: {
+        marginTop: 10,
+        marginLeft: 8
+      }
+    }, "Volver a activar");
     const delBtn = p.status === 'active' ? null : React.createElement(Btn, {
       size: "sm",
       variant: "outline",
@@ -15273,7 +15564,7 @@ function DTProgramosAnteriores({
     return React.createElement(Card, {
       key: p.id,
       pad: 14
-    }, head, meta, btn, delBtn);
+    }, head, meta, btn, actBtn, delBtn);
   };
   const renderDayReadOnly = day => {
     const exRows = day.exercises.map(dx => React.createElement("div", {

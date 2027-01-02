@@ -1429,7 +1429,8 @@ function Stat({
   value,
   label,
   tone,
-  delta
+  delta,
+  deltaColor // sin él, el cambio sale en gris: no todo lo que sube es malo ni todo lo que baja es bueno
 }) {
   return /*#__PURE__*/React.createElement(Card, {
     pad: 14,
@@ -1471,7 +1472,7 @@ function Stat({
     style: {
       fontSize: 12,
       fontWeight: 700,
-      color: delta.startsWith('-') ? cbColors.ok600 : delta.startsWith('+') ? cbColors.red : cbColors.zinc400
+      color: deltaColor || cbColors.zinc500
     }
   }, delta) : null), /*#__PURE__*/React.createElement("div", {
     style: {
@@ -3196,6 +3197,15 @@ function cbSemanasComparables(program, logs, weeks) {
   const c = program ? weeks.filter(w => cbSemanaCompleta(program, logs, w)) : weeks;
   return [c[c.length - 1], c[c.length - 2]];
 }
+/* Desde cuándo la persona lee los cuatro cuadros de ajustes de su check-in (calorías, pasos, cardio y entrenamiento): día y HORA en que se
+   publica. Lo que el coach escribió antes, cuando nadie más lo leía, sigue siendo solo suyo. */
+const CB_AJUSTES_VISIBLES_DESDE = '2027-01-09T00:00:00-06:00';
+const cbAjustesVisibles = revisado => new Date(revisado) >= new Date(CB_AJUSTES_VISIBLES_DESDE);
+// Color del cambio de tonelaje, el mismo en Resumen y en Historial: subir es bueno. En descarga baja a propósito y sale en gris.
+function cbColorTonelaje(program, semanas, pct) {
+  const descarga = !!program && program.weeks.some(w => w.phase === 'descarga' && semanas.includes(w.week));
+  return pct == null || descarga ? cbColors.zinc500 : pct >= 5 ? cbColors.ok600 : pct >= 0 ? cbColors.amber700 : cbColors.red;
+}
 function cbCargaSemanas(program, logs, previos) {
   const sem = {};
   const sumar = (w, l) => {
@@ -3295,6 +3305,7 @@ Object.assign(window, {
   cbSinDatos,
   cbSemanaCompleta,
   cbSemanasComparables,
+  cbColorTonelaje,
   cbCargaSemanas
 });
 

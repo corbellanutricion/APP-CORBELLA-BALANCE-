@@ -27,12 +27,16 @@ jobs:
           npx playwright install --with-deps chromium
       - name: La sesión no se cierra sola
         run: node pruebas/sesion.js
+      - name: Al tocar un aviso siempre se abre la app
+        run: node pruebas/avisos.js
       - name: El catálogo de alimentos nunca se queda cargando
         run: node pruebas/catalogo.js
       - name: Los equivalentes del paciente salen con su porción correcta
         run: node pruebas/equivalentes.js
       - name: Las comidas dicen lo que el paciente registró y se puede cambiar un alimento
         run: node pruebas/nutricion.js
+      - name: Lo que el coach ajusta cada semana dice la verdad y le llega a la persona
+        run: node pruebas/ajustes.js
       - name: La biblioteca del coach encuentra y guarda todo
         run: node pruebas/biblioteca.js
       - name: El coach cambia un alimento sin perder nada y la app avisa lo que no le gusta a la persona

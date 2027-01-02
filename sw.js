@@ -12,7 +12,7 @@
 // IMPORTANTE: cada vez que se suba un arreglo que deba llegar a TODOS los celulares, hay que subir
 // este número (v6 -> v7...). Los navegadores solo "se enteran" de que hay versión nueva cuando este
 // archivo cambia; si no cambia, la gente sigue con la copia guardada hasta reabrir la app dos veces.
-const CACHE_NAME = 'corbella-balance-v52';
+const CACHE_NAME = 'corbella-balance-v53';
 // Los módulos de admin (bundle/dist/panel_admin_*.js) quedan fuera a propósito: la
 // mayoría de las aperturas son de pacientes que nunca los usan (ver isPatientHint en
 // index.html) -- se guardan solos la primera vez que un coach realmente los carga.
@@ -139,7 +139,11 @@ self.addEventListener('notificationclick', event => {
   // ("no hay sitio de GitHub Pages aquí"). Se le quita el "/" inicial para
   // que se resuelva relativa al scope real del service worker.
   const rawUrl = (event.notification.data && event.notification.data.url) || '/';
-  const targetUrl = new URL(rawUrl.replace(/^\/+/, ''), self.registration.scope).href;
+  // Un aviso siempre abre la app: si trae una dirección de otro lado, o mal escrita, se abre el inicio.
+  const inicio = self.registration.scope;
+  let targetUrl = inicio;
+  try { targetUrl = new URL(rawUrl.replace(/^\/+/, ''), inicio).href; } catch (e) {}
+  if (!targetUrl.startsWith(inicio)) targetUrl = inicio;
 
   event.waitUntil(
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(clientList => {

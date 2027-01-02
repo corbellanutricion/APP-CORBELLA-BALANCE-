@@ -1029,6 +1029,32 @@ function checkinFlags(s) {
   if (s.energia && s.energia <= 2) f.push('energía baja');
   return f;
 }
+/* ── Lo que el coach responde en el check-in ──
+   La persona solo leía "Feedback general", hasta abajo de Hoy; los cuatro cuadros de ajustes no le llegaban (desde cuándo los ve:
+   CB_AJUSTES_VISIBLES_DESDE). */
+function cbRespuestaCoach(c) {
+  const t = v => { const x = String(v || '').trim(); return /[a-zA-Z1-9]/.test(x) ? x : ''; };
+  const texto = t(c.coach_feedback), ajustes = [];
+  if (c.status !== 'reviewed') return { ajustes, texto };
+  let meta = false; // escribió solo el número: se aclara que el plan ya lo trae, para que nadie lo descuente otra vez
+  if (c.reviewed_at && cbAjustesVisibles(c.reviewed_at)) {
+    const kcal = t(c.coach_adj_nutrition).match(/^([+\-−–]?)\s*(\d{2,4})\s*(?:k?cal(?:or[ií]as)?)?\.?$/i), pasos = t(c.coach_adj_steps).match(/^(\d{1,3}(?:[,. ]?\d{3})?)\s*(?:pasos)?\.?$/i);
+    meta = !!kcal && !!kcal[1];
+    const pon = (titulo, v) => { if (v) ajustes.push([titulo, v]); };
+    pon('Calorías', kcal ? kcal[2] + (kcal[1] ? ' kcal ' + (kcal[1] === '+' ? 'más' : 'menos') + ' al día' : ' kcal') : t(c.coach_adj_nutrition));
+    pon('Pasos', pasos ? Number(pasos[1].replace(/\D/g, '')).toLocaleString('es-MX') + ' al día' : t(c.coach_adj_steps));
+    pon('Cardio', t(c.coach_adj_cardio));
+    pon('Entrenamiento', t(c.coach_adj_training));
+  }
+  return { ajustes, texto, meta };
+}
+function RespuestaCoach({ c, T }) {
+  const e = React.createElement, { ajustes, texto, meta } = cbRespuestaCoach(c);
+  return e("div", { style: { display: 'flex', flexDirection: 'column', gap: 8, fontSize: 15, lineHeight: 1.45, color: T.text, overflowWrap: 'anywhere' } },
+    ajustes.length ? e("dl", { style: { margin: 0, display: 'grid', gridTemplateColumns: 'auto 1fr', gap: '6px 14px' } }, ajustes.map(([t, v]) => e(React.Fragment, { key: t }, e("dt", { style: { color: T.textSoft } }, t), e("dd", { style: { margin: 0, fontWeight: 700, whiteSpace: 'pre-line' } }, v)))) : null,
+    meta ? e("div", { style: { fontSize: 13.5, color: T.textSoft } }, "Sigue las cantidades que ves en Nutrición. No tienes que quitar ni agregar nada más.") : null,
+    texto ? e("div", { style: { whiteSpace: 'pre-line' } }, texto) : null);
+}
 function CheckinSheet({
   client,
   coachId,
@@ -1859,7 +1885,16 @@ function CHome({
   const [w, setW] = React.useState('');
   const [habitAssigns, setHabitAssigns] = React.useState([]);
   const [habitLogs, setHabitLogs] = React.useState([]);
-  const [checkins, setCheckins] = React.useState(null); // null = todavía no se sabe
+  const [todosCk, setTodosCk] = React.useState(null); // null = todavía no se sabe
+  const checkins = todosCk && todosCk.filter(c => c.actual); // los de este bloque
+  // La última respuesta del coach va arriba hasta que toque "Entendido"; si el coach la cambia, vuelve a salir.
+  const [vista, setVista] = React.useState(0);
+  const respuesta = React.useMemo(() => {
+    const c = (todosCk || []).filter(x => x.status === 'reviewed' && x.reviewed_at).sort((a, b) => a.reviewed_at < b.reviewed_at ? 1 : -1)[0], r = c && cbRespuestaCoach(c);
+    if (!r || !r.texto && !r.ajustes.length || Date.now() - new Date(c.reviewed_at) >= 10 * 864e5) return null;
+    try { return localStorage.getItem('cb_respuesta_' + c.id) === c.reviewed_at ? null : c; } catch (e) { return vista ? null : c; }
+  }, [todosCk, vista]);
+  const entendido = () => { try { localStorage.setItem('cb_respuesta_' + respuesta.id, respuesta.reviewed_at); } catch (e) {} setVista(n => n + 1); };
   const [showCheckin, setShowCheckin] = React.useState(false);
   // El check-in vencido se avisa en la tarjeta de avisos (con "Llenar"); no bloquea nada más.
   const [showReadiness, setShowReadiness] = React.useState(false);
@@ -1898,7 +1933,7 @@ function CHome({
     window.CBS.listAssignedHabits(client.id).then(setHabitAssigns);
     window.CBS.listHabitLogs(client.id, CB.addDays(CB.TODAY, -6)).then(setHabitLogs);
   };
-  const loadCheckins = () => window.CBS.listCheckins(client.id).then(setCheckins);
+  const loadCheckins = () => window.CBS.listCheckins(client.id).then(setTodosCk);
   React.useEffect(() => {
     loadHabits();
     loadCheckins();
@@ -2200,7 +2235,13 @@ function CHome({
     weekday: 'long',
     day: 'numeric',
     month: 'long'
-  }), program ? ', semana ' + (curWeek || '—') + ' de tu bloque' : '')), welcome, trainingCard, olvidada ? e(SesionOlvidada, { key: olvidada.id, log: olvidada, clientId: client.id, onListo: () => setOlvidada(null) }) : null, nutritionHero, e("div", {
+  }), program ? ', semana ' + (curWeek || '—') + ' de tu bloque' : '')), welcome, respuesta ? e("section", {
+    className: 'cb-card', "aria-label": 'Respuesta de tu coach',
+    style: cardStyle
+  }, titleRow('checkin', 'Tu coach respondió tu check-in'), e(RespuestaCoach, { c: respuesta, T }), e("button", {
+    onClick: entendido,
+    style: { width: '100%', minHeight: 44, marginTop: 14, borderRadius: 9999, border: '1px solid ' + cbColors.zinc300, background: 'transparent', color: T.text, fontSize: 15, fontWeight: 700, fontFamily: 'inherit', cursor: 'pointer' }
+  }, "Entendido")) : null, trainingCard, olvidada ? e(SesionOlvidada, { key: olvidada.id, log: olvidada, clientId: client.id, onListo: () => setOlvidada(null) }) : null, nutritionHero, e("div", {
     className: 'cb-card',
     style: { ...cardStyle, padding: '8px 18px' }
   }, notices.map((n, i) => e("div", { key: n.key, style: { borderTop: i ? '1px solid ' + T.divider : 'none' } }, n))), plan && plan.waterMl ? e(WaterTracker, {
@@ -2242,50 +2283,14 @@ function CHome({
       gap: 8
     }
   }, [...checkins].sort((a, b) => b.week_number - a.week_number).slice(0, 5).map(c => {
-    const avg = c.scores ? Math.round(Object.values(c.scores).filter(Boolean).reduce((a, b) => a + b, 0) / Object.values(c.scores).filter(Boolean).length * 10) / 10 : null;
-    const coachFb = c.coach_feedback;
-    return /*#__PURE__*/React.createElement("div", {
-      key: c.id,
-      style: {
-        borderBottom: '1px solid ' + T.divider,
-        paddingBottom: 10
-      }
-    }, /*#__PURE__*/React.createElement("div", {
-      style: {
-        display: 'flex',
-        justifyContent: 'space-between',
-        alignItems: 'center'
-      }
-    }, /*#__PURE__*/React.createElement("div", {
-      style: {
-        fontWeight: 600,
-        fontSize: 13,
-        color: T.text
-      }
-    }, "Semana ", c.week_number), /*#__PURE__*/React.createElement("div", {
-      style: {
-        display: 'flex',
-        gap: 8,
-        alignItems: 'center'
-      }
-    }, avg ? /*#__PURE__*/React.createElement("span", {
-      style: {
-        fontSize: 12,
-        color: avg >= 3.5 ? T.accentSoftText : cbColors.amber,
-        fontWeight: 700
-      }
-    }, "Promedio ", avg, "/5") : null, /*#__PURE__*/React.createElement(Badge, {
+    const r = cbRespuestaCoach(c);
+    return e("div", { key: c.id, style: { borderBottom: '1px solid ' + T.divider, paddingBottom: 10 } }, e("div", {
+      style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }
+    }, e("div", { style: { fontWeight: 600, fontSize: 14, color: T.text } }, "Semana ", c.week_number, e("span", { style: { fontWeight: 400, color: T.textSoft } }, ", ", CB.fmtDate(c.week_date))), e(Badge, {
       tone: c.status === 'reviewed' ? 'success' : 'warning'
-    }, c.status === 'reviewed' ? 'Revisado' : 'Enviado'))), coachFb ? /*#__PURE__*/React.createElement("div", {
-      style: {
-        marginTop: 5,
-        fontSize: 12.5,
-        color: T.coachFbText,
-        background: T.coachFbBg,
-        borderRadius: 8,
-        padding: '6px 10px'
-      }
-    }, "Tu coach: ", coachFb) : null);
+    }, c.status === 'reviewed' ? 'Revisado' : 'Enviado')), r.texto || r.ajustes.length ? e("div", {
+      style: { marginTop: 8, background: T.coachFbBg, borderRadius: 12, padding: '10px 12px' }
+    }, e("div", { style: { fontSize: 13.5, fontWeight: 700, color: T.coachFbText, marginBottom: 6 } }, "Tu coach"), e(RespuestaCoach, { c, T })) : null);
   }))) : null, showCheckin ? /*#__PURE__*/React.createElement(CheckinSheet, {
     client: client,
     coachId: client.coach_id,
@@ -2294,6 +2299,7 @@ function CHome({
     onSaved: () => {
       setShowCheckin(false);
       loadCheckins();
+      loadWeights(); // el peso del check-in también es el de hoy
     }
   }) : null, newBadge ? /*#__PURE__*/React.createElement(BadgeUnlockedToast, {
     badgeKey: newBadge,
@@ -3948,7 +3954,9 @@ function CNutrition({
     const hasEq = porcionesDeComida(m).length > 0, cambio = filas.some(r => r.antes);
     const enLugar = m.options.length > 0 && (vista === CB_PROPIO || vista === CB_OTRO); // no es un platillo de su plan
     const titulo = menu ? nombreDe(o, menu) : o && !menusListos ? 'Cargando…' : enLugar || marcada && hasEq ? 'Tu propio plato' : hasEq ? 'Arma tu comida con equivalentes' : 'Sin menú asignado';
-    const ajustado = o && menu && o.customItems && !o.customName;
+    // Con los mismos alimentos y otros gramos sigue siendo el platillo de siempre; "personalizado" es cuando lleva algo distinto.
+    const alimentos = xs => [...new Set((xs || []).map(x => x.foodId))].sort().join();
+    const ajustado = o && menu && o.customItems && !o.customName && alimentos(o.customItems) !== alimentos(menu.items);
     return /*#__PURE__*/React.createElement(Card, {
       key: m.id,
       id: 'cb-comida-' + m.id,
