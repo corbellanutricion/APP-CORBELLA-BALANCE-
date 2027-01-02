@@ -3139,13 +3139,13 @@ function VitaminasDelPlan({ comidas, cargando, metas }) {
       e("div", { style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(112px, 1fr))', gap: '10px 12px', marginTop: 8 } }, xs.map(x => e("div", { key: x.k, style: { fontSize: 14, lineHeight: 1.35, color: cbColors.zinc900 } },
         x.nombre.replace(/^(B\d+).*/, 'Vitamina $1'), e("span", { style: { display: 'block', fontSize: 13, color: estado(x.k) === 'pasado' ? cbColors.red : cbColors.zinc600 } }, cantidad(x)))))) : null;
     return e("div", { style: { display: 'flex', flexDirection: 'column', gap: 14 } },
-      e("div", null, e("b", { style: { display: 'block', fontSize: 17, color: cbColors.zinc900 } }, "Tu plan de hoy cubre ", cubiertos.length, " de ", total), "Es lo que trae con los platillos que tienes elegidos, aunque todavía no los hayas comido."),
+      e("div", null, e("b", { style: { display: 'block', fontSize: 17, color: cbColors.zinc900 } }, total ? "Tu plan de hoy cubre " + cubiertos.length + " de " + total : "Las cantidades de tu plan de hoy"), "Es lo que trae con los platillos que tienes elegidos, aunque todavía no los hayas comido."),
       grupo("Cubiertos", cbColors.ok700, cubiertos),
       grupo("Casi llegan", cbColors.amber700, de('casi')),
       grupo("Abajo de lo recomendado", cbColors.red, de('bajo')),
       grupo("Faltan datos", cbColors.zinc900, de('nose'), [sinDatos ? "No tenemos todo de: " + sinDatos + "." : null, vacias.length ? "Todavía no hay alimentos en: " + vacias.join(', ') + "." : null, "Tu plan puede traer más de lo que dice aquí."].filter(Boolean).join(' ')),
       grupo("Otros", cbColors.zinc900, CB_MICROS.filter(x => metas[x.k] == null || CAP_NUTRIENT_KEYS.includes(x.k))),
-      e("div", { style: { fontSize: 13, color: cbColors.zinc600 } }, "Lo recomendado es según tu edad y sexo (DRI, EE. UU. y Canadá)."));
+      e("div", { style: { fontSize: 13, color: cbColors.zinc600 } }, total ? "Lo recomendado es según tu edad y sexo (DRI, EE. UU. y Canadá)." : "Para decirte si te falta algo, tu coach necesita completar tu sexo en tu ficha."));
   };
   return e("div", { style: { borderTop: '1px solid ' + cbColors.zinc100, marginTop: 14, paddingTop: 4, marginBottom: -8 } }, e("button", {
     type: 'button', 'aria-expanded': abierto, onClick: () => setAbierto(!abierto),
@@ -3316,7 +3316,6 @@ function CNutrition({
     mealOptionRows, cambiosDe, filasDe, macrosDe, faltaCargar, guardar, quitar
   } = cbComidas({ client, plan, menus, foods: allFoods, elegidos: eqElegidos, logs, dia, sel });
   const cAge = CB.ageFrom(client.birthDate) ?? client.age;
-  const cMale = client.sex === 'Masculino';
   // Macros consumidas hoy (suma de logs)
   const consumed = logs.reduce((a, l) => ({
     kcal: a.kcal + (l.kcal || 0),
@@ -3927,7 +3926,7 @@ function CNutrition({
   }, window.CBS.pendingMealLogsCount() === 1 ? '1 comida guardada en tu teléfono. Se enviará sola cuando tengas señal.' : window.CBS.pendingMealLogsCount() + ' comidas guardadas en tu teléfono. Se enviarán solas cuando tengas señal.') : null, /*#__PURE__*/React.createElement(VitaminasDelPlan, {
     comidas: comidasConFilas(),
     cargando: !menusListos || !allFoods,
-    metas: driTargetsFor(cAge, cMale)
+    metas: driTargetsFor(cAge, client.sex) || {} // sin sexo en la ficha: solo cantidades
   })), /*#__PURE__*/React.createElement(FoodPhotoLogger, {
     client: client,
     onLogged: () => cargarLogs()

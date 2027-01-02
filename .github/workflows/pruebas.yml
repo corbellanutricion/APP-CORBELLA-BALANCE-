@@ -41,6 +41,8 @@ jobs:
         run: node pruebas/menus.js
       - name: El entrenamiento guarda lo que hizo la persona y el peso del coach manda
         run: node pruebas/entrenamiento.js
+      - name: La ficha pide el sexo, sin él la calculadora no da resultado y ningún plan hecho cambia solo
+        run: node pruebas/sexo.js
       - name: La tabla de series, las prioridades y los ejercicios dicen el mismo número
         run: node pruebas/dosificacion.js
       - name: Lo que el cliente quiere trabajar llega a las prioridades y el expediente no pierde nada

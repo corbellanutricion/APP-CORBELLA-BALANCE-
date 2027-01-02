@@ -71,7 +71,8 @@ function ClientDetail({
   }) : null, tab === 'nutricion' ? /*#__PURE__*/React.createElement(DTNutricion, {
     client: client,
     coachId: coachId,
-    refresh: refresh
+    refresh: refresh,
+    onEditarFicha: () => setEdit(true)
   }) : null, tab === 'entreno' ? /*#__PURE__*/React.createElement(DTEntreno, {
     client: client,
     coachId: coachId,
@@ -239,7 +240,8 @@ function DTResumen({
 function DTNutricion({
   client,
   coachId,
-  refresh
+  refresh,
+  onEditarFicha
 }) {
   const [plans, setPlans] = React.useState(null);
   const [editing, setEditing] = React.useState(null);
@@ -304,6 +306,7 @@ function DTNutricion({
     plan: editing,
     client: client,
     coachId: coachId,
+    onEditarFicha: onEditarFicha,
     onClose: () => {
       setEditing(null);
       load();
@@ -1004,6 +1007,7 @@ function PlanEditor({
   plan,
   client,
   coachId,
+  onEditarFicha,
   onClose
 }) {
   const [p, setP] = React.useState(plan);
@@ -1071,7 +1075,8 @@ function PlanEditor({
   const cw = client.weightKg || null;
   const ch = client.heightCm;
   const cage = CB.ageFrom(client.birthDate) ?? client.age;
-  const male = client.sex === 'Masculino';
+  const sexo = { Femenino: 'F', Masculino: 'M' }[client.sex]; // sin sexo no se calcula: antes contaba como mujer sin avisar
+  const faltanDatos = [['su sexo', sexo], ['su peso', cw], ['su estatura', ch], ['su fecha de nacimiento', cage]].filter(x => !x[1]).map(x => x[0]);
   const esNuevo = React.useRef(!plan.id).current;
   const calc = p.calc || {
     // Los planes nuevos abren con el cálculo por partes; los guardados se quedan como estaban.
@@ -1087,12 +1092,12 @@ function PlanEditor({
   };
   function computeCalc(c) {
     const fn = FORMULAS[c.formula];
-    const geb = fn && cw && ch && cage ? Math.round(fn(cw, ch, cage, male)) : null;
+    const geb = fn && !faltanDatos.length ? Math.round(fn(cw, ch, cage, sexo === 'M')) : null;
     const ad = ACT_FACTORS.find(a => a.id === c.actLevel) || ACT_FACTORS[2];
     const ov = parseFloat(c.factorOverride);
     const partes = c.metodo === 'partes';
     const entreno = partes ? cbEntrenoKcal(c, cw) : null;
-    const factor = partes ? cbFactorDia(c) : c.factorOverride !== '' && c.factorOverride != null && !isNaN(ov) ? ov : male ? ad.M : ad.F;
+    const factor = partes ? cbFactorDia(c) : c.factorOverride !== '' && c.factorOverride != null && !isNaN(ov) ? ov : ad[sexo];
     const get = geb != null ? Math.round(geb * factor + (partes ? entreno.dia : 0)) : null;
     const planKcal = c.formula === 'kcal/día (manual)' ? parseInt(c.manualKcal) || 0 : get != null ? get + (parseInt(c.adjustKcal) || 0) : 0;
     const gP = Math.round(planKcal * (c.pctP || 0) / 100 / 4);
@@ -1109,7 +1114,9 @@ function PlanEditor({
       gF
     };
   }
+  const sinResultado = c => !!faltanDatos.length && c.formula !== 'kcal/día (manual)';
   const cc = computeCalc(calc);
+  const kcalPlan = parseInt(p.kcal) || 0;
   const setCalc = patch => {
     const nc = {
       ...calc,
@@ -1119,10 +1126,13 @@ function PlanEditor({
     setP({
       ...p,
       calc: nc,
-      kcal: r.planKcal,
-      protein: r.gP,
-      carbs: r.gC,
-      fat: r.gF
+      // Si a la persona le falta un dato no hay resultado: un plan ya hecho conserva sus números en vez de irse a cero.
+      ...(sinResultado(nc) && !esNuevo ? {} : {
+        kcal: r.planKcal,
+        protein: r.gP,
+        carbs: r.gC,
+        fat: r.gF
+      })
     });
   };
   const pctSum = (calc.pctP || 0) + (calc.pctC || 0) + (calc.pctF || 0);
@@ -2148,9 +2158,10 @@ function PlanEditor({
     }
   }, /*#__PURE__*/React.createElement(SectionTitle, {
     right: /*#__PURE__*/React.createElement(Badge, {
-      tone: "accent"
-    }, male ? 'Hombre' : 'Mujer', " \xB7 ", cage ?? '—', " a \xB7 ", ch ?? '—', " cm \xB7 ", cw ?? '—', " kg")
-  }, "Dietoc\xE1lculo \xB7 c\xE1lculo energ\xE9tico"), (!cw || !ch || !cage) && calc.formula !== 'kcal/día (manual)' ? /*#__PURE__*/React.createElement("div", {
+      tone: sexo ? 'accent' : 'warning'
+    }, { F: 'Mujer', M: 'Hombre' }[sexo] || 'Falta su sexo', " \xB7 ", cage ?? '—', " a \xB7 ", ch ?? '—', " cm \xB7 ", cw ?? '—', " kg")
+  }, "Dietoc\xE1lculo \xB7 c\xE1lculo energ\xE9tico"), sinResultado(calc) ? /*#__PURE__*/React.createElement("div", {
+    role: 'status',
     style: {
       background: cbColors.amber100,
       color: cbColors.amber700,
@@ -2159,7 +2170,9 @@ function PlanEditor({
       fontSize: 12.5,
       marginBottom: 12
     }
-  }, "Faltan datos del cliente (peso, estatura o fecha de nacimiento). Ed\xEDtalos en su expediente, o usa la f\xF3rmula ", /*#__PURE__*/React.createElement("b", null, "kcal/d\xEDa (manual)"), ".") : null, /*#__PURE__*/React.createElement("div", {
+  }, faltanDatos.length > 1 ? "Para calcular faltan " : "Para calcular falta ", /*#__PURE__*/React.createElement("b", null, faltanDatos.join(', ').replace(/, ([^,]*)$/, ' y $1')), ". Compl\xE9talo en su ficha, o usa la f\xF3rmula kcal/d\xEDa (manual).", /*#__PURE__*/React.createElement("div", {
+    style: { marginTop: 8 }
+  }, /*#__PURE__*/React.createElement(Btn, { size: 'sm', variant: 'outline', onClick: onEditarFicha }, "Abrir su ficha"))) : null, /*#__PURE__*/React.createElement("div", {
     style: {
       display: 'grid',
       gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))',
@@ -2247,7 +2260,7 @@ function PlanEditor({
       style: {
         fontWeight: 800
       }
-    }, "\xD7", male ? a.M : a.F)), /*#__PURE__*/React.createElement("div", {
+    }, sexo ? '×' + a[sexo] : null)), /*#__PURE__*/React.createElement("div", {
       style: {
         fontSize: 10.5,
         color: cbColors.zinc400
@@ -2307,7 +2320,7 @@ function PlanEditor({
     style: {
       color: cbColors.zinc500
     }
-  }, cc.entreno ? "Vida diaria" : "Factor de actividad"), /*#__PURE__*/React.createElement("b", null, "\xD7", cc.factor)), cc.entreno ? /*#__PURE__*/React.createElement("div", {
+  }, cc.entreno ? "Vida diaria" : "Factor de actividad"), /*#__PURE__*/React.createElement("b", null, cc.factor == null ? '—' : '×' + cc.factor)), cc.entreno ? /*#__PURE__*/React.createElement("div", {
     style: {
       display: 'flex',
       justifyContent: 'space-between',
@@ -2350,26 +2363,26 @@ function PlanEditor({
       fontWeight: 800,
       color: cbColors.emerald600
     }
-  }, cc.planKcal.toLocaleString(), /*#__PURE__*/React.createElement("span", {
+  }, sinResultado(calc) ? '—' : cc.planKcal.toLocaleString(), /*#__PURE__*/React.createElement("span", {
     style: {
       fontSize: 14,
       color: cbColors.zinc400
     }
-  }, " kcal"))), cc.planKcal > 0 && parseInt(p.kcal) > 0 && parseInt(p.kcal) !== cc.planKcal ? /*#__PURE__*/React.createElement("div", {
+  }, " kcal"))), cc.planKcal > 0 && kcalPlan !== cc.planKcal ? /*#__PURE__*/React.createElement("div", {
     role: 'status',
     style: { background: cbColors.amber100, color: cbColors.amber700, borderRadius: 12, padding: '10px 12px', fontSize: 12.5, lineHeight: 1.45 }
-  }, "Este plan tiene ", /*#__PURE__*/React.createElement("b", null, parseInt(p.kcal).toLocaleString(), " kcal"), " y la calculadora da ", /*#__PURE__*/React.createElement("b", null, cc.planKcal.toLocaleString()), ". Si mueves la calculadora, el plan toma ese resultado.", /*#__PURE__*/React.createElement("div", {
+  }, "Este plan tiene ", /*#__PURE__*/React.createElement("b", null, kcalPlan.toLocaleString(), " kcal"), " y la calculadora da ", /*#__PURE__*/React.createElement("b", null, cc.planKcal.toLocaleString()), ". Si mueves la calculadora, el plan toma ese resultado.", /*#__PURE__*/React.createElement("div", {
     style: { display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 8 }
   }, /*#__PURE__*/React.createElement(Btn, {
     size: 'sm',
     variant: 'outline',
     onClick: () => setCalc({})
-  }, "Usar ", cc.planKcal.toLocaleString()), /*#__PURE__*/React.createElement(Btn, {
+  }, "Usar ", cc.planKcal.toLocaleString()), kcalPlan ? /*#__PURE__*/React.createElement(Btn, {
     size: 'sm',
     variant: 'outline',
     // Guarda la diferencia como ajuste; no toca las kcal ni los macros del plan.
-    onClick: () => setP({ ...p, calc: cbCalcConKcal(calc, parseInt(p.kcal) - cc.planKcal) })
-  }, "Conservar ", parseInt(p.kcal).toLocaleString(), " como ajuste"))) : null)), /*#__PURE__*/React.createElement("div", {
+    onClick: () => setP({ ...p, calc: cbCalcConKcal(calc, kcalPlan - cc.planKcal) })
+  }, "Conservar ", kcalPlan.toLocaleString(), " como ajuste") : null)) : null)), /*#__PURE__*/React.createElement("div", {
     style: {
       marginTop: 14
     }
@@ -2548,11 +2561,11 @@ function PlanEditor({
     }
   }, tot.kcal, " kcal"), " \xB7 P ", tot.protein, " \xB7 C ", tot.carbs, " \xB7 G ", tot.fat), /*#__PURE__*/React.createElement(MicroAlert, {
     micros: totMicros,
-    targets: driTargetsFor(cage, male),
+    targets: driTargetsFor(cage, client.sex),
     allFoods: catalogo.estado === 'completo' ? allFoods : null
   }), /*#__PURE__*/React.createElement(MicroPanel, {
     micros: totMicros,
-    targets: driTargetsFor(cage, male),
+    targets: driTargetsFor(cage, client.sex),
     title: "Micronutrientes (promedio de las opciones de cada comida)"
   }))), /*#__PURE__*/React.createElement(Card, null, /*#__PURE__*/React.createElement(SectionTitle, {
     right: /*#__PURE__*/React.createElement("div", {
