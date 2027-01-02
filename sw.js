@@ -139,7 +139,11 @@ self.addEventListener('notificationclick', event => {
   // ("no hay sitio de GitHub Pages aquí"). Se le quita el "/" inicial para
   // que se resuelva relativa al scope real del service worker.
   const rawUrl = (event.notification.data && event.notification.data.url) || '/';
-  const targetUrl = new URL(rawUrl.replace(/^\/+/, ''), self.registration.scope).href;
+  // Un aviso siempre abre la app: si trae una dirección de otro lado, o mal escrita, se abre el inicio.
+  const inicio = self.registration.scope;
+  let targetUrl = inicio;
+  try { targetUrl = new URL(rawUrl.replace(/^\/+/, ''), inicio).href; } catch (e) {}
+  if (!targetUrl.startsWith(inicio)) targetUrl = inicio;
 
   event.waitUntil(
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(clientList => {
