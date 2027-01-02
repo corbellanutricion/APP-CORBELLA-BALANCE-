@@ -142,6 +142,7 @@ function DTResumen({
   const [cmpW, cmpPrevW] = cbSemanasComparables(program, logs, weeks);
   const cmpTon = cmpW != null ? byWeek[cmpW].tonnage : null;
   const prevTon = cmpPrevW != null ? byWeek[cmpPrevW].tonnage : null;
+  const cambioTon = cmpTon != null && prevTon ? Math.round((cmpTon - prevTon) / prevTon * 100) : null;
   const tonnageData = weeks.map(w => ({
     x: 'S' + w,
     y: Math.round(byWeek[w].tonnage)
@@ -170,7 +171,8 @@ function DTResumen({
     icon: 'peso',
     value: lastTon != null ? (lastTon / 1000).toFixed(1) + ' t' : '—',
     label: "Tonelaje \xFAltima semana",
-    delta: cmpW === lastW && cmpTon != null && prevTon != null ? (cmpTon >= prevTon ? '+' : '') + Math.round((cmpTon - prevTon) / (prevTon || 1) * 100) + '%' : null
+    delta: cmpW === lastW && cambioTon != null ? (cambioTon >= 0 ? '+' : '') + cambioTon + '%' : null,
+    deltaColor: cbColorTonelaje(program, [cmpW, cmpPrevW], cambioTon)
   }), /*#__PURE__*/React.createElement(Stat, {
     icon: 'persona',
     value: lastWeight ? lastWeight.weightKg + ' kg' : client.weightKg ? client.weightKg + ' kg' : '—',
@@ -246,7 +248,7 @@ function DTNutricion({
   const [plans, setPlans] = React.useState(null);
   const [editing, setEditing] = React.useState(null);
   const [busy, setBusy] = React.useState(false);
-  const [adherence, setAdherence] = React.useState([]);
+  const [registros, setRegistros] = React.useState([]); // comidas registradas en los últimos 30 días
   const load = async () => {
     const ps = await window.CBS.listNutritionPlans(client.id);
     const menus = await window.CBS.listMenus();
@@ -254,7 +256,7 @@ function DTNutricion({
       p.meals = await window.CBS.getNutritionPlanWithMeals(p.id, menus);
     }
     setPlans(ps);
-    window.CBS.listNutritionAdherence(client.id, CB.addDays(CB.TODAY, -29)).then(setAdherence);
+    window.CBS.getNutritionLogsRange(client.id, cbAdherenciaDesde(), CB.TODAY).then(setRegistros);
   };
   React.useEffect(() => {
     load();
@@ -319,9 +321,10 @@ function DTNutricion({
       color: cbColors.zinc400
     }
   }, "Cargando\u2026"));
-  const adherenceDays = adherence.length;
-  const adherencePct = Math.round(adherenceDays / 30 * 100);
-  const adherenceColor = adherencePct >= 70 ? cbColors.ok600 : adherencePct >= 40 ? cbColors.amber700 : cbColors.red700;
+  const adh = cbAdherenciaPlan(plans.find(p => p.status === 'active'), registros);
+  const porDia = {};
+  registros.forEach(l => { porDia[l.date] = (porDia[l.date] || 0) + 1; });
+  const diasConRegistro = Object.keys(porDia).length;
   return /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("div", {
     style: {
       display: 'flex',
@@ -330,7 +333,7 @@ function DTNutricion({
     }
   }, /*#__PURE__*/React.createElement(Btn, {
     onClick: newPlan
-  }, "+ Nuevo plan nutricional")), adherence.length > 0 || plans.some(p => p.status === 'active') ? /*#__PURE__*/React.createElement(Card, {
+  }, "+ Nuevo plan nutricional")), registros.length > 0 || adh.plan ? /*#__PURE__*/React.createElement(Card, {
     style: {
       marginBottom: 14
     }
@@ -349,14 +352,14 @@ function DTNutricion({
     style: {
       fontSize: 36,
       fontWeight: 800,
-      color: adherenceColor
+      color: cbAdherenciaColor(adh.plan ? adh.pct : null)
     }
-  }, adherencePct, "%"), /*#__PURE__*/React.createElement("div", {
+  }, cbAdherenciaTexto(adh.plan ? adh.pct : null)), /*#__PURE__*/React.createElement("div", {
     style: {
       fontSize: 12,
-      color: cbColors.zinc400
+      color: cbColors.zinc500
     }
-  }, adherenceDays, " de 30 d\xEDas con registro")), /*#__PURE__*/React.createElement("div", {
+  }, adh.plan ? adh.hechas + ' de ' + adh.tocaban + ' comidas del plan' : 'Sin plan activo')), /*#__PURE__*/React.createElement("div", {
     style: {
       flex: 1,
       display: 'flex',
@@ -367,7 +370,7 @@ function DTNutricion({
     length: 30
   }).map((_, i) => {
     const date = CB.addDays(CB.TODAY, -(29 - i));
-    const log = adherence.find(a => a.date === date);
+    const comidas = porDia[date];
     return /*#__PURE__*/React.createElement("div", {
       key: i,
       title: date,
@@ -375,7 +378,7 @@ function DTNutricion({
         width: 18,
         height: 18,
         borderRadius: 4,
-        background: log ? log.count >= 3 ? cbColors.ok500 : cbColors.ok200 : cbColors.zinc100
+        background: comidas ? comidas >= 3 ? cbColors.ok500 : cbColors.ok200 : cbColors.zinc100
       }
     });
   }))), /*#__PURE__*/React.createElement("div", {
@@ -413,7 +416,9 @@ function DTNutricion({
       marginLeft: 12,
       marginRight: 4
     }
-  }), "Sin registro")) : null, !plans.length ? /*#__PURE__*/React.createElement(Card, null, /*#__PURE__*/React.createElement(Empty, {
+  }), "Sin registro", /*#__PURE__*/React.createElement("div", {
+    style: { marginTop: 4 }
+  }, 'Registró algo ' + diasConRegistro + ' de 30 días.'))) : null, !plans.length ? /*#__PURE__*/React.createElement(Card, null, /*#__PURE__*/React.createElement(Empty, {
     icon: 'nutricion',
     title: "Sin planes",
     sub: "Crea el primer plan nutricional para este cliente.",
@@ -3903,6 +3908,15 @@ function scaffoldProgram(client, cfg) {
   };
 }
 const ultimoPrograma = ps => ps.find(p => p.status === 'active') || ps[0];
+// El bloque nuevo nace en borrador: antes, al crearlo, la persona perdía el que estaba usando y veía sesiones vacías mientras se armaba.
+function CuandoLoVe({ borrador, onChange, nombre, activo }) {
+  const ops = [[true, 'Cuando yo lo active', activo ? nombre + ' sigue con «' + activo.name + '» mientras armas este.' : nombre + ' no lo ve mientras lo armas.'], [false, 'Desde ya', activo ? 'Deja de ver «' + activo.name + '» en cuanto crees este, aunque falten ejercicios.' : 'Ve las sesiones aunque todavía no tengan ejercicios.']];
+  return cbE("div", { role: 'radiogroup', 'aria-label': '¿Cuándo lo ve?', style: { gridColumn: '1/-1' } }, cbE("div", { style: { fontSize: 12, fontWeight: 600, color: cbColors.zinc500, marginBottom: 5, letterSpacing: '0.02em' } }, '¿Cuándo lo ve ' + nombre + '?'),
+    cbE("div", { style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 8 } }, ops.map(([v, t, sub]) => cbE("button", {
+      key: t, type: 'button', role: 'radio', 'aria-checked': borrador === v, onClick: () => onChange(v),
+      style: { textAlign: 'left', cursor: 'pointer', fontFamily: 'inherit', borderRadius: 14, padding: '11px 14px', background: borrador === v ? cbColors.zinc50 : cbColors.cardBg, border: '2px solid ' + (borrador === v ? cbColors.sel : cbColors.zinc200) }
+    }, cbE("div", { style: { fontWeight: 700, fontSize: 14, color: cbColors.zinc900 } }, t), cbE("div", { style: { fontSize: 12.5, color: cbColors.zinc500, marginTop: 2, lineHeight: 1.4 } }, sub)))));
+}
 function NewProgramForm({
   client,
   coachId,
@@ -3932,6 +3946,7 @@ function NewProgramForm({
   const previo = ultimoPrograma(prevPrograms);
   const [err, setErr] = React.useState('');
   const [busy, setBusy] = React.useState(false);
+  const [borrador, setBorrador] = React.useState(true); // se arma sin que la persona lo vea, hasta que el coach lo activa
   // Usar como plantilla un programa de otro cliente: se copia su semana con más series, sin pesos ni notas
   const [ajenos, setAjenos] = React.useState([]);
   const [plant, setPlant] = React.useState(null); // { id, name, days }
@@ -3975,7 +3990,8 @@ function NewProgramForm({
       daysPerWeek: +f.daysPerWeek,
       weeksTotal: +f.weeksTotal,
       dayNames: names,
-      duplicateFromProgramId: f.duplicateFrom || null
+      duplicateFromProgramId: f.duplicateFrom || null,
+      borrador
     });
     if (!res.error && plant) {
       const r = await copiarPlantilla(res.programId);
@@ -3989,7 +4005,7 @@ function NewProgramForm({
       setErr(res.error);
       return;
     }
-    onCreated(armar === true ? res.programId : null);
+    onCreated(res.programId, armar === true);
     onClose();
   };
   return /*#__PURE__*/React.createElement(Modal, {
@@ -4172,7 +4188,7 @@ function NewProgramForm({
       notes: e.target.value
     }),
     placeholder: "Indicaciones, semanas de descarga, etc."
-  }))), /*#__PURE__*/React.createElement("div", {
+  })), cbE(CuandoLoVe, { borrador, onChange: setBorrador, nombre: client.name.split(' ')[0], activo: prevPrograms.find(p => p.status === 'active') })), /*#__PURE__*/React.createElement("div", {
     style: {
       marginTop: 14,
       background: cbColors.emerald50,
@@ -4987,6 +5003,37 @@ function PerfilClienteModal({ client, program, datos, extras, onClose, onSaved }
   err ? h("div", { role: 'alert', style: { marginTop: 10, background: cbColors.red100, color: cbColors.red700, fontSize: 13.5, padding: '10px 12px', borderRadius: 10 } }, err) : null);
 }
 
+/* ── Bloque en borrador: se arma sin que la persona pierda el que está usando (ver CBS.getBloques) ── */
+function TiraBorrador({ program, bloques, nombre, onAbrir, onActivar }) {
+  const { activo, borradores } = bloques, esBorrador = program.status !== 'active';
+  if (!esBorrador && !borradores.length) return null;
+  return cbE("div", { role: 'status', style: { display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '10px 14px', marginBottom: 14, padding: '12px 16px', borderRadius: 14, background: esBorrador ? cbColors.amber100 : cbColors.zinc50, border: '1px solid ' + (esBorrador ? 'transparent' : cbColors.zinc200) } },
+    cbE("div", { style: { flex: '1 1 260px', fontSize: 13.5, lineHeight: 1.45, color: esBorrador ? cbColors.amber700 : cbColors.zinc700 } }, esBorrador ? cbE(React.Fragment, null, cbE("b", null, 'Borrador. '), activo ? nombre + ' sigue con «' + activo.name + '» hasta que actives este.' : nombre + ' todavía no ve este programa.') : borradores.length === 1 ? 'Tienes un bloque en borrador: «' + borradores[0].name + '». ' + nombre + ' todavía no lo ve.' : 'Tienes ' + borradores.length + ' bloques en borrador. ' + nombre + ' todavía no los ve.'),
+    esBorrador ? cbE(React.Fragment, null, activo ? cbE(Btn, { size: 'sm', variant: 'outline', onClick: () => onAbrir(null) }, 'Ver el actual') : null, cbE(Btn, { size: 'sm', onClick: onActivar }, 'Activar')) : borradores.map(b => cbE(Btn, { key: b.id, size: 'sm', variant: 'outline', onClick: () => onAbrir(b.id) }, 'Abrir «' + b.name + '»')));
+}
+function ActivarBloque({ programa, activo, client, onClose, onListo }) {
+  const nombre = client.name.split(' ')[0], nuevo = !!programa.weeks; // de Anteriores llega solo el renglón: es uno que ya usó
+  const desde = String(programa.start_date || '').slice(0, 10);
+  const [inicio, setInicio] = React.useState(nuevo && !(desde >= CB.TODAY) || !desde ? CB.TODAY : desde);
+  const [busy, setBusy] = React.useState(false), [err, setErr] = React.useState('');
+  const dias = nuevo ? programa.weeks.flatMap(w => w.days).filter(d => d.sessionType !== 'deporte' && d.sessionType !== 'recuperacion') : [];
+  const vacias = dias.filter(d => !d.exercises.length && !d.cardio).length;
+  const activar = async () => {
+    setBusy(true);
+    setErr('');
+    const r = await window.CBS.activarPrograma(programa.id, client.id, inicio);
+    setBusy(false);
+    if (r.error) return setErr('No se activó: ' + r.error);
+    onListo();
+  };
+  const linea = (t, estilo) => cbE("div", { style: { fontSize: 14, lineHeight: 1.5, color: cbColors.zinc700, marginBottom: 12, ...estilo } }, t);
+  return cbE(Modal, { title: 'Activar «' + programa.name + '»', width: 460, onClose, footer: cbE(React.Fragment, null, cbE(Btn, { variant: 'outline', onClick: onClose }, 'Cancelar'), cbE(Btn, { onClick: activar, disabled: busy || !inicio }, busy ? 'Activando…' : 'Activar')) },
+    linea(activo ? nombre + ' deja de ver «' + activo.name + '» y empieza este. El de ahora queda en Anteriores con todo lo que registró, y desde ahí puedes regresarlo.' : nombre + ' va a ver este programa en su app.'),
+    vacias ? linea(vacias === dias.length ? 'Ojo: todavía no tiene ejercicios.' : 'Ojo: ' + (vacias === 1 ? 'una sesión no tiene' : vacias + ' de ' + dias.length + ' sesiones no tienen') + ' ejercicios.', { background: cbColors.amber100, color: cbColors.amber700, borderRadius: 12, padding: '10px 14px' }) : null,
+    cbE(Field, { label: 'Su semana 1 empieza el' }, cbE(TextInput, { type: 'date', value: inicio, onChange: e => setInicio(e.target.value) })),
+    nuevo ? null : linea('Deja la fecha como está para que siga en la semana en la que iba.', { fontSize: 12.5, color: cbColors.zinc500, margin: '8px 0 0' }),
+    err ? cbE("div", { role: 'alert', style: { marginTop: 12, background: cbColors.red100, color: cbColors.red700, fontSize: 13, padding: '9px 13px', borderRadius: 12 } }, err) : null);
+}
 function DTEntreno({
   client,
   coachId,
@@ -4999,8 +5046,26 @@ function DTEntreno({
   const [startDraft, setStartDraft] = React.useState('');
   const [savingStart, setSavingStart] = React.useState(false);
   const [excluding, setExcluding] = React.useState(false);
-  const load = async () => setProgram(await window.CBS.getActiveProgram(client.id));
+  const viendo = React.useRef(null); // id del borrador abierto; sin él se abre el programa activo
+  const [bloques, setBloques] = React.useState({ activo: null, borradores: [] });
+  const load = async () => {
+    const id = viendo.current;
+    const [b, p] = await Promise.all([window.CBS.getBloques(client.id), id ? window.CBS.getProgramById(id, client.id) : window.CBS.getActiveProgram(client.id)]);
+    const solo = !p && b.borradores[0]; // todavía no tiene programa activo: se abre el que se está armando
+    if (solo) viendo.current = solo.id;
+    setBloques(b);
+    setProgram(solo ? await window.CBS.getProgramById(solo.id, client.id) : p);
+  };
+  const abrirBloque = async id => {
+    viendo.current = id;
+    setGuia(null);
+    setSub('programa');
+    setProgram(undefined);
+    await load();
+  };
+  const [activando, setActivando] = React.useState(null); // programa que se va a activar
   React.useEffect(() => {
+    viendo.current = null;
     load();
   }, [client.id]);
   // Perfil: qué secciones especiales se ven para esta persona (ver CB_PERFILES)
@@ -5014,10 +5079,11 @@ function DTEntreno({
     verDatos();
   }, [client.id]);
   const [guia, setGuia] = React.useState(null); // id del programa que se está armando paso a paso
-  const onCreated = async armar => {
+  const onCreated = async (id, armar) => {
+    viendo.current = id;
     await load();
     refresh();
-    setGuia(armar || null);
+    setGuia(armar ? id : null);
     setSub(armar ? 'dosificacion' : 'programa');
   };
   const startEditStart = () => {
@@ -5187,7 +5253,15 @@ function DTEntreno({
     size: "sm",
     variant: "outline",
     onClick: () => setCreating(true)
-  }, "+ Nuevo"))), excluding ? /*#__PURE__*/React.createElement(ExcludedExercisesModal, {
+  }, "+ Nuevo"))), React.createElement(TiraBorrador, {
+    program, bloques, nombre: client.name.split(' ')[0], onAbrir: abrirBloque, onActivar: () => setActivando(program)
+  }), activando ? React.createElement(ActivarBloque, {
+    programa: activando, activo: bloques.activo, client, onClose: () => setActivando(null), onListo: () => {
+      setActivando(null);
+      refresh();
+      return abrirBloque(null);
+    }
+  }) : null, excluding ? /*#__PURE__*/React.createElement(ExcludedExercisesModal, {
     client: client,
     onClose: () => setExcluding(false)
   }) : null, vista === 'programa' ? /*#__PURE__*/React.createElement(ProgramEditorSupa, {
@@ -5222,7 +5296,11 @@ function DTEntreno({
     client: client,
     coachId: coachId
   }) : null, vista === 'anteriores' ? /*#__PURE__*/React.createElement(DTProgramosAnteriores, {
-    client: client
+    client: client,
+    borradores: bloques.borradores,
+    onAbrir: abrirBloque,
+    onActivar: setActivando,
+    onBorrado: id => id === viendo.current ? abrirBloque(null) : load()
   }) : null, creating ? /*#__PURE__*/React.createElement(NewProgramForm, {
     client: client,
     coachId: coachId,
@@ -6504,7 +6582,7 @@ function DTHistorialSupa({
   const cmpTon = tonByWeek[cmpW];
   const prevTon = tonByWeek[cmpPrevW];
   const progPct = cmpTon && prevTon ? Math.round((cmpTon - prevTon) / prevTon * 100) : null;
-  const progColor = progPct == null ? cbColors.zinc400 : progPct >= 5 ? cbColors.ok600 : progPct >= 0 ? cbColors.amber : cbColors.red;
+  const progColor = cbColorTonelaje(program, [cmpW, cmpPrevW], progPct);
   const progLabel = progPct == null ? '—' : progPct > 0 ? '+' + progPct + '%' : progPct + '%';
   // La misma cuenta que ve el cliente en "Fuerza": mejor serie de cada sesión, sin descargas, de todos sus bloques
   const todos = ((historial.find(e => e.id === selectedEx) || {}).sesiones || []).filter(s => !s.descarga && mejorSerie(s.series)).map(s => ({ ...s, f: fuerzaDe(mejorSerie(s.series)) }));
@@ -14026,7 +14104,10 @@ function DTSeguimiento({
   coachId,
   refresh
 }) {
-  const [checkins, setCheckins] = React.useState(null);
+  const [todosCk, setTodosCk] = React.useState(null);
+  const checkins = todosCk && todosCk.filter(c => c.actual); // los del bloque activo
+  const deAntes = (todosCk || []).filter(c => !c.actual);
+  const [verAntes, setVerAntes] = React.useState(false);
   const [msgs, setMsgs] = React.useState(null);
   const [text, setText] = React.useState('');
   const [busy, setBusy] = React.useState(false);
@@ -14042,7 +14123,7 @@ function DTSeguimiento({
     if (window.__cbSegFocus === 'mensajes') box.scrollIntoView({ block: 'center' });
     window.__cbSegFocus = null;
   }, 50);
-  const loadCheckins = () => window.CBS.listCheckins(client.id).then(setCheckins);
+  const loadCheckins = () => window.CBS.listCheckins(client.id).then(setTodosCk);
   React.useEffect(() => {
     loadCheckins();
     // Carga inicial de mensajes
@@ -14310,9 +14391,9 @@ function DTSeguimiento({
     }
   }, "Cargando\u2026")) : null, checkins && !checkins.length ? /*#__PURE__*/React.createElement(Card, null, /*#__PURE__*/React.createElement(Empty, {
     icon: 'checkin',
-    title: "Sin check-ins todav\xEDa",
+    title: deAntes.length ? "Sin check-ins en este bloque" : "Sin check-ins todav\xEDa",
     sub: "Aparecer\xE1n aqu\xED en cuanto el cliente env\xEDe el primero desde su app."
-  })) : null, (checkins || []).map(c => {
+  })) : null, [...deAntes.filter(c => c.status === 'submitted'), ...(checkins || []), ...(verAntes ? deAntes.filter(c => c.status !== 'submitted') : [])].map(c => {
     const pending = c.status === 'submitted';
     const flags = checkinFlagsCoach(c.scores);
     const a = adj[c.id] || {};
@@ -14337,7 +14418,7 @@ function DTSeguimiento({
         fontWeight: 700,
         fontSize: 14
       }
-    }, "Semana ", c.week_number, " \xB7 ", CB.fmtDate(c.week_date)), /*#__PURE__*/React.createElement("div", {
+    }, "Semana ", c.week_number, " \xB7 ", CB.fmtDate(c.week_date), c.actual ? null : cbE("span", { style: { fontWeight: 500, color: cbColors.zinc500 } }, " \xB7 bloque anterior")), /*#__PURE__*/React.createElement("div", {
       style: {
         display: 'flex',
         alignItems: 'center',
@@ -14356,7 +14437,7 @@ function DTSeguimiento({
             alert('No se pudo borrar: ' + res.error);
             return;
           }
-          setCheckins(prev => (prev || []).filter(x => x.id !== c.id));
+          setTodosCk(prev => (prev || []).filter(x => x.id !== c.id));
         });
       },
       title: "Borrar check-in",
@@ -14419,7 +14500,7 @@ function DTSeguimiento({
         marginBottom: 8,
         color: cbColors.zinc600
       }
-    }, "\u201C", c.patient_comment, "\u201D") : null, /*#__PURE__*/React.createElement("div", {
+    }, "\u201C", c.patient_comment, "\u201D") : null, cbE("div", { style: { fontSize: 12.5, fontWeight: 600, color: cbColors.zinc600, margin: '12px 0 8px' } }, 'Al guardar, ' + client.name.split(' ')[0] + ' lee estos cinco cuadros en su pantalla de Hoy.'), /*#__PURE__*/React.createElement("div", {
       style: {
         display: 'grid',
         gridTemplateColumns: '1fr 1fr',
@@ -14524,7 +14605,9 @@ function DTSeguimiento({
       size: "sm",
       onClick: () => saveAdj(c)
     }, pending ? 'Guardar y marcar revisado' : 'Guardar cambios')))));
-  })), /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement(SectionTitle, {
+  }), deAntes.some(c => c.status !== 'submitted') ? cbE(Btn, {
+    size: 'sm', variant: 'outline', onClick: () => setVerAntes(v => !v), style: { alignSelf: 'flex-start' }
+  }, verAntes ? 'Ocultar los de bloques anteriores' : 'Ver los de bloques anteriores (' + deAntes.filter(c => c.status !== 'submitted').length + ')') : null), /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement(SectionTitle, {
     style: {
       margin: '0 0 12px 2px'
     }
@@ -15133,7 +15216,11 @@ function DTExpediente({
   }, err) : null, visibleSections.map(renderSection), notesCard);
 }
 function DTProgramosAnteriores({
-  client
+  client,
+  borradores,
+  onAbrir,
+  onActivar,
+  onBorrado
 }) {
   const [programs, setPrograms] = React.useState(null);
   const [openId, setOpenId] = React.useState(null);
@@ -15153,6 +15240,7 @@ function DTProgramosAnteriores({
       return;
     }
     setPrograms(prev => prev.filter(x => x.id !== p.id));
+    onBorrado(p.id);
   };
   const openDetail = async id => {
     setOpenId(id);
@@ -15213,9 +15301,12 @@ function DTProgramosAnteriores({
     }));
   }
   const renderProgramCard = p => {
+    const esBorrador = borradores.some(b => b.id === p.id);
     const badge = p.status === 'active' ? React.createElement(Badge, {
       tone: "success"
-    }, "Activo actualmente") : React.createElement(Badge, {
+    }, "Activo actualmente") : esBorrador ? React.createElement(Badge, {
+      tone: "warning"
+    }, "Borrador") : React.createElement(Badge, {
       tone: "neutral"
     }, "Archivado");
     const head = React.createElement("div", {
@@ -15236,15 +15327,24 @@ function DTProgramosAnteriores({
         fontSize: 12,
         color: cbColors.zinc500
       }
-    }, p.weeks_total, " semanas · Empezó ", CB.fmtDate(p.start_date));
+    }, p.weeks_total, esBorrador ? " semanas · Empieza " : " semanas · Empezó ", CB.fmtDate(p.start_date));
     const btn = React.createElement(Btn, {
       size: "sm",
       variant: "outline",
-      onClick: () => openDetail(p.id),
+      onClick: () => esBorrador ? onAbrir(p.id) : openDetail(p.id),
       style: {
         marginTop: 10
       }
-    }, "Ver detalle →");
+    }, esBorrador ? "Abrir borrador" : "Ver detalle →");
+    const actBtn = p.status === 'active' || esBorrador ? null : React.createElement(Btn, {
+      size: "sm",
+      variant: "outline",
+      onClick: () => onActivar(p),
+      style: {
+        marginTop: 10,
+        marginLeft: 8
+      }
+    }, "Volver a activar");
     const delBtn = p.status === 'active' ? null : React.createElement(Btn, {
       size: "sm",
       variant: "outline",
@@ -15260,7 +15360,7 @@ function DTProgramosAnteriores({
     return React.createElement(Card, {
       key: p.id,
       pad: 14
-    }, head, meta, btn, delBtn);
+    }, head, meta, btn, actBtn, delBtn);
   };
   const renderDayReadOnly = day => {
     const exRows = day.exercises.map(dx => React.createElement("div", {

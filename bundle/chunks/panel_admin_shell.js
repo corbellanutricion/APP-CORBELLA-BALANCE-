@@ -3558,6 +3558,29 @@ function CoachWeek({ patients, alerts, alertsFailed, go }) {
     alertsFailed && filter !== 'uso' ? cbE("div", { role: 'alert', style: { fontSize: 13, color: cbColors.amber700, marginBottom: 12 } }, "No se pudieron revisar las alertas de carga. El resto sí está completo.") : null,
     filter === 'uso' ? cbE(CoachUso, { active, data: state.data, training }) : cbE("div", { style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(340px, 100%), 1fr))', gap: 14, alignItems: 'start' } }, shown.map(card)));
 }
+/* ── Comidas del plan registradas contra las que tocaban, últimos 30 días ──
+   Una sola cuenta para Seguimiento y para la ficha: antes cada pantalla llevaba la suya y daban números distintos.
+   Con un plan más nuevo se cuenta desde que empezó; hoy solo suma lo ya registrado (el día no ha terminado) y las comidas
+   extra no suman. Guardar el plan le da otro id a cada comida: lo registrado con el id de antes se reconoce por su nombre. */
+const cbAdherenciaDesde = () => CB.addDays(CB.TODAY, -29);
+const cbAdherenciaColor = pct => pct == null ? cbColors.zinc400 : pct >= 80 ? cbColors.ok600 : pct >= 50 ? cbColors.amber700 : cbColors.red700;
+const cbAdherenciaTexto = pct => pct == null ? '—' : pct + '%';
+function cbAdherenciaPlan(plan, logs) {
+  if (!plan || !plan.meals || !plan.meals.length) return { plan: null };
+  const ids = plan.meals.map(m => m.id), days = [];
+  for (let date = [cbAdherenciaDesde(), plan.startDate || ''].sort().pop(); date <= CB.TODAY; date = CB.addDays(date, 1)) {
+    const delDia = logs.filter(l => l.date === date), porNombre = delDia.filter(l => !ids.includes(l.plan_meal_id)).map(l => l.meal_name);
+    const mealsStatus = plan.meals.map(m => {
+      const n = delDia.some(l => l.plan_meal_id === m.id) ? -1 : porNombre.indexOf(m.name);
+      if (n >= 0) porNombre.splice(n, 1); // un registro vale por una comida, aunque haya dos "Colación"
+      return { name: m.name, done: n >= 0 || delDia.some(l => l.plan_meal_id === m.id) };
+    });
+    days.push({ date, mealsStatus, doneCount: mealsStatus.filter(x => x.done).length, total: mealsStatus.length });
+  }
+  const suma = f => days.reduce((a, d) => a + f(d), 0);
+  const hechas = suma(d => d.doneCount), tocaban = suma(d => d.date === CB.TODAY ? d.doneCount : d.total);
+  return { plan, days, hechas, tocaban, pct: tocaban ? Math.round(hechas / tocaban * 100) : null };
+}
 function AdmSeguimiento({
   go,
   tab,
@@ -3574,7 +3597,6 @@ function AdmSeguimiento({
   const [coachAlerts, setCoachAlerts] = React.useState([]);
   const [alertsFailed, setAlertsFailed] = React.useState(false);
   const [openAdh, setOpenAdh] = React.useState(null); // patientId del detalle abierto
-  const ADH_DAYS = 30;
   const [broadcastOpen, setBroadcastOpen] = React.useState(false);
   const [broadcastTitle, setBroadcastTitle] = React.useState('');
   const [broadcastBody, setBroadcastBody] = React.useState('');
@@ -3638,54 +3660,9 @@ function AdmSeguimiento({
   }, [patients]);
   React.useEffect(() => {
     if (!patients || !patients.length) return;
-    const today = new Date(CB.TODAY);
-    const start = new Date(today);
-    start.setDate(start.getDate() - (ADH_DAYS - 1));
-    const startStr = start.toISOString().slice(0, 10);
-    Promise.all(patients.map(p => Promise.all([window.CBS.getActiveNutritionPlan(p.id), window.CBS.getNutritionLogsRange(p.id, startStr, CB.TODAY)]).then(([plan, logs]) => [p.id, plan, logs]))).then(results => {
+    Promise.all(patients.map(p => Promise.all([window.CBS.getActiveNutritionPlan(p.id), window.CBS.getNutritionLogsRange(p.id, cbAdherenciaDesde(), CB.TODAY)]).then(([plan, logs]) => [p.id, plan, logs]))).then(results => {
       const next = {};
-      results.forEach(([patientId, plan, logs]) => {
-        if (!plan || !plan.meals || !plan.meals.length) {
-          next[patientId] = {
-            plan: null
-          };
-          return;
-        }
-        const planStart = plan.startDate && plan.startDate > startStr ? plan.startDate : startStr;
-        const days = [];
-        for (let d = new Date(planStart); d <= today; d.setDate(d.getDate() + 1)) {
-          days.push(new Date(d).toISOString().slice(0, 10));
-        }
-        const logsByDate = {};
-        logs.forEach(l => {
-          (logsByDate[l.date] = logsByDate[l.date] || []).push(l);
-        });
-        let totalExpected = 0;
-        let totalLogged = 0;
-        const dayDetail = days.map(date => {
-          const dayLogs = logsByDate[date] || [];
-          const loggedIds = new Set(dayLogs.map(l => l.plan_meal_id).filter(Boolean));
-          const loggedNames = new Set(dayLogs.filter(l => !l.plan_meal_id).map(l => l.meal_name));
-          const mealsStatus = plan.meals.map(m => ({
-            name: m.name,
-            done: loggedIds.has(m.id) || loggedNames.has(m.name)
-          }));
-          const doneCount = mealsStatus.filter(x => x.done).length;
-          totalExpected += mealsStatus.length;
-          totalLogged += doneCount;
-          return {
-            date,
-            mealsStatus,
-            doneCount,
-            total: mealsStatus.length
-          };
-        });
-        next[patientId] = {
-          plan,
-          days: dayDetail,
-          pct: totalExpected ? Math.round(totalLogged / totalExpected * 100) : 0
-        };
-      });
+      results.forEach(([patientId, plan, logs]) => { next[patientId] = cbAdherenciaPlan(plan, logs); });
       setAdherence(next);
     });
   }, [patients]);
@@ -3788,9 +3765,9 @@ function AdmSeguimiento({
       style: {
         fontSize: 16,
         fontWeight: 800,
-        color: a.pct >= 80 ? cbColors.ok600 : a.pct >= 50 ? cbColors.amber700 : cbColors.red700
+        color: cbAdherenciaColor(a.pct)
       }
-    }, a.pct, "%") : null;
+    }, cbAdherenciaTexto(a.pct)) : null;
     const row = React.createElement("div", {
       style: {
         display: 'flex',
