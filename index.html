@@ -628,26 +628,51 @@
         if (rows.length) { const { error } = await window.CB_SUPA.from('menu_items').insert(rows); if (error) return { error: error.message }; }
         return { error: null };
       },
-      async applyCheckinToPlan(patientId, kcalDelta, newSteps) {
+      // El plan activo con todo lo que hace falta para recalcular sus gramos. Si algo no llega hay error: con datos a medias saldrían mal.
+      async planParaAjustar(patientId) {
         const plan = await this.getActiveNutritionPlan(patientId);
-        if (!plan) return { error: 'No hay plan nutricional activo para este paciente' };
-        const oldKcal = plan.kcal || 2000;
-        const newKcal = Math.max(1000, oldKcal + (kcalDelta || 0));
-        const ratio = newKcal / oldKcal;
-        const patch = {
-          kcal: newKcal,
-          protein: Math.round((plan.protein || 0) * ratio),
-          carbs: Math.round((plan.carbs || 0) * ratio),
-          fat: Math.round((plan.fat || 0) * ratio),
+        if (!plan) return { error: 'No encontré un plan nutricional activo para este paciente, o no se pudo leer.' };
+        const ids = plan.meals.flatMap(m => m.options.flatMap(o => (o.customItems || []).map(ci => ci.foodId)));
+        const [menus, alimentos, eq] = await Promise.all([this.listMenus(), this.loadFoodsByIds(ids),
+          window.CB_SUPA.from('plan_meal_equivalences').select('plan_meal_id, group_name, portions').in('plan_meal_id', plan.meals.map(m => m.id))]);
+        if (alimentos.error || eq.error || !menus.length && plan.meals.some(m => m.options.length)) return { error: 'No se pudo cargar el plan completo. Revisa tu conexión e intenta de nuevo.' };
+        plan.porciones = plan.meals.map(m => {
+          const suyas = (eq.data || []).filter(e => e.plan_meal_id === m.id);
+          return suyas.length ? Object.fromEntries(suyas.map(e => [e.group_name, +e.portions])) : null;
+        });
+        return { plan, menus, porId: new Map(alimentos.data.map(f => [f.id, f])) };
+      },
+      // Cambia la meta del plan activo y, si vienen, los gramos de sus platillos y sus porciones. Las comidas conservan su id: así lo que la
+      // persona ya registró hoy sigue marcado (al guardar el plan completo se crean de nuevo). La meta va al final: si algo falla antes, se
+      // regresa lo movido y el plan queda como estaba. `plan` = lo que hay hoy, con sus comidas y `porciones` [por comida]; `a` = { meta,
+      // meals, porciones }, con null en lo que no cambia. Para deshacer se llama al revés.
+      async cambiarPlanActivo(patientId, coachId, plan, a) {
+        const poner = async o => {
+          const { scale, custom_items } = this._filaOpcion(o);
+          const { data, error } = await window.CB_SUPA.from('plan_meal_options').update({ scale, custom_items }).eq('id', o.fila).select('id');
+          return error ? error.message : (data || []).length ? null : 'la base no dejó cambiar los platillos desde aquí. Hazlo en Nutrición, con Editar.';
         };
-        if (newSteps != null && newSteps > 0) patch.steps = newSteps;
-        // El cambio también queda en la calculadora del plan: antes, al moverla después se perdía.
-        if (plan.calc && newKcal !== oldKcal) {
-          const campo = plan.calc.formula === 'kcal/día (manual)' ? 'manualKcal' : 'adjustKcal';
-          patch.calc = { ...plan.calc, [campo]: (parseInt(plan.calc[campo]) || 0) + newKcal - oldKcal };
+        const ponerPorciones = async (id, eq) => (await this.saveMealEquivalences(id, patientId, coachId, Object.entries(eq || {}).map(([group_name, portions]) => ({ group_name, portions })))).error;
+        const platillos = [], porciones = [];
+        plan.meals.forEach((m, i) => {
+          const van = a.meals ? a.meals[i].options : m.options;
+          // Van todas las opciones de la comida y en su orden, aunque una no cambie: la tabla no guarda el orden y se leen como se escribieron.
+          if (van.some((o, j) => o !== m.options[j])) van.forEach((o, j) => platillos.push({ antes: m.options[j], ahora: { ...o, fila: m.options[j].fila } }));
+          if (a.porciones && a.porciones[i] !== plan.porciones[i]) porciones.push({ id: m.id, antes: plan.porciones[i], ahora: a.porciones[i] });
+        });
+        const puestos = [], puestas = [];
+        let falla = null;
+        for (const x of platillos) { if (falla = await poner(x.ahora)) break; puestos.push(x); }
+        if (!falla) for (const x of porciones) { puestas.push(x); if (falla = await ponerPorciones(x.id, x.ahora)) break; }
+        if (!falla) {
+          const { error } = await window.CB_SUPA.from('nutrition_plans').update(a.meta).eq('id', plan.id);
+          falla = error && error.message;
         }
-        const { error } = await window.CB_SUPA.from('nutrition_plans').update(patch).eq('id', plan.id);
-        return { error: error ? error.message : null, oldKcal, newKcal };
+        if (!falla) return { error: null };
+        let entero = true;
+        for (const x of puestos) if (await poner(x.antes)) entero = false;
+        for (const x of puestas) if (await ponerPorciones(x.id, x.antes)) entero = false;
+        return { error: entero ? 'No se cambió nada en el plan: ' + falla : 'El plan quedó a medias. Revisa tu conexión y vuelve a intentarlo: ' + falla };
       },
       async saveCoachNotes(patientId, notes) {
         const { error } = await window.CB_SUPA.from('patients').update({ coach_notes: notes }).eq('id', patientId);
@@ -759,7 +784,12 @@
       _leerOpcion(o) {
         const items = Array.isArray(o.custom_items) ? o.custom_items : null;
         const customName = items && items.map(ci => ci.customName).find(Boolean);
-        return { id: o.menu_id, scale: o.scale ?? 1, customItems: items && items.map(({ customName, ...ci }) => ci), ...(customName ? { customName } : {}) };
+        return { id: o.menu_id, scale: o.scale ?? 1, customItems: items && items.map(({ customName, ...ci }) => ci), ...(customName ? { customName } : {}), ...(o.id ? { fila: o.id } : {}) };
+      },
+      // Al revés: lo que se guarda de una opción { id: menuId, scale, customItems?: [{foodId, qty}], customName? }, o de un id suelto (planes viejos).
+      _filaOpcion(o) {
+        const suya = typeof o === 'string' ? { id: o } : o, items = suya.customItems && suya.customItems.length ? suya.customItems : null;
+        return { menu_id: suya.id, scale: suya.scale ?? 1, custom_items: items && suya.customName ? items.map((ci, i) => i ? ci : { ...ci, customName: suya.customName }) : items };
       },
       async getNutritionPlanWithMeals(planId, menus) {
         const { data: meals, error: me } = await window.CB_SUPA.from('plan_meals')
@@ -797,14 +827,7 @@
             .insert({ nutrition_plan_id: planId, patient_id: patientId, coach_id: coachId, name: m.name, time: m.time || '', sort: i })
             .select('id').single();
           if (me) return incomplete(me.message);
-          // options = [{id: menuId, scale: 1, customItems?: [{foodId, qty}], customName?}] o string legacy
-          const opts = (m.options || []).filter(Boolean).map(o => {
-            const menuId = typeof o === 'string' ? o : o.id;
-            const scale = typeof o === 'object' ? (o.scale ?? 1) : 1;
-            const customItems = (typeof o === 'object' && o.customItems && o.customItems.length) ? o.customItems : null;
-            const customName = typeof o === 'object' && o.customName || null; // ver _leerOpcion
-            return { plan_meal_id: mRow.id, patient_id: patientId, coach_id: coachId, menu_id: menuId, scale, custom_items: customItems && customName ? customItems.map((ci, i) => i ? ci : { ...ci, customName }) : customItems };
-          });
+          const opts = (m.options || []).filter(Boolean).map(o => ({ plan_meal_id: mRow.id, patient_id: patientId, coach_id: coachId, ...this._filaOpcion(o) }));
           if (opts.length) { const { error: oe } = await window.CB_SUPA.from('plan_meal_options').insert(opts); if (oe) return incomplete(oe.message); }
         }
         return { error: null, planId };
@@ -824,7 +847,7 @@
           .eq('patient_id', patientId).eq('status', 'active').maybeSingle();
         if (error || !data) return null;
         const { data: meals } = await window.CB_SUPA.from('plan_meals')
-          .select('id, name, time, sort, plan_meal_options(menu_id, scale, custom_items)')
+          .select('id, name, time, sort, plan_meal_options(id, menu_id, scale, custom_items)')
           .eq('nutrition_plan_id', data.id).order('sort');
         return { ...data, startDate: data.start_date, endDate: data.end_date, waterMl: data.water_ml,
           meals: (meals || []).map(m => ({ id: m.id, name: m.name, time: m.time || '',
