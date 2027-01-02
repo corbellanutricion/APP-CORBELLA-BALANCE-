@@ -1157,6 +1157,8 @@ async function cbDatosBorrador(client, anterior) {
 function BorradorPlan({ client, calc, calcular, faltanDatos, kg, talla, edad, sexo, plan, dia, menus, evitar, anterior, onEmpezar, onArmar, onEditarFicha }) {
   const [datos, setDatos] = React.useState(null), [cual, setCual] = React.useState(''), [num, setNum] = React.useState({});
   const [n, setN] = React.useState(0), [visto, setVisto] = React.useState(false), [listo, setListo] = React.useState(null);
+  const resultado = React.useRef(null);
+  React.useEffect(() => { if (listo && resultado.current) resultado.current.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); }, [listo]);
   const leer = () => { setDatos(null); cbDatosBorrador(client, anterior).then(setDatos, () => setDatos({ error: true })); };
   React.useEffect(leer, [client.id]);
   const miles = x => Math.round(x).toLocaleString('es-MX'), objetivo = CB_BORRADOR.find(x => x.id === cual), cuantas = n || plan.meals.length;
@@ -1231,6 +1233,8 @@ function BorradorPlan({ client, calc, calcular, faltanDatos, kg, talla, edad, se
     k ? cbE("label", { style: { display: 'flex', alignItems: 'center', gap: 8, minHeight: 40, fontSize: 13, color: cbColors.zinc600 } }, cbE(NumInput, { value: num[k] ?? '', step: k === 'gkg' ? 0.1 : 1, 'aria-label': t + ', ' + unidad, onChange: e => setNum({ ...num, [k]: e.target.value }), style: { width: 72, flexShrink: 0 } }), unidad)
       : cbE("div", { style: { fontSize: 13, color: cbColors.zinc600, minHeight: 40, display: 'flex', alignItems: 'center' } }, unidad),
     cbE("div", { style: { fontSize: 22, fontWeight: 800, color: cbColors.zinc900, marginTop: 8, fontVariantNumeric: 'tabular-nums' } }, grande), cbE("div", { style: { ...chico, fontSize: 12 } }, abajo));
+  // Las cuatro en fila, o de dos en dos si no caben
+  const pares = (...c) => cbE("div", { style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 380px), 1fr))', gap: 10, marginTop: 14 } }, [0, 2].map(i => cbE("div", { key: i, style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(165px, 1fr))', gap: 10 } }, ...c.slice(i, i + 2))));
   const porKilo = g => kg ? (Math.round(g / kg * 10) / 10).toFixed(1) + ' g por kilo' : '', cambio = r ? r.planKcal - gasto : 0;
   return cbE(Card, { style: { marginBottom: 14, border: '1.5px solid ' + cbColors.sel } },
     cbE(SectionTitle, { right: client.goal ? cbE("span", { style: chico }, 'En su ficha: ' + client.goal) : null }, "Armar borrador"),
@@ -1242,7 +1246,7 @@ function BorradorPlan({ client, calc, calcular, faltanDatos, kg, talla, edad, se
         cbE("div", { role: 'group', 'aria-label': 'Objetivo', style: { display: 'flex', flexWrap: 'wrap', gap: 8 } }, CB_BORRADOR.map(x => cbE("button", { key: x.id, type: 'button', 'aria-pressed': cual === x.id, onClick: () => elegir(x), style: ficha(cual === x.id) }, x.no))),
         cuidados(objetivo).length ? aviso(cbE(React.Fragment, null, 'Aquí no te propongo números: ', cbE("b", null, lista(cuidados(objetivo))), '. Ponlos tú y con ellos armo porciones y menús.'), boton('No es su caso, usar los de la tabla', () => { setVisto(true); setNum(conCifras(objetivo)); })) : null,
         objetivo ? cbE(React.Fragment, null,
-          cbE("div", { style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: 10, marginTop: 14 } },
+          pares(
             casilla('Calorías', 'kcal', '% contra su gasto', r ? miles(r.planKcal) + ' kcal' : '—', gasto == null ? 'Elige abajo una fórmula' : !r ? 'Gasta unas ' + miles(gasto) : cambio ? miles(Math.abs(cambio)) + (cambio < 0 ? ' menos' : ' más') + ' que su gasto (' + miles(gasto) + ')' : 'Lo mismo que gasta'),
             casilla('Proteína', 'gkg', 'g por kilo', r ? r.gP + ' g' : '—', r ? nuevo.pctP + '% de las calorías' : ''),
             casilla('Grasa', 'grasa', '% de las calorías', r ? r.gF + ' g' : '—', r ? porKilo(r.gF) : ''),
@@ -1252,8 +1256,8 @@ function BorradorPlan({ client, calc, calcular, faltanDatos, kg, talla, edad, se
             cbE("div", { style: { ...chico, flex: '1 1 280px' } }, 'Su actividad: ' + actividad + '.' + origen + ' ', cbE("button", { type: 'button', onClick: () => ir('cb-dietocalculo'), style: { border: 0, background: 'none', padding: '4px 0', color: cbColors.zinc900, fontWeight: 700, textDecoration: 'underline', fontFamily: 'inherit', fontSize: 12.5, cursor: 'pointer' } }, 'Cambiar'))),
           cbE("div", { style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px 14px', marginTop: 14 } },
             mismos && mismasMetas && !aMano ? null : cbE(Btn, { onClick: () => armar(), variant: mismos ? 'outline' : 'primary', disabled: !r || sinLugar || !menus.length, style: { minHeight: 44, ...(mismos ? {} : { background: cbColors.marca }) } }, listo ? 'Volver a armar' : 'Armar borrador'),
-            cbE("span", { style: { ...chico, flex: '1 1 260px' } }, !menus.length ? 'Cargando tus menús…' : sinLugar ? 'Con esa proteína y esa grasa no queda lugar para carbohidratos.' : listo && !mismos ? 'Cambiaste los números: los menús siguen como estaban hasta que lo vuelvas a armar.' : listo && !mismasMetas ? 'Las metas del plan ya no son las de este borrador. Si lo vuelves a armar, regresan a ' + miles(suyos.kcal) + ' kcal.' : 'No uses estos números tal cual en embarazo, lactancia, menores de 18, enfermedad del riñón, diabetes con insulina ni trastornos alimentarios.'))) : null,
-        listo ? cbE("div", { role: 'status', style: { borderTop: '1px solid ' + cbColors.zinc200, marginTop: 16, paddingTop: 14 } },
+            cbE("span", { style: { ...chico, flex: '1 1 260px' } }, !menus.length ? 'Cargando tus menús…' : sinLugar ? 'Con esa proteína y esa grasa no queda lugar para carbohidratos.' : gasto == null ? 'Elige abajo una fórmula para saber cuánto gasta.' : !r ? 'Escribe las tres cifras para armarlo. Las calorías van de -60 a 60%.' : listo && !mismos ? 'Cambiaste los números: los menús siguen como estaban hasta que lo vuelvas a armar.' : listo && !mismasMetas ? 'Las metas del plan ya no son las de este borrador. Si lo vuelves a armar, regresan a ' + miles(suyos.kcal) + ' kcal.' : 'No uses estos números tal cual en embarazo, lactancia, menores de 18, enfermedad del riñón, diabetes con insulina ni trastornos alimentarios.'))) : null,
+        listo ? cbE("div", { ref: resultado, role: 'status', style: { scrollMargin: '80px 0', borderTop: '1px solid ' + cbColors.zinc200, marginTop: 16, paddingTop: 14 } },
           cbE("div", { style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 10 } },
             cbE("div", { style: { fontSize: 14, color: cbColors.zinc800, lineHeight: 1.5 } }, cbE("b", null, 'Listo. '), 'Un día con la opción 1 da ', cbE("b", null, miles(dia.kcal) + ' kcal'), ' · P ' + dia.protein + ' · C ' + dia.carbs + ' · G ' + dia.fat + '. Falta guardarlo.'),
             boton('Ver los menús', () => ir('cb-comidas'))),
