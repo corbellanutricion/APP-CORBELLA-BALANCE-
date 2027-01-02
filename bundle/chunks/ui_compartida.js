@@ -3197,6 +3197,10 @@ function cbSemanasComparables(program, logs, weeks) {
   const c = program ? weeks.filter(w => cbSemanaCompleta(program, logs, w)) : weeks;
   return [c[c.length - 1], c[c.length - 2]];
 }
+/* Desde cuándo la persona lee los cuatro cuadros de ajustes de su check-in (calorías, pasos, cardio y entrenamiento): día y HORA en que se
+   publica. Lo que el coach escribió antes, cuando nadie más lo leía, sigue siendo solo suyo. */
+const CB_AJUSTES_VISIBLES_DESDE = '2027-01-09T00:00:00-06:00';
+const cbAjustesVisibles = revisado => new Date(revisado) >= new Date(CB_AJUSTES_VISIBLES_DESDE);
 // Color del cambio de tonelaje, el mismo en Resumen y en Historial: subir es bueno. En descarga baja a propósito y sale en gris.
 function cbColorTonelaje(program, semanas, pct) {
   const descarga = !!program && program.weeks.some(w => w.phase === 'descarga' && semanas.includes(w.week));

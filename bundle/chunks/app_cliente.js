@@ -1030,16 +1030,14 @@ function checkinFlags(s) {
   return f;
 }
 /* ── Lo que el coach responde en el check-in ──
-   La persona solo leía "Feedback general", hasta abajo de Hoy; los cuatro cuadros de ajustes no le llegaban. Esos cuatro se
-   enseñan solo en check-ins revisados desde esta fecha (la de publicación): lo escrito antes, cuando nadie más lo leía, sigue
-   siendo solo del coach. */
-const CB_AJUSTES_VISIBLES_DESDE = '2027-01-09';
+   La persona solo leía "Feedback general", hasta abajo de Hoy; los cuatro cuadros de ajustes no le llegaban (desde cuándo los ve:
+   CB_AJUSTES_VISIBLES_DESDE). */
 function cbRespuestaCoach(c) {
   const t = v => { const x = String(v || '').trim(); return /[a-zA-Z1-9]/.test(x) ? x : ''; };
   const texto = t(c.coach_feedback), ajustes = [];
   if (c.status !== 'reviewed') return { ajustes, texto };
   let meta = false; // escribió solo el número: se aclara que el plan ya lo trae, para que nadie lo descuente otra vez
-  if (c.reviewed_at && new Date(c.reviewed_at) >= new Date(CB_AJUSTES_VISIBLES_DESDE + 'T00:00:00')) {
+  if (c.reviewed_at && cbAjustesVisibles(c.reviewed_at)) {
     const kcal = t(c.coach_adj_nutrition).match(/^([+\-−–]?)\s*(\d{2,4})\s*(?:k?cal(?:or[ií]as)?)?\.?$/i), pasos = t(c.coach_adj_steps).match(/^(\d{1,3}(?:[,. ]?\d{3})?)\s*(?:pasos)?\.?$/i);
     meta = !!kcal && !!kcal[1];
     const pon = (titulo, v) => { if (v) ajustes.push([titulo, v]); };
@@ -1891,9 +1889,11 @@ function CHome({
   const checkins = todosCk && todosCk.filter(c => c.actual); // los de este bloque
   // La última respuesta del coach va arriba hasta que toque "Entendido"; si el coach la cambia, vuelve a salir.
   const [vista, setVista] = React.useState(0);
-  const respuesta = React.useMemo(() => (todosCk || []).filter(c => { const r = cbRespuestaCoach(c); return c.status === 'reviewed' && c.reviewed_at && Date.now() - new Date(c.reviewed_at) < 10 * 864e5 && (r.texto || r.ajustes.length); }).sort((a, b) => a.reviewed_at < b.reviewed_at ? 1 : -1).slice(0, 1).find(c => {
-    try { return localStorage.getItem('cb_respuesta_' + c.id) !== c.reviewed_at; } catch (e) { return !vista; }
-  }), [todosCk, vista]);
+  const respuesta = React.useMemo(() => {
+    const c = (todosCk || []).filter(x => x.status === 'reviewed' && x.reviewed_at).sort((a, b) => a.reviewed_at < b.reviewed_at ? 1 : -1)[0], r = c && cbRespuestaCoach(c);
+    if (!r || !r.texto && !r.ajustes.length || Date.now() - new Date(c.reviewed_at) >= 10 * 864e5) return null;
+    try { return localStorage.getItem('cb_respuesta_' + c.id) === c.reviewed_at ? null : c; } catch (e) { return vista ? null : c; }
+  }, [todosCk, vista]);
   const entendido = () => { try { localStorage.setItem('cb_respuesta_' + respuesta.id, respuesta.reviewed_at); } catch (e) {} setVista(n => n + 1); };
   const [showCheckin, setShowCheckin] = React.useState(false);
   // El check-in vencido se avisa en la tarjeta de avisos (con "Llenar"); no bloquea nada más.
@@ -2299,6 +2299,7 @@ function CHome({
     onSaved: () => {
       setShowCheckin(false);
       loadCheckins();
+      loadWeights(); // el peso del check-in también es el de hoy
     }
   }) : null, newBadge ? /*#__PURE__*/React.createElement(BadgeUnlockedToast, {
     badgeKey: newBadge,
@@ -3953,7 +3954,9 @@ function CNutrition({
     const hasEq = porcionesDeComida(m).length > 0, cambio = filas.some(r => r.antes);
     const enLugar = m.options.length > 0 && (vista === CB_PROPIO || vista === CB_OTRO); // no es un platillo de su plan
     const titulo = menu ? nombreDe(o, menu) : o && !menusListos ? 'Cargando…' : enLugar || marcada && hasEq ? 'Tu propio plato' : hasEq ? 'Arma tu comida con equivalentes' : 'Sin menú asignado';
-    const ajustado = o && menu && o.customItems && !o.customName;
+    // Con los mismos alimentos y otros gramos sigue siendo el platillo de siempre; "personalizado" es cuando lleva algo distinto.
+    const alimentos = xs => [...new Set((xs || []).map(x => x.foodId))].sort().join();
+    const ajustado = o && menu && o.customItems && !o.customName && alimentos(o.customItems) !== alimentos(menu.items);
     return /*#__PURE__*/React.createElement(Card, {
       key: m.id,
       id: 'cb-comida-' + m.id,

@@ -33,6 +33,8 @@ jobs:
         run: node pruebas/equivalentes.js
       - name: Las comidas dicen lo que el paciente registró y se puede cambiar un alimento
         run: node pruebas/nutricion.js
+      - name: Lo que el coach ajusta cada semana dice la verdad y le llega a la persona
+        run: node pruebas/ajustes.js
       - name: La biblioteca del coach encuentra y guarda todo
         run: node pruebas/biblioteca.js
       - name: El coach cambia un alimento sin perder nada y la app avisa lo que no le gusta a la persona

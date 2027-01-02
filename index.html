@@ -632,10 +632,13 @@
       async planParaAjustar(patientId) {
         const plan = await this.getActiveNutritionPlan(patientId);
         if (!plan) return { error: 'No encontré un plan nutricional activo para este paciente, o no se pudo leer.' };
+        const falla = { error: 'No se pudo cargar el plan completo. Revisa tu conexión e intenta de nuevo.' };
+        plan.meals = await this.getNutritionPlanWithMeals(plan.id); // como lo lee el editor: trae el renglón de cada opción
+        if (!plan.meals) return falla;
         const ids = plan.meals.flatMap(m => m.options.flatMap(o => (o.customItems || []).map(ci => ci.foodId)));
         const [menus, alimentos, eq] = await Promise.all([this.listMenus(), this.loadFoodsByIds(ids),
           window.CB_SUPA.from('plan_meal_equivalences').select('plan_meal_id, group_name, portions').in('plan_meal_id', plan.meals.map(m => m.id))]);
-        if (alimentos.error || eq.error || !menus.length && plan.meals.some(m => m.options.length)) return { error: 'No se pudo cargar el plan completo. Revisa tu conexión e intenta de nuevo.' };
+        if (alimentos.error || eq.error || !menus.length && plan.meals.some(m => m.options.length)) return falla;
         plan.porciones = plan.meals.map(m => {
           const suyas = (eq.data || []).filter(e => e.plan_meal_id === m.id);
           return suyas.length ? Object.fromEntries(suyas.map(e => [e.group_name, +e.portions])) : null;
@@ -847,7 +850,7 @@
           .eq('patient_id', patientId).eq('status', 'active').maybeSingle();
         if (error || !data) return null;
         const { data: meals } = await window.CB_SUPA.from('plan_meals')
-          .select('id, name, time, sort, plan_meal_options(id, menu_id, scale, custom_items)')
+          .select('id, name, time, sort, plan_meal_options(menu_id, scale, custom_items)')
           .eq('nutrition_plan_id', data.id).order('sort');
         return { ...data, startDate: data.start_date, endDate: data.end_date, waterMl: data.water_ml,
           meals: (meals || []).map(m => ({ id: m.id, name: m.name, time: m.time || '',
@@ -932,9 +935,10 @@
         let ck = window.CB_SUPA.from('checkins').select('id, weight, week_date, submitted_at, created_at').eq('patient_id', patientId).gt('weight', 0);
         if (since) { q = q.gte('date', since); ck = ck.gte('week_date', since); }
         const [diario, semanal] = await Promise.all([q, ck]);
+        if (diario.error) return [];
         const porDia = {};
         // Los check-ins de antes guardaban su fecha en hora de Greenwich (los de la noche caían al día siguiente): manda la hora de envío.
-        (semanal.data || []).forEach(c => { const date = this._diaLocal(c.submitted_at || c.created_at) || c.week_date; porDia[date] = { id: c.id, date, weightKg: Number(c.weight), deCheckin: true }; });
+        (semanal.data || []).forEach(c => { const date = this._diaLocal(c.submitted_at || c.created_at) || c.week_date; porDia[date] = { id: c.id, date, weightKg: Number(c.weight) }; });
         (diario.data || []).forEach(r => { porDia[r.date] = { id: r.id, date: r.date, weightKg: r.value }; });
         return Object.values(porDia).filter(w => !since || w.date >= since).sort((a, b) => a.date < b.date ? -1 : 1);
       },
